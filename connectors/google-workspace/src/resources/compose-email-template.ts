@@ -1379,6 +1379,10 @@ export const COMPOSE_EMAIL_HTML = `
           clearSuccess();
           if (!sendMayHaveGone) clearUnknown();
           if (deferredHostOutcome && draftApplied) applyCardOutcome(deferredHostOutcome);
+          var edit = readFormPayload();
+          window.parent.postMessage({ method: 'mcp-app:compose-edit', params: {
+            to: edit.to, cc: edit.cc || [], bcc: edit.bcc || [], subject: edit.subject, body: edit.body
+          } }, '*');
           postResize();
         });
       });

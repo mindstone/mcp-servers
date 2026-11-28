@@ -45,3 +45,60 @@ describe('compose-email byte parity', () => {
     expect(built).toBe(COMPOSE_EMAIL_HTML);
   });
 });
+
+
+it('posts exactly current edit fields while Send and Save draft keep their actual tools', () => {
+  const window = new Window();
+  try {
+    window.document.write(COMPOSE_EMAIL_HTML);
+    const posted: Array<{ method?: string; params?: unknown }> = [];
+    window.parent.postMessage = (message: { method?: string; params?: unknown }) => { posted.push(message); };
+    window.eval(window.document.querySelector('script')!.textContent!);
+    window.dispatchEvent(new window.MessageEvent('message', { data: { method: 'ui/notifications/tool-result', params: { structuredContent: {
+      to: ['ada@example.com'], cc: [], bcc: [], subject: 'Original', body: 'Original', email: 'sender@example.com',
+    } } } }));
+    for (const [id, value] of Object.entries({ toInput: ' ada@example.com, grace@example.com ', ccInput: ' cc@example.com ',
+      bccInput: 'bcc@example.com', subjectInput: ' Edited ', bodyInput: ' Current body\n' })) {
+      const element = window.document.getElementById(id) as unknown as { value: string; dispatchEvent(event: unknown): void };
+      element.value = value;
+      element.dispatchEvent(new window.Event('input'));
+    }
+    const edit = { to: ['ada@example.com', 'grace@example.com'], cc: ['cc@example.com'], bcc: ['bcc@example.com'], subject: ' Edited ', body: ' Current body\n' };
+    expect(posted.filter(message => message.method === 'mcp-app:compose-edit').at(-1)).toEqual({ method: 'mcp-app:compose-edit', params: edit });
+    window.document.getElementById('draftButton')!.click();
+    const saved = posted.filter(message => message.method === 'tools/call').at(-1) as { id?: unknown; params: unknown };
+    expect(saved.params).toMatchObject({ name: 'create_workspace_draft', arguments: edit });
+    expect(saved.params).not.toHaveProperty('_meta');
+    window.dispatchEvent(new window.MessageEvent('message', { data: { jsonrpc: '2.0', id: saved.id, error: { message: 'Refused', data: { reason: 'not-dispatched' } } } }));
+    window.document.getElementById('sendButton')!.click();
+    expect(posted.filter(message => message.method === 'tools/call').at(-1)?.params).toMatchObject({ name: 'send_workspace_email', arguments: edit, _meta: { 'mcp-app/cardOutcome': 'sent' } });
+  } finally { window.close(); }
+});
+
+it('marks an edited card Sent when the host delivers a typed send as shown', () => {
+  const window = new Window();
+  try {
+    window.document.write(COMPOSE_EMAIL_HTML);
+    const calls: unknown[] = [];
+    window.parent.postMessage = (message: { method?: string }) => { if (message.method === 'tools/call') calls.push(message); };
+    window.eval(window.document.querySelector('script')!.textContent!);
+    window.dispatchEvent(new window.MessageEvent('message', { data: { method: 'ui/notifications/tool-result', params: { structuredContent: {
+      to: ['ada@example.com'], cc: [], bcc: [], subject: 'Original', body: 'Original', email: 'sender@example.com',
+    } } } }));
+    for (const [id, value] of Object.entries({ toInput: 'grace@example.com', ccInput: 'cc@example.com', bccInput: 'bcc@example.com',
+      subjectInput: 'Edited', bodyInput: 'Edited body' })) {
+      const input = window.document.getElementById(id) as unknown as { value: string; dispatchEvent(event: unknown): void };
+      input.value = value;
+      input.dispatchEvent(new window.Event('input'));
+    }
+    // McpAppView removes agent attribution only for the host-proved send-as-shown outcome.
+    window.dispatchEvent(new window.MessageEvent('message', { source: window.eval('window.parent'), data: { method: 'mcp-app:card-outcome', params: { outcome: 'sent', at: 42 } } }));
+    expect(window.document.getElementById('collapsedState')!.classList.contains('hidden')).toBe(false);
+    expect(window.document.getElementById('collapsedMessage')!.textContent).toMatch(/sent/i);
+    for (const id of ['collapsedMessage', 'successBox', 'unknownBox']) {
+      expect(window.document.getElementById(id)!.textContent).not.toContain('original version');
+    }
+    window.document.getElementById('sendButton')!.click();
+    expect(calls).toEqual([]);
+  } finally { window.close(); }
+});

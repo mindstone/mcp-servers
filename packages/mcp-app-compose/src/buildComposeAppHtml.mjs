@@ -1692,7 +1692,11 @@ ${gmail ? `      // The iframe sandbox is "allow-scripts" only (no allow-popups 
           clearSuccess();
           if (!sendMayHaveGone) clearUnknown();
           if (deferredHostOutcome && draftApplied) applyCardOutcome(deferredHostOutcome);
-          postResize();
+${(config.mode === undefined || config.mode === 'email') ? `          var edit = readFormPayload();
+          window.parent.postMessage({ method: 'mcp-app:compose-edit', params: {
+            to: edit.to, cc: edit.cc || [], bcc: edit.bcc || [], subject: edit.subject, body: edit.body
+          } }, '*');
+` : ''}          postResize();
         });
       });
 ${m.extraListeners}
