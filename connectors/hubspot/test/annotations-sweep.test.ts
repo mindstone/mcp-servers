@@ -36,4 +36,22 @@ describe('HubSpot tool annotation sweep', () => {
       );
     }
   });
+
+  it('leaves permission decisions to the host and keeps affected tools destructive', () => {
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+    for (const tool of allTools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const name of ['delete_hubspot_note', 'delete_hubspot_workflow']) {
+      const tool = allTools.find((tool) => tool.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
+  it('workflow deletion takes only flowId without a confirm argument', () => {
+    const tool = allTools.find((tool) => tool.name === 'delete_hubspot_workflow')!;
+    expect(tool.inputSchema.properties).not.toHaveProperty('confirm');
+    expect(tool.inputSchema.required).toEqual(['flowId']);
+  });
 });

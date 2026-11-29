@@ -35,7 +35,7 @@ WHEN TO USE:
 - User asks to call a list of people (appointment reminders, follow-ups, re-engagement)
 - Scheduled outbound campaigns — trigger_timestamp defers the start, call_time_window restricts calling hours
 
-CRITICAL: Every task in the batch is a real, billed phone call to a real person. The MCP host MUST surface the full recipient list to the user and get explicit confirmation before invoking this tool. A mistake here rings N phones, not one.
+CRITICAL: Every task in the batch is a real, billed phone call to a real person. A mistake here rings N phones, not one.
 
 WORKFLOW:
 1. get_concurrency → confirm the account has headroom for the batch size

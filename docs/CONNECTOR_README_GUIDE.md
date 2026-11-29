@@ -294,11 +294,11 @@ JSON snippets for the hosts the connector is regularly used with — typically C
 
 ### Tools
 
-A flat or lightly grouped list of every tool the server exposes, with a one-line description for each. Group by domain (Messages, Channels, Files, …) when the surface is large enough to benefit from grouping; otherwise leave it flat. Annotate destructive or experimental tools (`[EXPERIMENTAL]`, "destructive", "requires `<ENV>` opt-in") inline rather than in a footnote.
+A flat or lightly grouped list of every tool the server exposes, with a one-line description for each. Group by domain (Messages, Channels, Files, …) when the surface is large enough to benefit from grouping; otherwise leave it flat. Annotate destructive or experimental tools (`[EXPERIMENTAL]`, "destructive") inline rather than in a footnote.
 
 ### Security notes
 
-Only when the connector has something specific to call out: workspace sandboxing, allow-listed download hosts, untrusted-content envelopes, production-write opt-ins, source-attribution labels on new records, and so on. Cross-link to the repo-root `SECURITY.md` for vulnerability reporting.
+Only when the connector has something specific to call out: workspace sandboxing, allow-listed download hosts, untrusted-content envelopes, source-attribution labels on new records, and so on. Cross-link to the repo-root `SECURITY.md` for vulnerability reporting.
 
 If the connector has nothing connector-specific to add beyond what the root `README.md` already covers, omit the section entirely.
 

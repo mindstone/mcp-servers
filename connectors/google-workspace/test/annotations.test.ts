@@ -53,4 +53,18 @@ describe('tool annotations', () => {
       expect(inventoryByName.get(name)?.annotations.openWorldHint, `${name} inventory openWorldHint`).toBe(true);
     }
   });
+
+  it('leaves permission decisions to the host and keeps affected tools destructive', () => {
+    const askFirst = /confirm[^.]{0,80}with the user|confirm [a-z ]*is intended|user (explicit )?(confirmation|approval)|explicit (user )?(confirmation|approval)|ask the user (before|first)|\bto confirm\b|\bconfirms that\b/i;
+    for (const tool of allTools) {
+      const text = JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }).replace(/(\\n|\s)+/g, ' ');
+      expect.soft(text, tool.name).not.toMatch(askFirst);
+    }
+    const byName = new Map(allTools.map(tool => [tool.name, tool]));
+    for (const name of ['send_chat_message', 'delete_drive_file', 'copy_workspace_document_tab']) {
+      expect(byName.get(name), name).toBeDefined();
+      expect(byName.get(name)?.annotations?.destructiveHint, name).toBe(true);
+    }
+    expect(byName.get('copy_workspace_document_tab')?.inputSchema.properties).not.toHaveProperty('overwrite_existing');
+  });
 });

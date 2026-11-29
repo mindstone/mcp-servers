@@ -16,6 +16,10 @@ to end the label early.
 
 ## [Unreleased]
 
+### Changed
+
+- Tool descriptions no longer tell the assistant to ask before changing the remote account; the tools stay marked destructive so the host decides.
+
 ## [0.4.0] - 2026-11-27
 
 ### Changed

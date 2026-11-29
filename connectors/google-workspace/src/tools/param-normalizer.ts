@@ -44,7 +44,6 @@ const LEGACY_ALIASES: Record<string, string> = {
   deleteSubTabs: 'delete_sub_tabs',
   sourceTabId: 'source_tab_id',
   targetTabId: 'target_tab_id',
-  overwriteExisting: 'overwrite_existing',
   newTabTitle: 'new_tab_title',
   newTabParentId: 'new_tab_parent_id',
   newTabPosition: 'new_tab_position',

@@ -132,7 +132,7 @@ export function registerDraftTools(server: McpServer): void {
         'Replace a draft\'s content: appends the updated message to the Drafts mailbox first, ' +
         'then removes the old draft only after the new one is saved. Provide the full new ' +
         'content — fields not supplied are dropped from the replacement. This mutates the ' +
-        'remote account: hosts MUST require explicit user confirmation before each invocation.',
+        'remote account.',
       _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: true }] } },
       inputSchema: z.object({
         uid: z.number().int().positive().describe('UID of the draft to replace (from email_list_drafts)'),
@@ -177,8 +177,7 @@ export function registerDraftTools(server: McpServer): void {
     {
       description:
         'Permanently delete a draft by UID from the Drafts mailbox (\\Deleted + expunge — the ' +
-        'draft is NOT moved to Trash and cannot be recovered). This is a destructive action: ' +
-        'hosts MUST require explicit user confirmation before each invocation.',
+        'draft is NOT moved to Trash and cannot be recovered). This is a destructive action.',
       inputSchema: z.object({
         uid: z.number().int().positive().describe('UID of the draft to delete (from email_list_drafts)'),
       }),

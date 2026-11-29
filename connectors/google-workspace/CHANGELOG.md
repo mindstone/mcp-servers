@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- `copy_workspace_document_tab` no longer needs `overwrite_existing: true` to copy into an existing tab; the tool stays marked destructive, so the host's permission settings decide when to ask. `send_chat_message` and `delete_drive_file` no longer tell the AI to confirm with the person first. A call that still passes it keeps working: it is ignored.
+
 ## [0.5.12] - 2026-11-29
 
 ### Changed

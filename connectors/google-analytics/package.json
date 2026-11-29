@@ -2,7 +2,7 @@
   "name": "@mindstone/mcp-server-google-analytics",
   "version": "0.2.1",
   "mcpName": "io.github.mindstone/mcp-server-google-analytics",
-  "description": "GA4 MCP server: reporting, schema discovery, admin visibility, and opt-in admin writes",
+  "description": "GA4 MCP server: reporting, schema discovery, admin visibility, and admin writes",
   "license": "FSL-1.1-MIT",
   "type": "module",
   "bin": {

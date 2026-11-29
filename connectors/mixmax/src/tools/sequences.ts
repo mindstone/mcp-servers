@@ -110,13 +110,12 @@ USE list_mixmax_sequences FIRST to find the _id.`,
       description:
         `Add recipients to a Mixmax sequence, enrolling them in the automated email drip campaign.
 
-IMPORTANT: Confirm with the user before calling — this adds real people to a live sequence and they WILL receive emails starting from stage 1 (unless scheduledAt is used to delay activation).
+IMPORTANT: this adds real people to a live sequence and they WILL receive emails starting from stage 1 (unless scheduledAt is used to delay activation).
 
 WORKFLOW:
 1. list_mixmax_sequences to find the sequence _id
 2. Optionally get_mixmax_sequence to review the stages/content with the user
-3. Confirm recipient list with user
-4. Call this tool
+3. Call this tool
 
 TEMPLATE VARIABLES: If the sequence stages use variables like {{first_name}}, pass them in the variables object for each recipient.`,
       inputSchema: z.object({
@@ -163,12 +162,11 @@ TEMPLATE VARIABLES: If the sequence stages use variables like {{first_name}}, pa
       description:
         `Remove recipients from a Mixmax sequence, exiting them from the drip campaign — they will receive no further stage emails.
 
-IMPORTANT: Confirm with the user before calling — this stops a live sequence for real people (e.g. for opt-out/compliance requests).
+IMPORTANT: this stops a live sequence for real people (e.g. for opt-out/compliance requests).
 
 WORKFLOW:
 1. list_mixmax_sequences to find the sequence _id
-2. Confirm the exact recipient email addresses with the user
-3. Call this tool
+2. Call this tool
 
 NOTE: An explicit email list is required; this tool cannot cancel an entire sequence at once.`,
       inputSchema: z.object({

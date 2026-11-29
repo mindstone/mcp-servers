@@ -39,6 +39,20 @@ describe('Smoke test — Browser Automation MCP server', () => {
     if (testClient) await testClient.close();
   });
 
+  it('leaves permission decisions to the host and keeps affected tools destructive', async () => {
+    testClient = await createTestClient();
+    const { tools } = await testClient.client.listTools();
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+    for (const tool of tools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const name of ['browser_evaluate']) {
+      const tool = tools.find((tool) => tool.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
   it('should register the default 21 tools via MCP protocol (browser_evaluate on by default)', async () => {
     testClient = await createTestClient();
 

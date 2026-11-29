@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- Write tools no longer need GA4_ALLOW_WRITES or a confirm argument; they are marked destructive so the host decides when to ask. The connector now requests the readonly and edit scopes together. A setup that still sets `GA4_ALLOW_WRITES` or passes `confirm` keeps working: both are ignored.
+
 ### Security
 
 - Text from the service that contains an untrusted-content tag is now escaped the same way as in every other connector, open and close tags alike, keeping the original spelling, so the assistant still reads that text as outside content.
@@ -18,15 +22,11 @@ are maintained manually as part of the PR review checklist.
 
 ### Added
 
-- Admin write tools, off by default and enabled with `GA4_ALLOW_WRITES=true`: create, update, and archive or delete key events, custom dimensions, custom metrics, audiences, channel groups, event create rules, data streams, Measurement Protocol secrets, and Google Ads, Firebase, and BigQuery links; update property settings, enhanced measurement, and data retention; create and delete properties; acknowledge user-data collection.
+- Admin write tools: create, update, and archive or delete key events, custom dimensions, custom metrics, audiences, channel groups, event create rules, data streams, Measurement Protocol secrets, and Google Ads, Firebase, and BigQuery links; update property settings, enhanced measurement, and data retention; create and delete properties; acknowledge user-data collection.
 - Read tools for enhanced measurement settings, event create rules, and Measurement Protocol secrets.
 - `ga_run_funnel_report` (Data API v1alpha `runFunnelReport`), with event-name step shortcuts, breakdowns, next actions, and trended funnels.
-- Annotations, attribution settings, calculated metrics, and event edit rules: list/get plus opt-in create, update, and delete; read tools for Google Signals and account data sharing settings.
-- Removal, acknowledgement, and data-retention tools require `confirm: true`; update tools build the update mask from the fields passed and reject empty updates.
-
-### Changed
-
-- The connector requests the `analytics.edit` scope, and setup hints show it, only when writes are enabled.
+- Annotations, attribution settings, calculated metrics, and event edit rules: list/get plus create, update, and delete; read tools for Google Signals and account data sharing settings.
+- Update tools build the update mask from the fields passed and reject empty updates.
 
 ## [0.2.1] - 2026-08-10
 

@@ -210,8 +210,8 @@ copy to the destination is verified complete for every UID — otherwise it
 aborts with a `MOVE_COPY_UNVERIFIED` error), `email_set_flags` (`\Deleted`
 marks messages for permanent expunge on mailbox close), `email_delete_draft`
 (always permanent), and `email_delete_mailbox` (removes the folder and all
-messages inside it). Hosts should gate these behind the same explicit user
-confirmation as `email_send`.
+messages inside it). Like `email_send`, they are marked `destructiveHint: true`,
+so the host's permission settings decide when to ask first.
 
 ## Tools (17)
 

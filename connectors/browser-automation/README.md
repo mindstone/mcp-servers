@@ -148,7 +148,7 @@ No API keys or credentials are required. The server communicates with the browse
 - **browser_select** — Select an option from a dropdown
 - **browser_hover** — Hover over an element
 - **browser_upload** — Upload workspace files to a file input (regular files only, staged privately before upload)
-- **browser_evaluate** — Execute JavaScript in the page context (on by default; `destructiveHint: true` so hosts can require confirmation — see [Security notes](#security-notes))
+- **browser_evaluate** — Execute JavaScript in the page context (on by default; `destructiveHint: true`, so the host's permission settings decide when to ask — see [Security notes](#security-notes))
 
 ### Session Management
 - **browser_tabs** — List open tabs or switch to a tab
@@ -174,9 +174,9 @@ Browser automation has a large attack surface: the agent-browser CLI controls a 
 
 The `agent-browser` CLI this connector drives now runs in the connector's own folder (where its package is installed), so an `agent-browser.json` in the folder the host starts the connector from is not read: that file can choose which program the CLI launches. Your own `~/.agent-browser/config.json` is still read, and so is a file named by `AGENT_BROWSER_CONFIG`; to keep settings from a project file, move them into one of those. Give full paths for any path in an agent-browser config file or `AGENT_BROWSER_*` variable: a relative path is now resolved from the connector's own folder, not from the folder the host started in.
 
-### `browser_evaluate` runs by default — host confirmation is the gate
+### `browser_evaluate` runs by default — the host's permissions are the gate
 
-`browser_evaluate` lets the model execute arbitrary JavaScript inside the page context — the security equivalent of giving the model a shell on whatever site it has just navigated to. The tool is registered **unconditionally** (capability-first); the safeguard is the host's tool-approval layer. The tool is marked `destructiveHint: true`, so MCP hosts SHOULD require explicit user confirmation before each invocation. Do not configure a host to auto-approve this tool.
+`browser_evaluate` lets the model execute arbitrary JavaScript inside the page context — the security equivalent of giving the model a shell on whatever site it has just navigated to. The tool is registered **unconditionally** (capability-first); the safeguard is the host's tool-approval layer. The tool is marked `destructiveHint: true`, so the host's permission settings decide when to ask first.
 
 ### URL scheme deny-list
 
@@ -198,15 +198,15 @@ To override the session name (for example, to keep separate profiles per project
 ### Recommended deployment posture
 
 - **Run the connector against a separate browser profile** — a dedicated `AGENT_BROWSER_SESSION_NAME` per MCP host. Do not reuse your daily browser profile: the connector reads and overwrites cookies in whichever profile it is pointed at, and a malicious page can ride the existing session of any site you are logged into.
-- **Require host confirmation for `browser_evaluate`** — it runs by default; every call executes arbitrary JavaScript in the page context.
-- **Require host confirmation** for `browser_authenticate` and any flow that may navigate to authenticated sites — otherwise prompt injection in fetched content can drive the browser at sites the user is logged into.
+- **`browser_evaluate` runs by default** — every call executes arbitrary JavaScript in the page context. It is marked `destructiveHint: true`, so the host's permission settings decide when to ask.
+- **`browser_authenticate` and flows that reach authenticated sites** can be driven by prompt injection in fetched content at sites the user is logged into; the host's permission settings decide when to ask before them.
 - **Returned page content is enveloped as untrusted** — accessibility snapshots, page text, titles, URLs, tab lists, and `browser_evaluate` outputs come from arbitrary websites and may contain prompt-injection attempts. The connector wraps them in `<untrusted-content source="…">` envelopes (with close-tag breakout escaping) so hosts and models treat them as data, not instructions. Keep that treatment on your side: don't strip the envelopes, and don't let page text alone trigger irreversible actions.
 
 ### Workspace sandbox and input permissions for file tools
 
 `browser_pdf` output paths are constrained to a workspace directory: `MCP_WORKSPACE_PATH` when set, otherwise the system temp directory. Paths are canonicalised before use, so `..` traversal, absolute paths outside the workspace, and in-workspace symlinks pointing outside it are all refused before the `agent-browser` CLI runs. For standalone clients, including clients that do not negotiate `files/readModes` version 1, `browser_upload` input reads follow these same workspace restrictions. With negotiated version 1, the host selects a mode for each call: in central mode, input reads use only the host-authorized canonical path described under [Host-authorized local inputs](#host-authorized-local-inputs); in standalone mode, the standalone restrictions apply. Set `MCP_WORKSPACE_PATH` explicitly to control exactly where page captures land and, for standalone input reads, which files the model can attach to a page. A `MCP_WORKSPACE_PATH` that cannot be resolved fails closed: file tools refuse to run rather than fall back to weaker checks.
 
-Both tools are marked `destructiveHint: true`, so hosts can require user confirmation: `browser_upload` can trigger an immediate remote upload on pages that submit when the file input changes, and `browser_pdf` writes a local file.
+Both tools are marked `destructiveHint: true`, so the host's permission settings decide when to ask first: `browser_upload` can trigger an immediate remote upload on pages that submit when the file input changes, and `browser_pdf` writes a local file.
 
 Additional hardening:
 

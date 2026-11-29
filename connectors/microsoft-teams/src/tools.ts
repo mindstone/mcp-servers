@@ -58,7 +58,7 @@ const WRITE_ANNOTATIONS = {
 };
 
 // Tools that change external state (send messages, create chats, set presence)
-// must declare destructiveHint so hosts can gate or confirm them — AGENTS.md
+// must declare destructiveHint so the host's permission bands decide when to ask — AGENTS.md
 // security invariant #7. compose_chat_message keeps the plain write
 // annotations: it returns an editable draft and performs no Graph send itself.
 const DESTRUCTIVE_WRITE_ANNOTATIONS = {

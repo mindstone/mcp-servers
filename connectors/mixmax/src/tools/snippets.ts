@@ -74,13 +74,12 @@ PAGINATION: Cursor-based. If hasNext is true, pass the "next" value as the next 
       description:
         `Send a Mixmax template (snippet) to one or more recipients, immediately or scheduled for later.
 
-IMPORTANT: Confirm with the user before sending — this sends (or schedules) a real email using the template content.
+IMPORTANT: this sends (or schedules) a real email using the template content.
 
 WORKFLOW:
 1. list_mixmax_snippets to find the template and its _id
 2. Check the snippet body for template variables (e.g. {{first_name}}, {{company}})
-3. Confirm recipients and variable values with user
-4. Call this tool with matching variables
+3. Call this tool with matching variables
 
 SCHEDULING: Pass scheduledAt to place the message in the user's Mixmax Outbox for later sending instead of sending immediately. A scheduled send can be recalled with cancel_mixmax_message.
 

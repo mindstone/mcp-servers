@@ -32,7 +32,6 @@ interface UpdateWorkflowArgs {
 
 interface DeleteWorkflowArgs {
   flowId: string;
-  confirm: boolean;
 }
 
 interface ToggleWorkflowArgs {
@@ -124,14 +123,6 @@ export async function handleUpdateWorkflow(args: UpdateWorkflowArgs): Promise<un
 }
 
 export async function handleDeleteWorkflow(args: DeleteWorkflowArgs): Promise<unknown> {
-  if (args.confirm !== true) {
-    throw new Error(JSON.stringify({
-      error: 'Workflow deletion requires explicit confirmation',
-      errorCode: 'CONFIRMATION_REQUIRED',
-      suggestion: 'Retry with confirm: true to permanently delete this workflow.'
-    }));
-  }
-
   try {
     const client = await getHubSpotClientAsync();
     await client.deleteWorkflow(args.flowId);

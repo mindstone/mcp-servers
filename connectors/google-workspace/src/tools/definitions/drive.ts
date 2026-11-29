@@ -445,7 +445,6 @@ COMMON MISTAKES:
     1. Verify account access with list_workspace_accounts
     2. Confirm account if multiple exist
     3. Check Drive write permissions
-    4. Confirm deletion is intended
     
     Example Flow:
     1. Check account access

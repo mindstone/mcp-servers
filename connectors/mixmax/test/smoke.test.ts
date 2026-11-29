@@ -17,6 +17,20 @@ describe('Smoke test — tool registration', () => {
     if (testClient) await testClient.close();
   });
 
+  it('leaves permission decisions to the host and keeps affected tools destructive', async () => {
+    testClient = await createTestClient({ env: { MIXMAX_API_TOKEN: 'test-mixmax-token', MCP_HOST_BRIDGE_STATE: '' } });
+    const { tools } = await testClient.client.listTools();
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+    for (const tool of tools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const name of ['send_mixmax_email', 'cancel_mixmax_message', 'send_mixmax_snippet', 'add_mixmax_sequence_recipients', 'remove_mixmax_sequence_recipients']) {
+      const tool = tools.find((tool) => tool.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
   it('registers exactly 13 tools with correct names', async () => {
     mswServer.use(...createMixmaxHandlers());
 

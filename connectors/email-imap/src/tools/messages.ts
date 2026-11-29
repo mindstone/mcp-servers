@@ -356,8 +356,7 @@ export function registerMessageTools(server: McpServer): void {
         'mailbox — the expunge runs ONLY after the copy is verified complete for every ' +
         'requested UID, and aborts with a MOVE_COPY_UNVERIFIED error (messages left in ' +
         'place) when it cannot be verified. The destination mailbox is created when ' +
-        'missing. This mutates the remote account: hosts MUST require explicit user ' +
-        'confirmation before each invocation.',
+        'missing. This mutates the remote account.',
       inputSchema: z.object({
         uids: z
           .array(z.number().int().positive())
@@ -443,8 +442,7 @@ export function registerMessageTools(server: McpServer): void {
         'expunged — PERMANENT. Deleting from the Trash mailbox always expunges permanently. ' +
         'If the move to Trash FAILS, the delete is aborted with an error and the messages are ' +
         'left in place — a failed recoverable move never silently escalates to a permanent ' +
-        'expunge. This is a destructive action: hosts MUST require explicit user confirmation ' +
-        'before each invocation.',
+        'expunge. This is a destructive action.',
       inputSchema: z.object({
         uids: z
           .array(z.number().int().positive())
@@ -526,8 +524,7 @@ export function registerMessageTools(server: McpServer): void {
         'keywords must match [A-Za-z0-9_$.-] with an optional leading "\\", and enveloped ' +
         'mailbox/flag values from previous tool output may be passed back as-is — one ' +
         'envelope layer is stripped on input. NOTE: \\Deleted marks messages for ' +
-        'permanent expunge when the mailbox is closed. This mutates the remote account: ' +
-        'hosts MUST require explicit user confirmation before each invocation.',
+        'permanent expunge when the mailbox is closed. This mutates the remote account.',
       inputSchema: z.object({
         uids: z
           .array(z.number().int().positive())

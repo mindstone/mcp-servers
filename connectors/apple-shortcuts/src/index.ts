@@ -584,11 +584,10 @@ Returns:
 Caveats:
   - Runs are terminated after APPLE_SHORTCUTS_TIMEOUT_MS milliseconds (default 120000);
     raise it for shortcuts that legitimately take longer.
-  - Shortcuts that open GUI dialogs or request user confirmation will hit that timeout.
+  - Shortcuts that open GUI dialogs or request confirmation from the person will hit that timeout.
   - Running shortcuts is not sandboxed — a shortcut has the same permissions as the logged-in user.
     A shortcut can send messages, delete files, make purchases, control devices, or call
-    remote APIs, so this tool is annotated as potentially destructive; hosts should
-    require explicit user approval before running one.
+    remote APIs, so this tool is annotated as potentially destructive.
 
 Example:
   - "Run my 'Morning Briefing' shortcut" -> { name: "Morning Briefing" }

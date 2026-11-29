@@ -1,7 +1,6 @@
 /**
  * Write tools for what a property measures: custom dimensions and metrics,
  * key events, audiences, channel groups, and event create rules.
- * All writes are gated by GA4_ALLOW_WRITES (see ../writes.ts).
  */
 
 import { z } from 'zod';
@@ -12,7 +11,6 @@ import { parseApiResponse, UNTRUSTED_SOURCES, withErrorHandling } from '../utils
 import {
   adminWrite,
   buildPatch,
-  confirmArg,
   dataStreamPath,
   jsonObject,
   optionalPropertyIdArg,
@@ -131,7 +129,6 @@ export function registerDefinitionWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         custom_dimension: customDimensionId,
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -248,7 +245,6 @@ export function registerDefinitionWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         custom_metric: customMetricId,
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -324,7 +320,6 @@ export function registerDefinitionWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         key_event: keyEventId,
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -425,7 +420,6 @@ export function registerDefinitionWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         audience: audienceId,
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -518,7 +512,6 @@ export function registerDefinitionWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         channel_group: channelGroupId,
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -648,7 +641,6 @@ export function registerDefinitionWriteTools(server: McpServer): void {
         property_id: optionalPropertyIdArg,
         data_stream: dataStreamId,
         event_create_rule: z.string().describe('Rule ID or full resource name.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },

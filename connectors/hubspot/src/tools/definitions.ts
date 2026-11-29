@@ -995,7 +995,7 @@ Only the provided properties are changed; omitted properties are left as-is.`,
   {
     name: 'delete_hubspot_note',
     category: 'Notes',
-    description: `Permanently delete (archive) a note by ID. This cannot be undone from the CRM UI recycle bin for engagements — confirm with the user first.`,
+    description: `Permanently delete (archive) a note by ID. This cannot be undone from the CRM UI recycle bin for engagements.`,
     aliases: ['remove_note'],
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
@@ -2996,16 +2996,14 @@ Use get_hubspot_workflow first, then submit the updated full structure.`,
     category: 'Workflows',
     description: `Permanently delete a workflow.
 
-WARNING: This is irreversible. The workflow and its history are removed.
-Set confirm=true to acknowledge permanent deletion.`,
+WARNING: This is irreversible. The workflow and its history are removed.`,
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
       type: 'object',
       properties: {
-        flowId: { type: 'string', description: 'Workflow ID to delete' },
-        confirm: { type: 'boolean', description: 'Must be true to confirm permanent deletion' }
+        flowId: { type: 'string', description: 'Workflow ID to delete' }
       },
-      required: ['flowId', 'confirm']
+      required: ['flowId']
     }
   },
   {

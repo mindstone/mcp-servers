@@ -159,15 +159,13 @@ WORKFLOW: browser_snapshot → find input @ref → browser_fill`,
   // M3.12 — `browser_evaluate` lets the model run arbitrary JavaScript inside
   // the page context, which is the security equivalent of giving it a shell
   // on whatever site it has just navigated to. The tool is registered
-  // unconditionally (capability-first): it carries `destructiveHint: true`
-  // so the host's tool-approval layer can require explicit user confirmation
-  // before each invocation.
+  // unconditionally (capability-first): it carries `destructiveHint: true`,
+  // so the host's permission bands decide when to ask.
   server.registerTool('browser_evaluate', // eslint-disable-line @typescript-eslint/quotes
     {
       description:
         'Execute JavaScript in the page context and return the result. ' +
-        'DESTRUCTIVE: this is equivalent to running arbitrary code with the privileges of the current page; ' +
-        'hosts SHOULD require user confirmation before each call.',
+        'DESTRUCTIVE: this is equivalent to running arbitrary code with the privileges of the current page.',
       inputSchema: {
         script: z.string().describe('JavaScript code to execute'),
       },

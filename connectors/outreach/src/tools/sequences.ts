@@ -93,7 +93,7 @@ COMMON MISTAKES: Prospect must not already be active in the same sequence.`,
         // Enrolling a prospect in a sequence triggers real outbound emails to
         // the prospect — undeniably destructive in the MCP-annotation sense
         // (cannot be silently undone, has external side-effects on a real
-        // person's inbox). Hosts MUST gate this behind user confirmation.
+        // person's inbox). destructiveHint lets the host's permission bands decide when to ask.
         // (M3.3 — VAL-OUTREACH-005..007.)
         destructiveHint: true,
         idempotentHint: false,
@@ -140,7 +140,7 @@ WORKFLOW: Finds the prospect's sequence state for the given sequence, then appli
         readOnlyHint: false,
         // Interrupts real outbound email to a real person mid-sequence;
         // "remove" cannot be silently undone (re-enrollment restarts the
-        // sequence). Hosts MUST gate this behind user confirmation.
+        // sequence). destructiveHint lets the host's permission bands decide when to ask.
         destructiveHint: true,
         idempotentHint: false,
         openWorldHint: true,

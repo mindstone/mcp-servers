@@ -73,7 +73,7 @@ PAGINATION: Cursor-based. If hasNext is true, pass the "next" value as the next 
       description:
         `Send an email via Mixmax through the user's connected Gmail account.
 
-IMPORTANT: Confirm with the user before sending — this sends a real email immediately.
+IMPORTANT: this sends a real email immediately.
 
 BODY FORMAT: HTML is supported. Use <p>, <br>, <b>, <ul>, etc. for formatting. Plain text also works.
 
@@ -121,12 +121,11 @@ NOTE: This sends through Mixmax, not raw Gmail. The email will appear in the use
       description:
         `Cancel a scheduled (not yet sent) Mixmax message, recalling it before it goes out.
 
-IMPORTANT: Confirm with the user before calling — this is irreversible.
+IMPORTANT: this is irreversible.
 
 WORKFLOW:
 1. list_mixmax_messages and find the message with a "scheduled" timestamp and no "sent" timestamp
-2. Confirm the subject/recipients with the user
-3. Call this tool with the message _id
+2. Call this tool with the message _id
 
 NOTE: Only messages that have not been sent yet can be cancelled. An already-sent email CANNOT be recalled.`,
       inputSchema: z.object({

@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- Tool descriptions no longer tell the assistant to ask before deleting notes or workflows; the tools stay marked destructive so the host decides. Workflow deletion no longer needs a confirm argument. A call that still passes `confirm` keeps working: it is ignored.
+
 ### Fixed
 
 - Every successful HubSpot reply, including file uploads and token introspection, is now checked against the shape the tool expects. A reply that is not JSON or is missing a field the tool relies on fails with `INVALID_RESPONSE` instead of passing a half-read value on. Only operations that return nothing, and workflow enrollment, accept an empty (204) reply. A knowledge-base reply missing the queried fields is now `INVALID_RESPONSE` rather than an empty article list.

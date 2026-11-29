@@ -170,8 +170,6 @@ interface CopyDocumentTabArgs {
   sourceTabId?: string;
   target_tab_id?: string;
   targetTabId?: string;
-  overwrite_existing?: boolean;
-  overwriteExisting?: boolean;
   new_tab_title?: string;
   newTabTitle?: string;
   new_tab_parent_id?: string;
@@ -899,7 +897,6 @@ export async function handleCopyDocumentTab(args: CopyDocumentTabArgs): Promise<
   const documentId = readAliasedString(rawArgs, 'document_id', 'documentId');
   const sourceTabId = readAliasedString(rawArgs, 'source_tab_id', 'sourceTabId');
   const targetTabId = readAliasedString(rawArgs, 'target_tab_id', 'targetTabId');
-  const overwriteExisting = readAliasedBoolean(rawArgs, 'overwrite_existing', 'overwriteExisting');
   const newTabTitle = readAliasedString(rawArgs, 'new_tab_title', 'newTabTitle');
   const newTabParentId = readAliasedString(rawArgs, 'new_tab_parent_id', 'newTabParentId');
   const newTabPosition = readAliasedNumber(rawArgs, 'new_tab_position', 'newTabPosition');
@@ -920,7 +917,6 @@ export async function handleCopyDocumentTab(args: CopyDocumentTabArgs): Promise<
         documentId: documentId as string,
         sourceTabId: sourceTabId as string,
         ...(targetTabId !== undefined ? { targetTabId } : {}),
-        ...(overwriteExisting !== undefined ? { overwriteExisting } : {}),
         ...(newTabTitle !== undefined ? { newTabTitle } : {}),
         ...(newTabParentId !== undefined ? { newTabParentId } : {}),
         ...(newTabPosition !== undefined ? { newTabPosition } : {}),

@@ -5,7 +5,7 @@
 
 Voice agent phone calls, batch calling campaigns, call management, agent configuration, LLM prompt management, knowledge bases, chat history, and voice discovery via [Retell AI](https://www.retellai.com/) API.
 
-*Best for MCP hosts that want a local voice-operations connector for placing calls, checking call history, and adjusting agent prompts with user confirmation.*
+*Best for MCP hosts that want a local voice-operations connector for placing calls, checking call history, and adjusting agent prompts.*
 
 ## Status
 
@@ -29,7 +29,7 @@ Tools the host calls:
 1. `list_agents` — finds the support agent and its agent ID.
 2. `get_retell_llm` — checks the prompt and supported dynamic variables.
 3. `list_phone_numbers` — finds a registered outbound number.
-4. `create_phone_call` — places the call after host/user confirmation.
+4. `create_phone_call` — places the call.
 5. `get_call` — checks call status, transcript, and recording details.
 
 Response (trimmed):
@@ -132,21 +132,14 @@ Set the following environment variable:
 
 ## Security notes
 
-### Outbound phone calls require host confirmation
+### Outbound phone calls are marked destructive
 
-`create_phone_call` is marked as a real-world action. **The MCP host MUST
-require explicit user confirmation before invoking it.** Outbound calls
-are billed per minute against your Retell AI plan and a misfired call has
-real-world consequences (a stranger's phone rings, a recording is captured,
-your account is charged) that cannot be undone.
-
-Hosts integrating this connector are required to:
-
-- Surface the proposed `from_number` and `to_number` to the user before each
-  invocation.
-- Block the call until the user explicitly confirms.
-- Never auto-approve `create_phone_call` based on prior approvals — each call
-  MUST be confirmed individually.
+`create_phone_call` carries `destructiveHint: true`, so the host's permission
+settings decide when to ask you first. Outbound calls are billed per minute
+against your Retell AI plan, and a misfired call has real-world consequences
+(a stranger's phone rings, a recording is captured, your account is charged)
+that cannot be undone. When a host asks, it should show the proposed
+`from_number` and `to_number`.
 
 `from_number` and `to_number` are validated against the E.164 regex
 `/^\+[1-9]\d{1,14}$/` before any upstream request is made. Numbers must:
@@ -160,10 +153,9 @@ Malformed numbers are rejected locally with a structured
 
 ### Batch calls multiply the blast radius
 
-`create_batch_call` places one real, billed phone call per task. The same
-confirmation rules as `create_phone_call` apply to the whole batch: the host
-MUST surface the full recipient list (`from_number` plus every `to_number`)
-and get explicit user confirmation before invoking it. Consider checking
+`create_batch_call` places one real, billed phone call per task, and is
+marked destructive like `create_phone_call`. When a host asks, it should show
+the full recipient list (`from_number` plus every `to_number`). Consider checking
 `get_concurrency` first so a campaign does not starve inbound capacity.
 
 ### Knowledge-base file uploads are workspace-sandboxed for standalone clients
@@ -200,9 +192,10 @@ conversation-flow agent), and lookup failures each surface as explicit
 
 `delete_agent`, `delete_retell_llm`, and `delete_phone_number` are
 irreversible: agent and LLM deletion removes ALL versions, and a deleted
-phone number is released (you may not get the same number back). Hosts
-should require explicit confirmation and encourage checking bindings first
-(`list_phone_numbers`, `get_agent`).
+phone number is released (you may not get the same number back). These
+tools are marked `destructiveHint: true`, so the host's permission settings
+decide when to ask first; check bindings first (`list_phone_numbers`,
+`get_agent`).
 
 ### Configuration changes also need review
 

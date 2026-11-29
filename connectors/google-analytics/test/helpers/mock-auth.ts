@@ -17,15 +17,12 @@ export const TEST_GOOGLE_ACCESS_TOKEN = 'test-google-access-token';
 
 vi.mock('google-auth-library', () => {
   return {
-    GoogleAuth: class {
-      constructor() {
-        /* no-op */
-      }
-      async getClient() {
-        return {
+    GoogleAuth: vi.fn(function () {
+      return {
+        getClient: async () => ({
           getAccessToken: async () => ({ token: 'test-google-access-token' }),
-        };
-      }
-    },
+        }),
+      };
+    }),
   };
 });

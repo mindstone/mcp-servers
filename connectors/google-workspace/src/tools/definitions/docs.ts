@@ -733,8 +733,8 @@ export const docsTools: ToolMetadata[] = [
     apply with new_tab_title.
 
     Which target: to archive or duplicate a tab, use new_tab_title. To reset a tab in place from a
-    template (keeping its id, position and sub-tabs), use target_tab_id with overwrite_existing:
-    true, which clears the tab first. Never delete a tab in order to replace it: deleting also
+    template (keeping its id, position and sub-tabs), use target_tab_id, which clears the tab
+    first. Never delete a tab in order to replace it: deleting also
     deletes its sub-tabs. target_tab_id needs a real tab id ("default" is refused);
     source_tab_id and new_tab_parent_id accept "default" for the first tab.
 
@@ -759,7 +759,7 @@ export const docsTools: ToolMetadata[] = [
        { "email": "user@example.com", "document_id": "1ABC123xyz", "source_tab_id": "t.live01", "new_tab_title": "2031-10-13", "new_tab_parent_id": "t.live01", "new_tab_position": 0 }
 
     2. Reset the live tab from the Template tab (clears it first):
-       { "email": "user@example.com", "document_id": "1ABC123xyz", "source_tab_id": "t.tmpl02", "target_tab_id": "t.live01", "overwrite_existing": true }`,
+       { "email": "user@example.com", "document_id": "1ABC123xyz", "source_tab_id": "t.tmpl02", "target_tab_id": "t.live01" }`,
     aliases: ['copy_doc_tab', 'duplicate_document_tab', 'clone_document_tab'],
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
@@ -779,11 +779,7 @@ export const docsTools: ToolMetadata[] = [
         },
         target_tab_id: {
           type: 'string',
-          description: 'Existing tab to copy into; it is cleared first and needs overwrite_existing: true ("default" is not accepted). Not with new_tab_title.'
-        },
-        overwrite_existing: {
-          type: 'boolean',
-          description: 'Confirms that target_tab_id will be cleared and overwritten (required with target_tab_id).'
+          description: 'Existing tab to copy into; it is cleared first ("default" is not accepted). Not with new_tab_title.'
         },
         new_tab_title: {
           type: 'string',

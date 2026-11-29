@@ -160,7 +160,6 @@ export interface CopyTabOptions {
   documentId: string;
   sourceTabId: string; // "default" = the first top-level tab
   targetTabId?: string; // existing tab, cleared first; "default" refused
-  overwriteExisting?: boolean; // required with targetTabId
   newTabTitle?: string;
   newTabParentId?: string; // "default" = the first top-level tab
   newTabPosition?: number; // 0-based among the new tab's siblings; default: end

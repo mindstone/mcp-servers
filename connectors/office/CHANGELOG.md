@@ -11,6 +11,11 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- Tool descriptions no longer tell the assistant to ask before edits with limited undo support; the tools stay marked destructive so the host decides.
+- `rebel_office_powerpoint_update_text` and `rebel_office_powerpoint_set_speaker_notes` are now marked destructive, as the README already said, so the host decides when to ask before them too.
+
 ## [0.4.3] - 2026-11-26
 
 ### Changed

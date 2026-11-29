@@ -1330,12 +1330,11 @@ describe('HubSpot MCP - workflow tools', () => {
     expect(body.actions).toHaveLength(1);
   });
 
-  it('delete_hubspot_workflow deletes workflow with confirmation', async () => {
+  it('delete_hubspot_workflow deletes workflow with only flowId', async () => {
     mockApi.clearLog();
 
     const result = await client.callToolJson<{ success: boolean; message: string }>('delete_hubspot_workflow', {
       flowId: 'valid-flow-1',
-      confirm: true,
     });
 
     expect(result.success).toBe(true);
@@ -1345,6 +1344,20 @@ describe('HubSpot MCP - workflow tools', () => {
       r => r.method === 'DELETE' && r.pathname === '/automation/v4/flows/valid-flow-1'
     );
     expect(deleteReq).toBeDefined();
+  });
+
+  it('delete_hubspot_workflow ignores a leftover confirm from an older caller', async () => {
+    mockApi.clearLog();
+
+    const result = await client.callToolJson<{ success: boolean }>('delete_hubspot_workflow', {
+      flowId: 'valid-flow-1',
+      confirm: false,
+    });
+
+    expect(result.success).toBe(true);
+    expect(
+      mockApi.requestLog.find(r => r.method === 'DELETE' && r.pathname === '/automation/v4/flows/valid-flow-1')
+    ).toBeDefined();
   });
 
   it('activate_hubspot_workflow sets isEnabled true', async () => {

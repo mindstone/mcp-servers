@@ -931,11 +931,9 @@ liveDescribe('live: Docs tabs', { timeout: PROBE_TIMEOUT_MS }, () => {
     check(lastIsNestedBullet === true, 'setup: the overwrite target\'s last paragraph is not a nested bullet');
     check(lastIsCentred === true, 'setup: the overwrite target\'s last paragraph is not centred');
 
-    check(await refused('handleCopyDocumentTab', { source_tab_id: env.sourceTabId, target_tab_id: target }), 'copy into an existing tab without overwrite_existing was not refused');
     const result = await tool('handleCopyDocumentTab', {
       source_tab_id: env.sourceTabId,
       target_tab_id: target,
-      overwrite_existing: true,
     });
     notes.copyOverwrite = { ...copyCounts(result.text), isError: result.isError, tabId: target };
     check(!result.isError && result.text.includes('Verification: passed'), `copy into an existing tab: ${verificationSummary(result.text)}`);

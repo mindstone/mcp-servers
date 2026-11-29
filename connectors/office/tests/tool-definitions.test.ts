@@ -238,3 +238,19 @@ it('keeps the public tool names and input schemas unchanged', async () => {
   const surface = [...hooks.registeredTools].map(([name, tool]) => ({ name, inputSchema: tool.inputSchema }));
   expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"7e1b1008aa7f7ce03adbbcd53ccc6289ef9684887f7db4d1005224b7ac0044bc"`);
 });
+
+it('leaves permission decisions to the host and keeps undo-limited tools destructive', async () => {
+  const { tools } = await client.listTools();
+  const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+  // Kept on purpose (PowerPoint for Mac): it protects the person's newer edits, not a permission ask.
+  const keptNewerEditCheck = 'ask the user before reversing if it has changed since the edit';
+  for (const tool of tools) {
+    const text = JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }).replaceAll(keptNewerEditCheck, '');
+    expect.soft(text, tool.name).not.toMatch(askFirst);
+  }
+  for (const name of ['rebel_office_excel_delete_worksheet', 'rebel_office_powerpoint_delete_shape', 'rebel_office_powerpoint_delete_slide', 'rebel_office_powerpoint_apply_layout', 'rebel_office_powerpoint_update_text', 'rebel_office_powerpoint_set_speaker_notes']) {
+    const tool = tools.find((tool) => tool.name === name);
+    expect(tool, name).toBeDefined();
+    expect(tool!.annotations?.destructiveHint, name).toBe(true);
+  }
+});

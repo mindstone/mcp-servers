@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- Tool descriptions no longer tell the assistant to ask before running page scripts; the tools stay marked destructive so the host decides.
+
 ## [0.3.0] - 2026-11-27
 
 ### Changed

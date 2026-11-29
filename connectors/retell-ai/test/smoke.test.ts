@@ -66,6 +66,21 @@ describe('Smoke test — Retell AI MCP server', () => {
     expect(toolNames).toEqual(EXPECTED_TOOLS);
   });
 
+  it('leaves permission decisions to the host and keeps call tools destructive', async () => {
+    mswServer.use(...createRetellHandlers());
+    testClient = await createTestClient({ env: { RETELL_API_KEY: MOCK_API_KEY, MCP_HOST_BRIDGE_STATE: '' } });
+    const { tools } = await testClient.client.listTools();
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit (user )?(confirmation|approval)|ask the user (before|first)/i;
+    for (const tool of tools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const name of ['create_phone_call', 'create_batch_call']) {
+      const tool = tools.find((tool) => tool.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
   it('should have non-empty descriptions for all tools', async () => {
     mswServer.use(...createRetellHandlers());
 

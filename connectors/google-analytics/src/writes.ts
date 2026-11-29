@@ -1,14 +1,14 @@
 /**
  * Shared plumbing for the Admin API write tools.
  *
- * Every write goes through `adminWrite`, which enforces the GA4_ALLOW_WRITES
- * opt-in before any request leaves the process (invariant #7), validates the
- * response at the boundary, and envelopes the returned resource (invariant #6).
+ * Every write goes through `adminWrite`, which validates the response at the
+ * boundary and envelopes the returned resource (invariant #6). Destructive
+ * annotations let the host's permission bands decide when to ask.
  */
 
 import { z } from 'zod';
 import { assertResourceIdSegment, googleApi, paginate, propertyPath, Bases } from './client.js';
-import { GoogleAnalyticsError, WRITES_ENV_VAR, writesEnabled } from './types.js';
+import { GoogleAnalyticsError } from './types.js';
 import { wrapUntrustedJsonStrings } from './untrusted-content.js';
 import { compactObject, parseApiResponse, UNTRUSTED_SOURCES } from './utils.js';
 
@@ -29,7 +29,7 @@ export const READ_ONLY = {
 } as const;
 
 /** Description suffix shared by every write tool. */
-export const WRITE_NOTE = `Changes live GA4 configuration. Requires ${WRITES_ENV_VAR}=true and the Editor role on the property.`;
+export const WRITE_NOTE = 'Changes live GA4 configuration. Needs the Editor role on the property and credentials with the analytics.edit scope.';
 
 export const propertyIdArg = z
   .string()
@@ -41,24 +41,6 @@ export const optionalPropertyIdArg = z
   .describe(
     'GA4 property ID, with or without the properties/ prefix. Falls back to GA4_PROPERTY_ID. Ignored when the resource is passed as a full resource name.',
   );
-
-/**
- * Removal tools take `confirm: true` so a host or model cannot remove
- * configuration by passing only an ID.
- */
-export const confirmArg = z
-  .literal(true)
-  .describe('Must be true. Confirms the removal of this resource.');
-
-export function assertWritesEnabled(): void {
-  if (!writesEnabled()) {
-    throw new GoogleAnalyticsError(
-      'Write tools are disabled for this connector.',
-      'WRITES_DISABLED',
-      `Set ${WRITES_ENV_VAR}=true in the MCP server environment to allow changes to GA4 configuration, and mint credentials with the analytics.edit scope.`,
-    );
-  }
-}
 
 const resourceSchema = z.object({ name: z.string().optional() }).passthrough();
 
@@ -139,7 +121,6 @@ interface AdminWriteOptions {
  * the resource is user-authored configuration and is enveloped wholesale.
  */
 export async function adminWrite(options: AdminWriteOptions): Promise<string> {
-  assertWritesEnabled();
   const response = await googleApi(`/${options.path}`, {
     method: options.method,
     body: options.body,

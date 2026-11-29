@@ -102,8 +102,7 @@ export const chatTools: ToolMetadata[] = [
     category: "Chat",
     description: `Post a plain-text message to a Google Chat space as the authenticated user.
 
-    This sends a real message visible to everyone in the space. Confirm the space
-    and the message content with the user before sending.
+    This sends a real message visible to everyone in the space.
 
     Use list_chat_spaces first to find the space resource name (e.g. "spaces/AAAA...").
 

@@ -121,6 +121,7 @@ describe('undo instructions from the edit registry', () => {
         expect(result.undo, name).toEqual(expect.any(String));
         expect(tool.description.endsWith(result.undo), name).toBe(true);
         expect(result.undo).not.toContain('<untrusted-content');
+        expect(result.undo, name).not.toMatch(/confirm with the user/i);
       } else expect(result).not.toHaveProperty('undo');
       expect(format(stampUntrustedSource({ success: false }, app, action)).result).not.toHaveProperty('undo');
     }
@@ -138,7 +139,12 @@ describe('undo instructions from the edit registry', () => {
       expect(undo('set_speaker_notes')).toMatch(/blank.*cannot be undone exactly/i);
       expect(undo('format_shape')).toMatch(/non-solid.*cannot be undone exactly/i);
       expect(undo('format_shape')).toMatch(/no line.*cannot be undone exactly/i);
-      for (const action of ['delete_shape', 'delete_slide', 'apply_layout']) expect(undo(action)).toMatch(/confirm with the user first/i);
+      for (const action of ['delete_shape', 'delete_slide', 'apply_layout']) {
+        expect(undo(action)).toContain('cannot be undone exactly with these tools');
+      }
+      for (const action of ['delete_shape', 'delete_slide', 'apply_layout', 'update_text', 'set_speaker_notes', 'format_shape']) {
+        expect(undo(action), action).not.toMatch(/confirm with the user/i);
+      }
       expect(undo('reorder_slides')).toMatch(/from.*to.*swapped/i);
       expect(undo('update_text')).not.toContain('hostile');
       for (const action of ['add_text_box', 'add_shape', 'add_image', 'add_slide', 'update_text', 'set_speaker_notes', 'format_shape', 'reorder_slides']) {
@@ -162,10 +168,13 @@ it.each(['win32', 'darwin'] as const)('advertises and returns the same undo inst
         expect(result.undo, name).toEqual(expect.any(String));
         expect(tool.description.endsWith(result.undo), name).toBe(true);
         if (app === 'powerpoint' && platform === 'darwin') expect(result.undo).toContain("can't reliably undo add-in edits with Cmd+Z");
+        // The advertised description, as composed on this platform, asks nothing beyond the kept newer-edit check.
+        expect(tool.description.replaceAll('ask the user before reversing if it has changed since the edit', ''), name).not.toMatch(/confirm with the user|ask the user (before|first)/i);
       } else expect(tool.description).not.toMatch(/Ctrl\+Z|Cmd\+Z|cannot be undone/);
     }
     const undo = (app: string, action: string) => JSON.parse(current.toMcpResult(current.stampUntrustedSource({ success: true, data: {} }, app, action)).content[0].text).undo;
     expect(undo('excel', 'delete_worksheet')).toContain("clears Excel's undo history");
+    expect(undo('excel', 'delete_worksheet')).not.toMatch(/confirm with the user/i);
     expect(undo('excel', 'delete_rows_columns')).toContain('Ctrl+Z');
     if (platform === 'win32') {
       expect(undo('powerpoint', 'delete_slide')).toBe('The user can undo this with Ctrl+Z (Cmd+Z on Mac).');

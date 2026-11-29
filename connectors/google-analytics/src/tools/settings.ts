@@ -1,7 +1,7 @@
 /**
  * Reporting-behaviour tools: annotations, attribution, calculated metrics,
  * event edit rules, Google Signals, and data sharing. Reads are always
- * available; writes are gated by GA4_ALLOW_WRITES (see ../writes.ts).
+ * available.
  */
 
 import { z } from 'zod';
@@ -14,7 +14,6 @@ import {
   adminList,
   adminWrite,
   buildPatch,
-  confirmArg,
   dataStreamPath,
   jsonObject,
   optionalPropertyIdArg,
@@ -176,7 +175,6 @@ export function registerSettingsTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         annotation: z.string().describe('Annotation ID or full resource name.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -222,7 +220,6 @@ export function registerSettingsTools(server: McpServer): void {
         ads_web_conversion_data_export_scope: enumValue(
           'Channels that can receive credit in linked Google Ads: PAID_AND_ORGANIC_CHANNELS or GOOGLE_PAID_CHANNELS.',
         ).optional(),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -333,7 +330,6 @@ export function registerSettingsTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         calculated_metric: z.string().describe('Calculated metric ID or full resource name.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -438,7 +434,6 @@ export function registerSettingsTools(server: McpServer): void {
         property_id: optionalPropertyIdArg,
         data_stream: dataStreamId,
         event_edit_rule: z.string().describe('Rule ID or full resource name.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },

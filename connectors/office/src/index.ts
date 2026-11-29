@@ -806,24 +806,24 @@ const UNDO_WORDING = {
   word: { default: nativeUndo },
   excel: {
     default: nativeUndo,
-    delete_worksheet: "Excel can't undo this, and it clears Excel's undo history. Confirm with the user first.",
+    delete_worksheet: "Excel can't undo this, and it clears Excel's undo history.",
   },
   powerpoint: {
     default: nativeUndo,
     add_slide: 'Without title, subtitle or body, the user can undo this with Ctrl+Z. With title, subtitle or body, use Ctrl+Z twice (text, then slide), or rebel_office_powerpoint_delete_slide: find data.slideId in rebel_office_powerpoint_get_slides and use its slideNumber as slideIndex.' + reuseReturnedText,
     darwin: {
-      default: 'This cannot be undone exactly with these tools; confirm with the user first.',
+      default: 'This cannot be undone exactly with these tools.',
       add_text_box: deleteAddedShape,
       add_shape: deleteAddedShape,
       add_image: deleteAddedShape,
       add_slide: 'To reverse this, use rebel_office_powerpoint_delete_slide: find data.slideId in rebel_office_powerpoint_get_slides and use its slideNumber as slideIndex.' + reuseReturnedText,
-      update_text: 'To restore plain text, use rebel_office_powerpoint_update_text with the original slideIndex, target.type="shapeId", target.shapeId=data.shapeId and text=data.previousText, if non-empty; the original text\'s mixed formatting is not restored. Blank previous text or formatting changed by update_text cannot be undone exactly with these tools; confirm with the user first.' + reuseReturnedText,
-      set_speaker_notes: 'To reverse this, use rebel_office_powerpoint_set_speaker_notes with slideIndex=data.slideNumber and notes=data.previousNotes, if non-empty. Previously blank notes cannot be undone exactly with these tools; confirm with the user first.' + reuseReturnedText,
-      format_shape: 'To reverse representable values, use rebel_office_powerpoint_format_shape with slideIndex=data.slideIndex, target.type="shapeId", target.shapeId=data.shapeId and formatting=data.previous. A non-solid previous fill (data.previousFillType), no line, or previous lineWidth, width or height of zero cannot be undone exactly with these tools; confirm with the user first.' + reuseReturnedText,
+      update_text: 'To restore plain text, use rebel_office_powerpoint_update_text with the original slideIndex, target.type="shapeId", target.shapeId=data.shapeId and text=data.previousText, if non-empty; the original text\'s mixed formatting is not restored. Blank previous text or formatting changed by update_text cannot be undone exactly with these tools.' + reuseReturnedText,
+      set_speaker_notes: 'To reverse this, use rebel_office_powerpoint_set_speaker_notes with slideIndex=data.slideNumber and notes=data.previousNotes, if non-empty. Previously blank notes cannot be undone exactly with these tools.' + reuseReturnedText,
+      format_shape: 'To reverse representable values, use rebel_office_powerpoint_format_shape with slideIndex=data.slideIndex, target.type="shapeId", target.shapeId=data.shapeId and formatting=data.previous. A non-solid previous fill (data.previousFillType), no line, or previous lineWidth, width or height of zero cannot be undone exactly with these tools.' + reuseReturnedText,
       reorder_slides: 'To reverse this, use rebel_office_powerpoint_reorder_slides with data.from and data.to swapped: fromIndex=data.to, toIndex=data.from.' + reuseReturnedText,
-      delete_shape: 'This cannot be undone exactly with these tools; confirm with the user first.',
-      delete_slide: 'This cannot be undone exactly with these tools; confirm with the user first.',
-      apply_layout: 'This cannot be undone exactly with these tools; confirm with the user first.',
+      delete_shape: 'This cannot be undone exactly with these tools.',
+      delete_slide: 'This cannot be undone exactly with these tools.',
+      apply_layout: 'This cannot be undone exactly with these tools.',
     },
   },
 };
@@ -4221,7 +4221,7 @@ registerTool(TOOL_NAMES.pptUpdateText, {
       "text"
     ]
   },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 }, async (input) => {
   const result = await sidecarRequest('powerpoint', 'update_text', {
     slideIndex: input.slideIndex, target: input.target, text: input.text, formatting: input.formatting,
@@ -4278,7 +4278,7 @@ registerTool(TOOL_NAMES.pptSetSpeakerNotes, {
       "notes"
     ]
   },
-  annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false },
+  annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false },
 }, async (input) => {
   const result = await sidecarRequest('powerpoint', 'set_speaker_notes', {
     slideIndex: input.slideIndex, notes: input.notes,

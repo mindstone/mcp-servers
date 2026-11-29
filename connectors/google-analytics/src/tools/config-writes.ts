@@ -2,7 +2,6 @@
  * Write tools for how a property is set up: the property itself, data
  * streams, enhanced measurement, Measurement Protocol secrets, product links
  * (Google Ads, Firebase, BigQuery), and data retention.
- * All writes are gated by GA4_ALLOW_WRITES (see ../writes.ts).
  */
 
 import { z } from 'zod';
@@ -14,7 +13,6 @@ import {
   adminGet,
   adminWrite,
   buildPatch,
-  confirmArg,
   dataStreamPath,
   optionalPropertyIdArg,
   propertyChildPath,
@@ -141,7 +139,7 @@ export function registerConfigWriteTools(server: McpServer): void {
     'ga_delete_property',
     {
       description: `Move a property to the trash. Google permanently deletes it after 35 days unless it is restored in the GA4 UI. ${WRITE_NOTE}`,
-      inputSchema: { property_id: propertyIdArg, confirm: confirmArg },
+      inputSchema: { property_id: propertyIdArg },
       annotations: WRITE,
     },
     withErrorHandling(async (args) =>
@@ -156,8 +154,8 @@ export function registerConfigWriteTools(server: McpServer): void {
   server.registerTool(
     'ga_acknowledge_user_data_collection',
     {
-      description: `Accept Google's user-data collection terms for a property, which GA4 requires before Measurement Protocol secrets can be created. This is a legal acknowledgement on behalf of the property owner; only call it when a person has agreed to it. ${WRITE_NOTE}`,
-      inputSchema: { property_id: propertyIdArg, confirm: confirmArg },
+      description: `Accept Google's user-data collection terms for a property, which GA4 requires before Measurement Protocol secrets can be created. This is a legal acknowledgement on behalf of the property owner. ${WRITE_NOTE}`,
+      inputSchema: { property_id: propertyIdArg },
       annotations: WRITE,
     },
     withErrorHandling(async (args) =>
@@ -234,7 +232,6 @@ export function registerConfigWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         data_stream: dataStreamId,
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -361,7 +358,6 @@ export function registerConfigWriteTools(server: McpServer): void {
         property_id: optionalPropertyIdArg,
         data_stream: dataStreamId,
         secret: z.string().describe('Secret ID or full resource name (from ga_list_measurement_protocol_secrets).'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -433,7 +429,6 @@ export function registerConfigWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         google_ads_link: z.string().describe('Link ID or full resource name.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -478,7 +473,6 @@ export function registerConfigWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         firebase_link: z.string().describe('Link ID or full resource name (from ga_list_firebase_links).'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -579,7 +573,6 @@ export function registerConfigWriteTools(server: McpServer): void {
       inputSchema: {
         property_id: optionalPropertyIdArg,
         bigquery_link: z.string().describe('Link ID or full resource name.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },
@@ -606,7 +599,6 @@ export function registerConfigWriteTools(server: McpServer): void {
           .boolean()
           .optional()
           .describe('Restart the retention period each time a user is active.'),
-        confirm: confirmArg,
       },
       annotations: WRITE,
     },

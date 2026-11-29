@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+### Changed
+
+- The `create_batch_call` description no longer tells the host to get confirmation first; the call tools stay marked destructive so the host decides when to ask.
+
 ## [0.4.1] - 2026-11-23
 
 ### Changed

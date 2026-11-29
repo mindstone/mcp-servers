@@ -155,8 +155,7 @@ export function registerMailboxTools(server: McpServer): void {
     'email_create_mailbox',
     {
       description:
-        'Create a new mailbox/folder. This mutates the remote account: hosts MUST require ' +
-        'explicit user confirmation before each invocation.',
+        'Create a new mailbox/folder. This mutates the remote account.',
       inputSchema: z.object({
         name: z.string().trim().min(1).describe('Name of the mailbox/folder to create'),
       }),
@@ -187,8 +186,7 @@ export function registerMailboxTools(server: McpServer): void {
     {
       description:
         'Rename a mailbox/folder. All messages inside move with it. INBOX cannot be renamed. ' +
-        'This mutates the remote account: hosts MUST require explicit user confirmation before ' +
-        'each invocation.',
+        'This mutates the remote account.',
       inputSchema: z.object({
         old_name: z.string().trim().min(1).describe('Current mailbox/folder name'),
         new_name: z.string().trim().min(1).describe('New mailbox/folder name'),
@@ -224,7 +222,7 @@ export function registerMailboxTools(server: McpServer): void {
     {
       description:
         'Permanently delete a mailbox/folder and ALL messages inside it. This is a destructive ' +
-        'action: hosts MUST require explicit user confirmation before each invocation. ' +
+        'action. ' +
         'INBOX cannot be deleted.',
       inputSchema: z.object({
         name: z.string().trim().min(1).describe('Name of the mailbox/folder to delete'),

@@ -40,6 +40,21 @@ describe('Smoke test — tool registration', () => {
     if (testClient) await testClient.close();
   });
 
+  it('leaves permission decisions to the host and keeps affected tools destructive', async () => {
+    const { createTestClient } = await import('./helpers/mcp-test-client.js');
+    testClient = await createTestClient({ env: { EMAIL_IMAP_EMAIL: 'test@example.com', EMAIL_IMAP_PASSWORD: 'test-password', EMAIL_IMAP_PROVIDER: 'icloud', MCP_HOST_BRIDGE_STATE: '' } });
+    const { tools } = await testClient.client.listTools();
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+    for (const tool of tools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const name of ['email_update_draft', 'email_delete_draft', 'email_create_mailbox', 'email_rename_mailbox', 'email_delete_mailbox', 'email_move_messages', 'email_delete', 'email_set_flags']) {
+      const tool = tools.find((tool) => tool.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
   it('registers exactly 17 tools with correct names', async () => {
     const { createTestClient } = await import('./helpers/mcp-test-client.js');
 

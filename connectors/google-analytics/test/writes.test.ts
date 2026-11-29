@@ -1,8 +1,10 @@
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { describe, it, expect, afterEach } from 'vitest';
+import { describe, it, expect, afterEach, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import './helpers/mock-auth.js';
+import { GoogleAuth } from 'google-auth-library';
+import { adcLoginCommand, ANALYTICS_SCOPE, ANALYTICS_EDIT_SCOPE } from '../src/types.js';
 import { mswServer } from './helpers/setup.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 
@@ -72,15 +74,14 @@ function recordingHandler(calls: RecordedCall[]) {
 
 let testClient: McpTestClient | undefined;
 
-async function setup(env: Record<string, string> = {}) {
+async function setup() {
+  vi.stubEnv('GA4_ALLOW_WRITES', undefined);
   const calls: RecordedCall[] = [];
   mswServer.use(recordingHandler(calls));
   testClient = await createTestClient({
     env: {
       GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC,
       GA4_PROPERTY_ID: '200',
-      GA4_ALLOW_WRITES: 'true',
-      ...env,
     },
   });
   return calls;
@@ -94,6 +95,7 @@ async function call(name: string, args: Record<string, unknown>) {
 afterEach(async () => {
   if (testClient) await testClient.close();
   testClient = undefined;
+  vi.unstubAllEnvs();
 });
 
 interface WriteCase {
@@ -105,8 +107,6 @@ interface WriteCase {
   updateMask?: string;
   body?: Record<string, unknown>;
 }
-
-const CONFIRM = { confirm: true };
 
 const WRITE_CASES: WriteCase[] = [
   // Definitions
@@ -126,7 +126,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_archive_custom_dimension',
-    args: { custom_dimension: '11', ...CONFIRM },
+    args: { custom_dimension: '11' },
     method: 'POST',
     path: 'properties/200/customDimensions/11:archive',
   },
@@ -146,7 +146,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_archive_custom_metric',
-    args: { custom_metric: '12', ...CONFIRM },
+    args: { custom_metric: '12' },
     method: 'POST',
     path: 'properties/200/customMetrics/12:archive',
   },
@@ -171,7 +171,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_key_event',
-    args: { key_event: '13', ...CONFIRM },
+    args: { key_event: '13' },
     method: 'DELETE',
     path: 'properties/200/keyEvents/13',
   },
@@ -199,7 +199,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_archive_audience',
-    args: { audience: '14', ...CONFIRM },
+    args: { audience: '14' },
     method: 'POST',
     version: 'v1alpha',
     path: 'properties/200/audiences/14:archive',
@@ -221,7 +221,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_channel_group',
-    args: { channel_group: '15', ...CONFIRM },
+    args: { channel_group: '15' },
     method: 'DELETE',
     version: 'v1alpha',
     path: 'properties/200/channelGroups/15',
@@ -248,7 +248,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_event_create_rule',
-    args: { data_stream: '300', event_create_rule: '16', ...CONFIRM },
+    args: { data_stream: '300', event_create_rule: '16' },
     method: 'DELETE',
     version: 'v1alpha',
     path: 'properties/200/dataStreams/300/eventCreateRules/16',
@@ -270,13 +270,13 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_property',
-    args: { property_id: '200', ...CONFIRM },
+    args: { property_id: '200' },
     method: 'DELETE',
     path: 'properties/200',
   },
   {
     tool: 'ga_acknowledge_user_data_collection',
-    args: { property_id: '200', ...CONFIRM },
+    args: { property_id: '200' },
     method: 'POST',
     path: 'properties/200:acknowledgeUserDataCollection',
   },
@@ -296,7 +296,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_data_stream',
-    args: { data_stream: '300', ...CONFIRM },
+    args: { data_stream: '300' },
     method: 'DELETE',
     path: 'properties/200/dataStreams/300',
   },
@@ -316,7 +316,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_measurement_protocol_secret',
-    args: { data_stream: '300', secret: '17', ...CONFIRM },
+    args: { data_stream: '300', secret: '17' },
     method: 'DELETE',
     path: 'properties/200/dataStreams/300/measurementProtocolSecrets/17',
   },
@@ -336,7 +336,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_google_ads_link',
-    args: { google_ads_link: '18', ...CONFIRM },
+    args: { google_ads_link: '18' },
     method: 'DELETE',
     path: 'properties/200/googleAdsLinks/18',
   },
@@ -348,7 +348,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_firebase_link',
-    args: { firebase_link: '19', ...CONFIRM },
+    args: { firebase_link: '19' },
     method: 'DELETE',
     path: 'properties/200/firebaseLinks/19',
   },
@@ -370,14 +370,14 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_bigquery_link',
-    args: { bigquery_link: '20', ...CONFIRM },
+    args: { bigquery_link: '20' },
     method: 'DELETE',
     version: 'v1alpha',
     path: 'properties/200/bigQueryLinks/20',
   },
   {
     tool: 'ga_update_data_retention_settings',
-    args: { property_id: '200', event_data_retention: 'FOURTEEN_MONTHS', ...CONFIRM },
+    args: { property_id: '200', event_data_retention: 'FOURTEEN_MONTHS' },
     method: 'PATCH',
     path: 'properties/200/dataRetentionSettings',
     updateMask: 'eventDataRetention',
@@ -407,7 +407,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_annotation',
-    args: { annotation: '21', ...CONFIRM },
+    args: { annotation: '21' },
     method: 'DELETE',
     version: 'v1alpha',
     path: 'properties/200/reportingDataAnnotations/21',
@@ -417,7 +417,6 @@ const WRITE_CASES: WriteCase[] = [
     args: {
       property_id: '200',
       reporting_attribution_model: 'PAID_AND_ORGANIC_CHANNELS_LAST_CLICK',
-      ...CONFIRM,
     },
     method: 'PATCH',
     version: 'v1alpha',
@@ -448,7 +447,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_calculated_metric',
-    args: { calculated_metric: 'cost_per_signup', ...CONFIRM },
+    args: { calculated_metric: 'cost_per_signup' },
     method: 'DELETE',
     version: 'v1alpha',
     path: 'properties/200/calculatedMetrics/cost_per_signup',
@@ -476,7 +475,7 @@ const WRITE_CASES: WriteCase[] = [
   },
   {
     tool: 'ga_delete_event_edit_rule',
-    args: { data_stream: '300', event_edit_rule: '22', ...CONFIRM },
+    args: { data_stream: '300', event_edit_rule: '22' },
     method: 'DELETE',
     version: 'v1alpha',
     path: 'properties/200/dataStreams/300/eventEditRules/22',
@@ -497,7 +496,6 @@ describe('write tools — request shape', () => {
     expect(sent.path).toBe(testCase.path);
     expect(sent.updateMask).toBe(testCase.updateMask ?? null);
     if (testCase.body) expect(sent.body).toMatchObject(testCase.body);
-    // The confirmation flag is a tool-level guard and never reaches Google.
     expect(JSON.stringify(sent.body ?? {})).not.toContain('confirm');
   });
 
@@ -511,36 +509,54 @@ describe('write tools — request shape', () => {
   });
 });
 
-describe('write tools — guards', () => {
-  it('refuses every write when GA4_ALLOW_WRITES is not set, without calling Google', async () => {
-    const calls = await setup({ GA4_ALLOW_WRITES: '' });
+describe('write tools — permissions and validation', () => {
+  it('runs every write without any env opt-in', async () => {
+    const calls = await setup();
+    expect(process.env.GA4_ALLOW_WRITES).toBeUndefined();
     for (const testCase of WRITE_CASES) {
       const { result, parsed } = await call(testCase.tool, testCase.args);
-      expect(result.isError, testCase.tool).toBe(true);
-      expect(parsed.code, testCase.tool).toBe('WRITES_DISABLED');
+      expect(result.isError ?? false, testCase.tool).toBe(false);
+      expect(parsed.ok, testCase.tool).toBe(true);
     }
-    expect(calls).toHaveLength(0);
+    expect(calls).toHaveLength(WRITE_CASES.length);
   });
 
-  it('treats values other than true/1 as disabled', async () => {
-    const calls = await setup({ GA4_ALLOW_WRITES: 'yes' });
-    const { parsed } = await call('ga_create_key_event', {
-      property_id: '200',
-      event_name: 'sign_up',
-      counting_method: 'ONCE_PER_EVENT',
-    });
-    expect(parsed.code).toBe('WRITES_DISABLED');
-    expect(calls).toHaveLength(0);
-  });
-
-  it('rejects removals without confirm: true', async () => {
+  it('runs removals without confirm and advertises no confirm argument', async () => {
     const calls = await setup();
-    for (const args of [{ key_event: '13' }, { key_event: '13', confirm: false }]) {
-      const { result, parsed } = await call('ga_delete_key_event', args);
-      expect(result.isError).toBe(true);
-      expect(String(parsed.sdkError)).toContain('confirm');
+    const { tools } = await testClient!.client.listTools();
+    for (const testCase of WRITE_CASES) {
+      const tool = tools.find((tool) => tool.name === testCase.tool)!;
+      expect(tool.inputSchema.properties, tool.name).not.toHaveProperty('confirm');
+      expect(tool.annotations?.destructiveHint, tool.name).toBe(true);
+      if (testCase.method === 'DELETE' || testCase.path.endsWith(':archive')) {
+        const { parsed } = await call(testCase.tool, testCase.args);
+        expect(parsed.ok, testCase.tool).toBe(true);
+      }
     }
-    expect(calls).toHaveLength(0);
+    expect(calls.length).toBeGreaterThan(0);
+  });
+
+  it('ignores a leftover GA4_ALLOW_WRITES and confirm from an older setup', async () => {
+    vi.stubEnv('GA4_ALLOW_WRITES', 'false');
+    const calls = await setup();
+    for (const testCase of WRITE_CASES) {
+      const { result, parsed } = await call(testCase.tool, { ...testCase.args, confirm: false });
+      expect(result.isError ?? false, testCase.tool).toBe(false);
+      expect(parsed.ok, testCase.tool).toBe(true);
+    }
+    expect(calls).toHaveLength(WRITE_CASES.length);
+  });
+
+  it('requests readonly and edit scopes together and shows both in the ADC command', async () => {
+    await setup();
+    const { getAuth, resetAuthForTests } = await import('../src/auth.js');
+    resetAuthForTests();
+    getAuth();
+    expect(vi.mocked(GoogleAuth)).toHaveBeenLastCalledWith({
+      keyFilename: FIXTURE_ADC,
+      scopes: [ANALYTICS_SCOPE, ANALYTICS_EDIT_SCOPE],
+    });
+    expect(adcLoginCommand()).toContain(`--scopes=${ANALYTICS_SCOPE},${ANALYTICS_EDIT_SCOPE}`);
   });
 
   it('rejects an update with no fields to change', async () => {
@@ -564,7 +580,7 @@ describe('write tools — guards', () => {
     const badCalls: Array<[string, Record<string, unknown>]> = [
       ['ga_create_custom_dimension', { property_id: '200', parameter_name: 'bad name', display_name: 'x', scope: 'EVENT' }],
       ['ga_create_google_ads_link', { property_id: '200', customer_id: '123-456-7890' }],
-      ['ga_update_data_retention_settings', { property_id: '200', event_data_retention: 'FOREVER', confirm: true }],
+      ['ga_update_data_retention_settings', { property_id: '200', event_data_retention: 'FOREVER' }],
     ];
     for (const [tool, args] of badCalls) {
       const { result, parsed } = await call(tool, args);
@@ -590,7 +606,6 @@ describe('write tools — resource names and output', () => {
     await call('ga_delete_event_create_rule', {
       data_stream: 'ignored',
       event_create_rule: 'properties/999/dataStreams/301/eventCreateRules/16',
-      confirm: true,
     });
     expect(calls[0].path).toBe('properties/999/dataStreams/301/eventCreateRules/16');
   });
@@ -611,13 +626,13 @@ describe('write tools — resource names and output', () => {
 
   it('reports the deleted resource name when Google returns an empty body', async () => {
     await setup();
-    const { parsed } = await call('ga_delete_key_event', { key_event: '13', confirm: true });
+    const { parsed } = await call('ga_delete_key_event', { key_event: '13' });
     expect(parsed).toEqual({ ok: true, action: 'keyEvents.delete', name: 'properties/200/keyEvents/13' });
   });
 
   it('sends the exact acknowledgement sentence Google requires', async () => {
     const calls = await setup();
-    await call('ga_acknowledge_user_data_collection', { property_id: '200', confirm: true });
+    await call('ga_acknowledge_user_data_collection', { property_id: '200' });
     expect((calls[0].body as { acknowledgement: string }).acknowledgement).toMatch(
       /^I acknowledge that I have the necessary privacy disclosures and rights from my end users/,
     );
@@ -635,7 +650,7 @@ describe('write tools — API errors', () => {
       ),
     );
     testClient = await createTestClient({
-      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_ALLOW_WRITES: 'true' },
+      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC },
     });
     const { result, parsed } = await call('ga_create_key_event', {
       property_id: '200',
@@ -659,7 +674,7 @@ describe('write tools — API errors', () => {
       ),
     );
     testClient = await createTestClient({
-      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_ALLOW_WRITES: 'true' },
+      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC },
     });
     const { parsed } = await call('ga_create_custom_dimension', {
       property_id: '200',
@@ -672,8 +687,8 @@ describe('write tools — API errors', () => {
 });
 
 describe('read tools added alongside the writes', () => {
-  it('ga_get_enhanced_measurement_settings reads without the write flag', async () => {
-    const calls = await setup({ GA4_ALLOW_WRITES: '' });
+  it('ga_get_enhanced_measurement_settings reads without any env opt-in', async () => {
+    const calls = await setup();
     const { parsed } = await call('ga_get_enhanced_measurement_settings', { data_stream: '300' });
     expect(parsed.ok).toBe(true);
     expect(calls[0]).toMatchObject({
@@ -701,7 +716,7 @@ describe('read tools added alongside the writes', () => {
       ),
     );
     testClient = await createTestClient({
-      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_PROPERTY_ID: '200', GA4_ALLOW_WRITES: '' },
+      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_PROPERTY_ID: '200' },
     });
 
     const rules = (await call('ga_list_event_create_rules', { data_stream: '300' })).parsed;
@@ -730,7 +745,7 @@ describe('reporting-behaviour tools', () => {
       }),
     );
     testClient = await createTestClient({
-      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_ALLOW_WRITES: 'true' },
+      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC },
     });
     const { parsed } = await call('ga_create_calculated_metric', {
       property_id: '200',
@@ -761,14 +776,14 @@ describe('reporting-behaviour tools', () => {
     ['ga_list_annotations', {}, 'v1alpha', 'properties/200/reportingDataAnnotations', 'reportingDataAnnotations', 'annotations'],
     ['ga_list_calculated_metrics', {}, 'v1alpha', 'properties/200/calculatedMetrics', 'calculatedMetrics', 'calculatedMetrics'],
     ['ga_list_event_edit_rules', { data_stream: '300' }, 'v1alpha', 'properties/200/dataStreams/300/eventEditRules', 'eventEditRules', 'eventEditRules'],
-  ] as const)('%s lists without the write flag and envelopes each item', async (tool, args, version, apiPath, itemKey, outKey) => {
+  ] as const)('%s lists without any env opt-in and envelopes each item', async (tool, args, version, apiPath, itemKey, outKey) => {
     mswServer.use(
       http.get(`${ADMIN_HOST}/${version}/${apiPath}`, () =>
         HttpResponse.json({ [itemKey]: [{ name: `${apiPath}/1`, displayName: 'Acme' }] }),
       ),
     );
     testClient = await createTestClient({
-      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_PROPERTY_ID: '200', GA4_ALLOW_WRITES: '' },
+      env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC, GA4_PROPERTY_ID: '200' },
     });
     const { parsed } = await call(tool, args);
     expect(parsed.ok).toBe(true);
@@ -783,8 +798,8 @@ describe('reporting-behaviour tools', () => {
     ['ga_get_attribution_settings', { property_id: '200' }, 'v1alpha', 'properties/200/attributionSettings'],
     ['ga_get_google_signals_settings', { property_id: '200' }, 'v1alpha', 'properties/200/googleSignalsSettings'],
     ['ga_get_data_sharing_settings', { account_id: 'accounts/100' }, 'v1beta', 'accounts/100/dataSharingSettings'],
-  ] as const)('%s reads without the write flag', async (tool, args, version, apiPath) => {
-    const calls = await setup({ GA4_ALLOW_WRITES: '' });
+  ] as const)('%s reads without any env opt-in', async (tool, args, version, apiPath) => {
+    const calls = await setup();
     const { parsed } = await call(tool, args);
     expect(parsed.ok).toBe(true);
     expect(calls[0]).toMatchObject({ method: 'GET', version, path: apiPath });

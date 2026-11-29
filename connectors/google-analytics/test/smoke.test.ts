@@ -16,6 +16,18 @@ describe('smoke — tool registration', () => {
     if (testClient) await testClient.close();
   });
 
+  it('leaves permission decisions to the host and keeps affected tools destructive', async () => {
+    testClient = await createTestClient({ env: { GOOGLE_APPLICATION_CREDENTIALS: FIXTURE_ADC } });
+    const { tools } = await testClient.client.listTools();
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+    for (const tool of tools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const tool of tools.filter((tool) => tool.annotations?.readOnlyHint === false)) {
+      expect(tool.annotations?.destructiveHint, tool.name).toBe(true);
+    }
+  });
+
   it('registers exactly 91 tools with ga_ prefix', async () => {
     testClient = await createTestClient({
       env: {

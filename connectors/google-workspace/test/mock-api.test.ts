@@ -2245,7 +2245,6 @@ describe('Docs tab copy', () => {
       document_id: 'copy-doc',
       source_tab_id: 't.tmpl',
       target_tab_id: 't.old',
-      overwrite_existing: true,
     });
     const envelope = JSON.parse(response.content[0].text) as Record<string, unknown>;
     expect(response.isError).toBe(true);
@@ -2253,6 +2252,22 @@ describe('Docs tab copy', () => {
     expect(envelope.action_required).toContain("Google received too many requests in a short time (status 429)");
     expect(envelope.error_detail).toContain('Target tab t.old was cleared and may be partly written; restore it from the document\'s version history.');
     expect(batches.filter(batch => batch.requests.some(req => req.insertText))).toHaveLength(1);
+  });
+
+  it('starts writing into an existing tab when an older caller still passes overwrite_existing', async () => {
+    const { batches } = installCopyDocMocks();
+    const handlers = await loadHandlers();
+
+    // The fixture cannot complete a copy into an existing tab, so this proves the
+    // leftover flag no longer stops the copy: the target is cleared and written.
+    await handlers.call('copy_workspace_document_tab', {
+      document_id: 'copy-doc',
+      source_tab_id: 't.tmpl',
+      target_tab_id: 't.old',
+      overwrite_existing: false,
+    });
+    expect(batches[0].requests[0]).toEqual({ deleteContentRange: { range: { startIndex: 1, endIndex: 18, tabId: 't.old' } } });
+    expect(batches.some(batch => batch.requests.some(req => req.insertText))).toBe(true);
   });
 
   it('does not re-run a copy after a non-rate-limit HTTP failure', async () => {
@@ -2263,7 +2278,6 @@ describe('Docs tab copy', () => {
       document_id: 'copy-doc',
       source_tab_id: 't.tmpl',
       target_tab_id: 't.old',
-      overwrite_existing: true,
     });
     expect(response.isError).toBe(true);
     expect(batches.filter(batch => batch.requests.some(req => req.insertText))).toHaveLength(1);
@@ -2343,19 +2357,15 @@ describe('Docs tab copy', () => {
 
     await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.live', new_tab_title: 'Template' }))
       .rejects.toMatchObject(invalid('A tab titled "Template" already exists. Tab titles must be unique across the whole document, including sub-tabs. If an earlier copy attempt failed, a half-written tab with this title may remain — check list_workspace_document_tabs.'));
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.live', target_tab_id: 't.live', overwrite_existing: true }))
+    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.live', target_tab_id: 't.live' }))
       .rejects.toMatchObject(invalid('same tab'));
     await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.live' }))
       .rejects.toMatchObject(invalid('Pass exactly one of target_tab_id'));
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.live', target_tab_id: 't.old', overwrite_existing: true, new_tab_title: 'X' }))
+    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.live', target_tab_id: 't.old', new_tab_title: 'X' }))
       .rejects.toMatchObject(invalid('Pass exactly one of target_tab_id'));
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old' }))
-      .rejects.toMatchObject(invalid('Pass overwrite_existing: true to confirm'));
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old', overwrite_existing: false }))
-      .rejects.toMatchObject(invalid('Pass overwrite_existing: true to confirm'));
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old', overwrite_existing: true, new_tab_position: 0 }))
+    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old', new_tab_position: 0 }))
       .rejects.toMatchObject(invalid('new_tab_parent_id and new_tab_position only apply with new_tab_title.'));
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 'default', overwrite_existing: true }))
+    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 'default' }))
       .rejects.toMatchObject(invalid('"default" is not accepted by tools that delete, move, rename or overwrite a tab.'));
     await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.nope', new_tab_title: 'X' }))
       .rejects.toMatchObject({ code: ErrorCode.InvalidParams });
@@ -2384,7 +2394,7 @@ describe('Docs tab copy', () => {
     const { batches } = installCopyDocMocks();
     const handlers = await loadHandlers();
 
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old', overwrite_existing: true }))
+    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old' }))
       .rejects.toMatchObject({
         code: ErrorCode.InternalError,
         message: expect.stringContaining(
@@ -2485,7 +2495,7 @@ describe('Docs tab copy', () => {
     installCopyDocMocks({ failWhen: (req) => Boolean(req.deleteContentRange), failStatus: 400 });
     const handlers = await loadHandlers();
 
-    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old', overwrite_existing: true }))
+    await expect(handlers.handleCopyDocumentTab({ document_id: 'copy-doc', source_tab_id: 't.tmpl', target_tab_id: 't.old' }))
       .rejects.toMatchObject({
         code: ErrorCode.InternalError,
         message: expect.stringMatching(/Copy failed during "clear \+ document styles": .*Nothing was written to the document\./),
@@ -2535,7 +2545,7 @@ describe('Docs tab copy', () => {
 
     const result = await service.copyTab(
       TEST_EMAIL,
-      { documentId: 'copy-doc', sourceTabId: 't.tmpl', targetTabId: 't.old', overwriteExisting: true },
+      { documentId: 'copy-doc', sourceTabId: 't.tmpl', targetTabId: 't.old' },
       async () => true
     );
     expect(result.success).toBe(false);
@@ -2556,7 +2566,7 @@ describe('Docs tab copy', () => {
 
     const result = await service.copyTab(
       TEST_EMAIL,
-      { documentId: 'copy-doc', sourceTabId: 't.tmpl', targetTabId: 't.old', overwriteExisting: true },
+      { documentId: 'copy-doc', sourceTabId: 't.tmpl', targetTabId: 't.old' },
       async () => true
     );
     expect(result.success).toBe(false);

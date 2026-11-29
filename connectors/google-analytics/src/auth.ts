@@ -10,7 +10,7 @@
 import path from 'node:path';
 import fs from 'node:fs';
 import { GoogleAuth } from 'google-auth-library';
-import { activeScope, adcLoginCommand, GoogleAnalyticsError } from './types.js';
+import { ANALYTICS_SCOPES, adcLoginCommand, GoogleAnalyticsError } from './types.js';
 
 let authInstance: GoogleAuth | null = null;
 
@@ -56,10 +56,10 @@ export function getAuth(): GoogleAuth {
 
   authInstance = new GoogleAuth({
     keyFilename: credentialsPath,
-    // Service-account credentials honour this scope. Authorized-user ADC
+    // Service-account credentials honour these scopes. Authorized-user ADC
     // carries the scopes it was minted with, which is why the setup docs
-    // mint it with analytics.edit when writes are enabled.
-    scopes: [activeScope()],
+    // mint it with analytics.readonly and analytics.edit together.
+    scopes: ANALYTICS_SCOPES,
   });
   return authInstance;
 }

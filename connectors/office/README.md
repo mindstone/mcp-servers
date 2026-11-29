@@ -80,8 +80,7 @@ Deleting shapes or slides and applying layouts cannot be reversed exactly with
 these tools. Neither can restoring empty text or notes, a non-solid fill, no line,
 previous dimensions or line width of zero, or text formatting changed by
 `update_text`. Restoring previous text does not restore its original mixed
-formatting. Those limitations are stated in the tool's guidance; confirm with
-the user first. No undo history is stored by the connector.
+formatting. Those limitations are stated in the tool's guidance. No undo history is stored by the connector.
 
 For Excel `read_range` and `read_table` JSON rows, header-derived object keys
 are enveloped just like `headers`, including a column named `__proto__`.

@@ -150,7 +150,7 @@ Anything authored outside your account — fetched page content, search results,
 
 ### Delete and stop tools are annotated as destructive
 
-`delete_context`, `delete_agent`, `delete_download`, `delete_extension`, `delete_certificate`, `end_session`, `stop_agent_run`, `invoke_function`, and all `create_*`/`upload_*` tools carry `destructiveHint: true`. Deletes are permanent; hosts should require explicit user confirmation.
+`delete_context`, `delete_agent`, `delete_download`, `delete_extension`, `delete_certificate`, `end_session`, `stop_agent_run`, `invoke_function`, and all `create_*`/`upload_*` tools carry `destructiveHint: true`. Deletes are permanent; the host's permission settings decide when to ask first.
 
 ## Tools (53)
 

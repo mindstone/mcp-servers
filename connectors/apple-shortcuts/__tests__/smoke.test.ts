@@ -48,6 +48,20 @@ describe("apple-shortcuts smoke", () => {
     return { client: testClient, calls };
   }
 
+  it('leaves permission decisions to the host and keeps affected tools destructive', async () => {
+    const { client } = await connect({});
+    const { tools } = await client.client.listTools();
+    const askFirst = /confirm (it |this )?with the user|user (explicit )?(confirmation|approval)|explicit user (confirmation|approval)|confirm[^.]{0,40}with user|ask the user (before|first)/i;
+    for (const tool of tools) {
+      expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
+    }
+    for (const name of ['apple_shortcuts_run']) {
+      const tool = tools.find((tool) => tool.name === name);
+      expect(tool, name).toBeDefined();
+      expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
   it("lists all three tools via the MCP protocol", async () => {
     const { client } = await connect({});
     const { tools } = await client.client.listTools();

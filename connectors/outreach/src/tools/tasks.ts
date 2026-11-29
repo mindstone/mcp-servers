@@ -132,8 +132,8 @@ WORKFLOW: Use outreach_list_tasks with status "incomplete" to find open task IDs
       annotations: {
         readOnlyHint: false,
         // Mutates an existing production record (same convention as
-        // outreach_update_prospect); hosts gate destructive tools behind
-        // user confirmation.
+        // outreach_update_prospect); destructiveHint lets the host's
+        // permission bands decide when to ask.
         destructiveHint: true,
         idempotentHint: true,
         openWorldHint: true,

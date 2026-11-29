@@ -1116,7 +1116,7 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
   /**
    * Copy one tab's content into another tab of the same document: into a new
    * tab (`newTabTitle`) or into an existing tab, which is cleared first
-   * (`targetTabId` + `overwriteExisting`). Every input check, the source read
+   * (`targetTabId`). Every input check, the source read
    * and the per-chip access checks happen before the first write. On a failure
    * after that, a tab this call created is deleted again (best effort); an
    * existing target is left as it is and the error says so. A copy that
@@ -1143,11 +1143,6 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
       }
       if (hasTarget && (options.newTabParentId !== undefined || options.newTabPosition !== undefined)) {
         throw new DocsInputError('new_tab_parent_id and new_tab_position only apply with new_tab_title.');
-      }
-      if (hasTarget && options.overwriteExisting !== true) {
-        throw new DocsInputError(
-          'Copying into an existing tab clears it first. Pass overwrite_existing: true to confirm, or use new_tab_title to copy into a new tab.'
-        );
       }
       const newTitle = hasNewTitle ? requireTabTitle(options.newTabTitle as string) : undefined;
 

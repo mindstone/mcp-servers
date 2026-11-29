@@ -67,7 +67,7 @@ npx -y @mindstone/mcp-server-zendesk
 
 > **Moving from `@mindstone-engineering/`?** Every server has been republished under the shorter `@mindstone/` npm scope. The legacy `@mindstone-engineering/mcp-server-*` packages still install but are marked deprecated. See [MIGRATION.md](MIGRATION.md) for the consumer one-liner and the deprecation timeline.
 
-See each server's README for configuration and host setup instructions. Some connectors require additional environment variables to opt into specific behaviour (e.g. `QB_ALLOW_PROD_WRITES` for QuickBooks production writes, `MCP_WORKSPACE_PATH` for sandboxed file reads) — see the per-connector READMEs for the full list.
+See each server's README for configuration and host setup instructions. Some connectors require additional environment variables to opt into specific behaviour (e.g. `MCP_WORKSPACE_PATH` for sandboxed file reads) — see the per-connector READMEs for the full list.
 
 ## Security & Hardening
 
@@ -89,7 +89,7 @@ These connectors are published as plain npm packages. The strongest single thing
 None of our published packages need `postinstall` to function, so disabling lifecycle scripts in your installer of choice is safe.
 - **Untrusted-content envelopes.** External content from email, helpdesk, and ticketing systems (email-imap, freshdesk, zendesk) is wrapped in `<untrusted-content source="...">` envelopes with close-tag breakout escaping, so an LLM host can recognise and refuse instruction-injection attempts.
 - **Workspace sandboxing.** File-uploading connectors (nano-banana, pandadoc, elevenlabs) constrain reads to `MCP_WORKSPACE_PATH` (or `os.tmpdir()`) with canonical-prefix containment that handles symlinked roots like `/tmp` → `/private/tmp`.
-- **Secure-by-default writes.** Production-impacting writes (QuickBooks invoices/bills/customers/vendors) require an explicit `QB_ALLOW_PROD_WRITES=1` opt-in env var; outreach prospect-enrolment and mixmax sequence-recipient tools carry `destructiveHint: true` so hosts surface confirmation prompts.
+- **Writes are marked destructive.** Every tool that changes data outside your device carries `destructiveHint: true`, so the host decides when to ask you first; connectors add no write switches or confirmation arguments of their own.
 - **SSRF & path traversal.** Download connectors (napkin, runway) enforce host allow-lists, manual-redirect handling, and symlink-safe write paths under a configurable root.
 - **Loopback OAuth bind.** Connectors with local OAuth callback servers (salesforce, outreach) hard-code 127.0.0.1, ignoring any `MCP_OAUTH_BIND_HOST` override.
 - **E.164 validation.** Outbound phone-call tools (retell-ai) reject non-E.164 numbers before any upstream API call.
