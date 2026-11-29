@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-11-29
+
+### Changed
+
+- Card edits now reach Rebel, so a send you ask for in chat uses the email as you edited it. Built on shared library 0.1.2, which keeps each account's sign-in separate.
+
 ### Security
 
 - An attachment's file name and Microsoft's error codes now reach your assistant marked as someone else's text, never as a message from the connector. Attachments are saved with line breaks and angle brackets in the name replaced by `_`, and a very long name is shortened (keeping its extension) so the file still saves.
