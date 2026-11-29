@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-11-29
+
+### Changed
+
+- Under Rebel, saves and downloads go where Rebel's own file permissions allow, with its usual approval for other folders; standalone keeps the workspace check.
+
 ### Security
 
 - Every API key the connector has held this session is removed from everything it sends (tool results and its own error messages) and from every log line, wherever upstream echoes it.
