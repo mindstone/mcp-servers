@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+### Changed
+
+- Under Rebel, saves and downloads go where Rebel's own file permissions allow, with its usual approval for other folders; standalone keeps the workspace check.
+
 ### Changed
 
 - Tool descriptions no longer tell the assistant to ask before running page scripts; the tools stay marked destructive so the host decides.
