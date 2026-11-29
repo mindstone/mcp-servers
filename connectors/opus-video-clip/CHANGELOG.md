@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-11-29
+
+### Changed
+
+- Under Rebel, saves and downloads go where Rebel's own file permissions allow, with its usual approval for other folders; standalone keeps the workspace check.
+
 ### Security
 
 - The connector now reads the host app's bridge settings through the shared hardened reader, which refuses a symlinked, oversized or malformed settings file and never follows a redirect off the local machine.
