@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.5.12] - 2026-11-29
+
+### Changed
+
+- The email card now tells Rebel about your edits as you make them, so when you ask Rebel in chat to send it, it sends the email as you edited it rather than the first draft.
+
 ## [0.5.11] - 2026-11-24
 
 ### Changed
