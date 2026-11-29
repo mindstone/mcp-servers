@@ -1,3 +1,4 @@
+import { centralWritePath, isAuthorisedWriteParent, type FileWriteContext } from './file-write-context.js';
 import { centralReadPath, type FileReadContext } from './file-read-context.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
@@ -367,8 +368,9 @@ export interface PdfStagingTarget {
  * explicitly requested; installStagedFile enforces the same invariant
  * race-safely with exclusive-create at install time.
  */
-export function createPdfStagingTarget(filePath: string, overwrite: boolean): PdfStagingTarget {
-  const resolved = resolveWorkspaceWritePath(filePath);
+export function createPdfStagingTarget(filePath: string, overwrite: boolean, context?: FileWriteContext): PdfStagingTarget {
+  const allowed = centralWritePath(context, filePath, ['file_path']);
+  const resolved = allowed === undefined ? resolveWorkspaceWritePath(filePath) : { ok: true as const, path: allowed };
   if (!resolved.ok) {
     throw new ConnectorError(
       resolved.error,
@@ -391,7 +393,9 @@ export function createPdfStagingTarget(filePath: string, overwrite: boolean): Pd
   // a component changed under us and the destination cannot be trusted.
   const parentDir = path.dirname(resolved.path);
   fs.mkdirSync(parentDir, { recursive: true });
-  const canonicalParentDir = fs.realpathSync(parentDir);
+  const canonicalParentDir = allowed === undefined
+    ? fs.realpathSync(parentDir)
+    : isAuthorisedWriteParent(parentDir) ? parentDir : undefined;
   if (canonicalParentDir !== parentDir) {
     throw new ConnectorError(
       `file_path parent directory changed while it was being prepared: ${untrustedPath(filePath)}`,

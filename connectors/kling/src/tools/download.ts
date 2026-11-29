@@ -1,3 +1,4 @@
+import { fileWriteContext } from '../file-write-context.js';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { assertDownloadPathInRoot, validateDownloadUrl } from '../download-sandbox.js';
@@ -10,12 +11,13 @@ export function registerDownloadTools(server: McpServer): void {
   server.registerTool(
     'download_kling_video',
     {
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['output_path'], target: 'file', expandTilde: false }] } },
       description:
         'Download a generated Kling video (or image) to a local file. ' +
         'Use after check_kling_task reports "succeed" — result URLs expire 30 days after generation, so save anything you want to keep. ' +
         'Only Kling result URLs (klingai.com hosts) are accepted. ' +
-        'output_path MUST live inside the download sandbox (default <workspace>/kling-downloads, where the workspace is MCP_WORKSPACE_PATH or the system temp directory; KLING_DOWNLOAD_ROOT may redirect it but only to a directory inside the workspace). ' +
-        'Sensitive paths (~/.ssh, ~/.aws, /etc, ~/.bashrc, ~/.zshrc) are refused even when the root would otherwise permit them. ' +
+        'When connected to a host that authorizes file writes, its path permission decision applies to output_path. For standalone clients, output_path MUST live inside the download sandbox (default <workspace>/kling-downloads, where the workspace is MCP_WORKSPACE_PATH or the system temp directory; KLING_DOWNLOAD_ROOT may redirect it but only to a directory inside the workspace). ' +
+        'For standalone clients, sensitive paths (~/.ssh, ~/.aws, /etc, ~/.bashrc, ~/.zshrc) are refused even when the root would otherwise permit them. ' +
         'By default, refuses to overwrite an existing file — pass overwrite: true to clobber.',
       inputSchema: z.object({
         url: z
@@ -24,7 +26,7 @@ export function registerDownloadTools(server: McpServer): void {
         output_path: z
           .string()
           .describe(
-            'Local file path to save to. Must be inside the download sandbox (default <workspace>/kling-downloads). Parent directory must exist.',
+            'Local file path to save to. When connected to a host that authorizes file writes, its path permission decision applies. For standalone clients, must be inside the download sandbox (default <workspace>/kling-downloads). Parent directory must exist.',
           ),
         overwrite: z
           .boolean()
@@ -35,7 +37,8 @@ export function registerDownloadTools(server: McpServer): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, extra) => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
       // Accept URLs echoed back from this connector's own enveloped output.
       const url = unwrapUntrusted(args.url);
       const outputPath = args.output_path;
@@ -53,7 +56,7 @@ export function registerDownloadTools(server: McpServer): void {
       const path = await import('path');
       let safe: { resolved: string; root: string; existing?: { dev: number; ino: number } };
       try {
-        safe = assertDownloadPathInRoot(outputPath);
+        safe = assertDownloadPathInRoot(outputPath, writes);
       } catch (err) {
         if (err instanceof KlingError) {
           return JSON.stringify({ ok: false, error: err.message, code: err.code, resolution: err.resolution });

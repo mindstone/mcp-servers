@@ -1,3 +1,4 @@
+import { fileWriteContext } from '../file-write-context.js';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { execAgentBrowser } from '../browser-client.js';
@@ -124,11 +125,12 @@ Use this for reading and summarising page content — it returns clean text, unl
   server.registerTool(
     'browser_pdf',
     {
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['file_path'], target: 'file', expandTilde: true }] } },
       description: `Save the current page as a PDF file.
 
-The file is written inside the workspace directory (MCP_WORKSPACE_PATH, or the system temp directory when unset) — file_path must resolve inside that workspace. Existing files are refused unless overwrite is set to true.`,
+When connected to a host that authorizes file writes, its path permission decision applies to file_path. For standalone clients, the file is written inside the workspace directory (MCP_WORKSPACE_PATH, or the system temp directory when unset) — file_path must resolve inside that workspace. Existing files are refused unless overwrite is set to true.`,
       inputSchema: {
-        file_path: z.string().min(1).describe('Target file path for the PDF. Relative paths resolve inside the workspace directory; absolute paths must be inside it (e.g., "reports/page.pdf").'),
+        file_path: z.string().min(1).describe('Target file path for the PDF. Relative paths resolve inside the workspace directory; standalone absolute paths must be inside it; when connected to a host that authorizes file writes, its path permission decision applies (e.g., "reports/page.pdf").'),
         overwrite: z.boolean().optional().default(false).describe('Replace an existing file at file_path. Default: false — existing files are refused. A directory at file_path is refused even with overwrite: true.'),
       },
       annotations: {
@@ -139,13 +141,14 @@ The file is written inside the workspace directory (MCP_WORKSPACE_PATH, or the s
         openWorldHint: true,
       },
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, extra) => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
       // The CLI writes into a private staging dir. Install then re-verifies
       // the destination directory's canonical identity (pinned before the
       // CLI ran) and writes with exclusive-create, so a post-validation swap
       // of an intermediate directory or the leaf is refused rather than
       // followed outside the workspace.
-      const target = createPdfStagingTarget(args.file_path, args.overwrite);
+      const target = createPdfStagingTarget(args.file_path, args.overwrite, writes);
       try {
         await execAgentBrowser(['pdf', target.stagingPath]);
         installStagedFile(target, args.overwrite);

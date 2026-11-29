@@ -1,3 +1,4 @@
+import type { FileWriteContext } from './file-write-context.js';
 import type { FileReadContext } from './file-read-context.js';
 /**
  * What the assistant does on a computer, built once over every provider's exec, upload and download:
@@ -303,7 +304,7 @@ export class Computers {
     return { computer: located.computer.name, path: target, bytes: data.length };
   }
 
-  async copyOut(located: Located, source: string, libraryPath: string): Promise<{ computer: string; library_path: string; bytes: number }> {
+  async copyOut(located: Located, source: string, libraryPath: string, context?: FileWriteContext): Promise<{ computer: string; library_path: string; bytes: number }> {
     const path = this.absolute(located, source);
     const size = Number((await this.root(located, `stat -c %s ${shellQuote(path)} 2>/dev/null`)).stdout.trim() || NaN);
     if (!Number.isFinite(size))
@@ -311,7 +312,7 @@ export class Computers {
     if (size > MAX_FILE_BYTES)
       throw fileTooLarge(path);
     const data = await located.provider.download(located.computer, path);
-    const written = await writeNewLibraryFile(libraryPath, data);
+    const written = await writeNewLibraryFile(libraryPath, data, undefined, context);
     return { computer: located.computer.name, library_path: written, bytes: data.length };
   }
 

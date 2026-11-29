@@ -1,3 +1,5 @@
+import { centralWritePath, fileWriteContext } from './file-write-context.js';
+import { fileReadWriteCapabilities } from './file-write-context.js';
 import { centralReadPath, fileReadContext } from './file-read-context.js';
 import { FILE_READ_CAPABILITIES } from './file-read-context.js';
 import { createRequire } from 'node:module';
@@ -80,7 +82,7 @@ async function waitCancellable(computers: Computers, located: Located, job: stri
 
 export function createServer(env: NodeJS.ProcessEnv = process.env): McpServer {
   installFetchPolicy();
-  const server = new McpServer({ name: 'computers', version }, { capabilities: FILE_READ_CAPABILITIES });
+  const server = new McpServer({ name: 'computers', version }, { capabilities: fileReadWriteCapabilities(FILE_READ_CAPABILITIES) });
   const computers = new Computers(providersFromEnv(env));
   const readOnly = { readOnlyHint: true, destructiveHint: false, openWorldHint: true };
   const acts = { readOnlyHint: false, destructiveHint: true, openWorldHint: true };
@@ -328,7 +330,8 @@ RETURNS: the path it landed at on the computer and its size.`,
   server.registerTool(
     'computer_copy_out',
     {
-      description: `Copy a file from a computer into the person's Library, so they can open it.
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['library_path'], target: 'file', expandTilde: false }] } },
+      description: `Copy a file from a computer to a local file, so the person can open it. When connected to a host that authorizes file writes, its path permission decision applies to library_path. Standalone clients require the destination inside the Library (MCP_WORKSPACE_PATH).
 
 WHEN TO USE:
 - A result the person should keep or see: a report, a chart, a converted document, a download.
@@ -339,13 +342,15 @@ RETURNS: library_path (where it was saved) and its size.`,
       inputSchema: {
         computer: computerArg,
         source: z.string().describe('The file on the computer; relative paths start in its home folder.'),
-        library_path: z.string().describe('New file name in the Library, for example "Reports/q3-chart.png". The folder must exist.'),
+        library_path: z.string().describe('New local file path. When connected to a host that authorizes file writes, its path permission decision applies; standalone clients require the destination inside the Library, for example "Reports/q3-chart.png". The folder must exist.'),
       },
       annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
     },
-    tool(async ({ computer, source, library_path }: { computer: string; source: string; library_path: string }) =>
-      json(await computers.copyOut(await computers.ready(computer), source, library_path)),
-    ),
+    tool(async ({ computer, source, library_path }: { computer: string; source: string; library_path: string }, extra) => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
+      centralWritePath(writes, library_path, ['library_path']);
+      return json(await computers.copyOut(await computers.ready(computer), source, library_path, writes));
+    }),
   );
 
   server.registerTool(

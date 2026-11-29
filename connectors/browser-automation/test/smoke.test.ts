@@ -69,6 +69,7 @@ describe('Smoke test — Browser Automation MCP server', () => {
     expect(testClient.client.getServerCapabilities()?.experimental).toEqual({
       'super-mcp/keep-alive': {},
       'files/readModes': { version: 1 },
+      'files/writeModes': { version: 1 },
     });
   });
 

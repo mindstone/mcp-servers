@@ -1,3 +1,4 @@
+import { centralWritePath, isAuthorisedWriteParent, type FileWriteContext } from './file-write-context.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -122,42 +123,57 @@ export function resolveUploadSourcePath(input: string): string {
  * Returns the canonical write target on success; throws `OpusError` on any
  * refusal.
  */
-export function resolveDownloadTargetPath(input: string): string {
-  const root = getWorkspaceRoot();
-  const denyResolution =
-    `Pick an output_path inside the workspace root (${root}). ` +
-    'Downloads are confined to MCP_WORKSPACE_PATH (or the system temp directory when it is unset).';
+export function resolveDownloadTargetPath(input: string, context?: FileWriteContext): string {
+  const allowed = centralWritePath(context, input, ['output_path']);
+  let resolved: string;
+  if (allowed === undefined) {
+    const root = getWorkspaceRoot();
+    const denyResolution =
+      `Pick an output_path inside the workspace root (${root}). ` +
+      'Downloads are confined to MCP_WORKSPACE_PATH (or the system temp directory when it is unset).';
 
-  const lexical = path.resolve(input);
+    const lexical = path.resolve(input);
 
-  if (!isInsideRoot(lexical, root) && !isInsideRoot(canonicalisePrefix(lexical), root)) {
-    throw new OpusError(
-      `output_path is outside the workspace sandbox root (${root}): ${input}`,
-      'PATH_OUTSIDE_WORKSPACE',
-      denyResolution,
-    );
+    if (!isInsideRoot(lexical, root) && !isInsideRoot(canonicalisePrefix(lexical), root)) {
+      throw new OpusError(
+        `output_path is outside the workspace sandbox root (${root}): ${input}`,
+        'PATH_OUTSIDE_WORKSPACE',
+        denyResolution,
+      );
+    }
+
+    const lexicalParent = path.dirname(lexical);
+    let realParent: string;
+    try {
+      realParent = fs.realpathSync(lexicalParent);
+    } catch {
+      throw new OpusError(
+        `Parent directory does not exist or is not accessible: ${lexicalParent}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        `Create ${lexicalParent} first, or pick an output_path inside ${root}.`,
+      );
+    }
+    if (!isInsideRoot(realParent, root)) {
+      throw new OpusError(
+        `output_path is outside the workspace sandbox root (${root}): ${input}`,
+        'PATH_OUTSIDE_WORKSPACE',
+        denyResolution,
+      );
+    }
+
+    resolved = path.join(realParent, path.basename(lexical));
+
+  } else {
+    resolved = allowed;
+    const parent = path.dirname(allowed);
+    if (!isAuthorisedWriteParent(parent)) {
+      throw new OpusError(
+        `Authorised parent directory is missing, inaccessible or changed: ${parent}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        'Create the destination folder if needed, then retry the call to authorise it again.',
+      );
+    }
   }
-
-  const lexicalParent = path.dirname(lexical);
-  let realParent: string;
-  try {
-    realParent = fs.realpathSync(lexicalParent);
-  } catch {
-    throw new OpusError(
-      `Parent directory does not exist or is not accessible: ${lexicalParent}`,
-      'OUTPUT_PARENT_NOT_FOUND',
-      `Create ${lexicalParent} first, or pick an output_path inside ${root}.`,
-    );
-  }
-  if (!isInsideRoot(realParent, root)) {
-    throw new OpusError(
-      `output_path is outside the workspace sandbox root (${root}): ${input}`,
-      'PATH_OUTSIDE_WORKSPACE',
-      denyResolution,
-    );
-  }
-
-  const resolved = path.join(realParent, path.basename(lexical));
 
   try {
     const lst = fs.lstatSync(resolved);

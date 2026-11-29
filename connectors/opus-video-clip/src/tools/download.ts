@@ -1,3 +1,4 @@
+import { fileWriteContext } from '../file-write-context.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import { randomUUID } from 'crypto';
@@ -62,11 +63,12 @@ export function registerDownloadTools(server: McpServer): void {
   server.registerTool(
     'opus_download_clip',
     {
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['output_path'], target: 'file', expandTilde: false }] } },
       description:
         'Download an exported clip MP4 to a local file. ' +
         'Pass a `uriForExport` URL from opus_get_clips or opus_export_collection. ' +
         'Only OpusClip CDN / Google Cloud Storage hosts are accepted; hostnames are DNS-resolved and every resolved address must be public. ' +
-        'output_path MUST live inside the workspace sandbox (MCP_WORKSPACE_PATH when set, otherwise the system temp directory); ' +
+        'When connected to a host that authorizes file writes, its path permission decision applies to output_path. For standalone clients, output_path MUST live inside the workspace sandbox (MCP_WORKSPACE_PATH when set, otherwise the system temp directory); ' +
         'paths outside it, `..` traversal, and symlinked targets are refused. ' +
         'By default, refuses to overwrite an existing file — pass overwrite: true to clobber. ' +
         'Overwrites are staged to a temporary sibling file and moved into place only after the download succeeds, so a failed download leaves the existing file untouched.',
@@ -76,7 +78,7 @@ export function registerDownloadTools(server: McpServer): void {
           .string()
           .min(1)
           .describe(
-            'Local file path to save to. Must be inside the workspace sandbox (MCP_WORKSPACE_PATH, or the system temp directory when unset). Parent directory must exist.',
+            'Local file path to save to. When connected to a host that authorizes file writes, its path permission decision applies. For standalone clients, must be inside the workspace sandbox (MCP_WORKSPACE_PATH, or the system temp directory when unset). Parent directory must exist.',
           ),
         overwrite: z
           .boolean()
@@ -86,7 +88,8 @@ export function registerDownloadTools(server: McpServer): void {
       // Writes a file to local disk (potentially clobbering with overwrite).
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, extra) => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
       requireApiKey();
 
       // SSRF pre-check (syntax, non-public literals, vendor host allow-list)
@@ -97,7 +100,7 @@ export function registerDownloadTools(server: McpServer): void {
       if (dnsError) throw urlRejected(dnsError);
 
       // Sandbox the output path BEFORE any network call.
-      const resolved = resolveDownloadTargetPath(args.output_path);
+      const resolved = resolveDownloadTargetPath(args.output_path, writes);
 
       const overwrite = args.overwrite === true;
       const nofollow = fs.constants.O_NOFOLLOW ?? 0;

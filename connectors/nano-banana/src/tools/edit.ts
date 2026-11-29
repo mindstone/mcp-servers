@@ -1,3 +1,4 @@
+import { centralWritePath, fileWriteContext } from '../file-write-context.js';
 import { centralReadPath, fileReadContext, type FileReadContext } from '../file-read-context.js';
 import * as path from 'path';
 import { z } from 'zod';
@@ -173,7 +174,7 @@ export function registerEditTools(server: McpServer): void {
         `- "Add a sunset sky in the background"\n` +
         `- "Make this photo look like a watercolor painting"\n` +
         `- "Combine these images: put the product from the first image on the table from the second"`,
-      _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['source_image_path'], base: 'connectorCwd', expandTilde: true, nonLocalPrefixes: REMOTE_IMAGE_PREFIXES }, { selector: ['source_image_paths', '*'], base: 'connectorCwd', expandTilde: true, nonLocalPrefixes: REMOTE_IMAGE_PREFIXES }] } },
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['save_path'], target: 'parent', expandTilde: true }] }, 'files/readInputs': { version: 1, inputs: [{ selector: ['source_image_path'], base: 'connectorCwd', expandTilde: true, nonLocalPrefixes: REMOTE_IMAGE_PREFIXES }, { selector: ['source_image_paths', '*'], base: 'connectorCwd', expandTilde: true, nonLocalPrefixes: REMOTE_IMAGE_PREFIXES }] } },
       inputSchema: z.object({
         source_image_path: z.string().min(1).optional().describe('Image to edit: a local file path (supports ~ for home directory) or an https:// URL. When connected to a host that authorizes file reads, its path permission decision applies to local files; standalone clients require local files inside MCP_WORKSPACE_PATH (or os.tmpdir() when unset). Single-image shorthand for source_image_paths — provide one or the other (or both).'),
         source_image_paths: z.array(z.string().min(1)).min(1).max(MAX_REFERENCE_IMAGES).optional().describe(`Up to ${MAX_REFERENCE_IMAGES} reference images to edit or combine (multi-image composition/fusion). Each entry follows the same rules as source_image_path.`),
@@ -181,11 +182,13 @@ export function registerEditTools(server: McpServer): void {
         model: z.enum(ACCEPTED_MODELS).optional().describe(MODEL_DESCRIPTION),
         aspect_ratio: z.enum(SUPPORTED_ASPECT_RATIOS).optional().describe('Aspect ratio for the edited image'),
         image_size: z.enum(SUPPORTED_IMAGE_SIZES).optional().describe(IMAGE_SIZE_DESCRIPTION),
-        save_path: z.string().optional().describe('Optional file path to save the edited image. IMPORTANT: Must be inside the workspace directory so the image can be displayed inline.'),
+        save_path: z.string().optional().describe('Optional file path to save the edited image. When connected to a host that authorizes file writes, its path permission decision applies. Standalone clients require the path inside the workspace directory.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
     async (input, extra): Promise<CallToolResult> => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
+      if (input.save_path) centralWritePath(writes, input.save_path, ['save_path'], 'parent');
       const reads = fileReadContext(server.server.getClientCapabilities(), extra);
       if (!hasApiKey()) {
         return {
@@ -403,7 +406,7 @@ export function registerEditTools(server: McpServer): void {
       // Optionally save to disk with path traversal protection
       let savedPath: string | null = null;
       if (input.save_path) {
-        const resolveResult = resolveSavePath(input.save_path, imageMimeType);
+        const resolveResult = resolveSavePath(input.save_path, imageMimeType, writes);
         if (!resolveResult.ok) {
           return {
             content: [{ type: 'text', text: JSON.stringify({ ok: false, error: resolveResult.error }) }],
@@ -416,7 +419,7 @@ export function registerEditTools(server: McpServer): void {
         // staged in a fresh mkdtemp dir and hard-linked into place — an
         // existing file (or planted symlink) at the target is never
         // truncated or followed.
-        const writeResult = writeContainedFileExclusive(resolveResult.path, Buffer.from(imageData, 'base64'));
+        const writeResult = writeContainedFileExclusive(resolveResult.path, Buffer.from(imageData, 'base64'), writes);
         if (writeResult.ok) {
           savedPath = writeResult.path;
           logError(`[NanoBanana] Saved edited image to: ${savedPath}`);

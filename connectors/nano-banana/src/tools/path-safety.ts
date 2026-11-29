@@ -1,3 +1,4 @@
+import { centralWritePath, isAuthorisedWriteParent, type FileWriteContext } from '../file-write-context.js';
 import type { FileReadContext } from '../file-read-context.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -191,7 +192,14 @@ export function resolveSourcePath(sourcePath: string): ResolveResult {
  *
  * Adds appropriate file extension if missing.
  */
-export function resolveSavePath(savePath: string, mimeType: string): ResolveResult {
+export function resolveSavePath(savePath: string, mimeType: string, context?: FileWriteContext): ResolveResult {
+  const parent = centralWritePath(context, savePath, ['save_path'], 'parent');
+  if (parent !== undefined) {
+    const expanded = savePath.startsWith('~') ? path.join(os.homedir(), savePath.slice(1)) : savePath;
+    const name = path.basename(expanded);
+    const suffix = /\.(png|jpg|jpeg|webp)$/i.test(name) ? '' : MIME_TO_EXT[mimeType] || '.png';
+    return { ok: true, path: path.join(parent, name + suffix) };
+  }
   const workspaceRoot = getWorkspaceRoot();
 
   // Reject explicit path traversal via '..' segments
@@ -367,8 +375,8 @@ export type ContainedWriteResult =
  * contract: 'exists' (destination taken), 'rejected' (containment violated
  * at write time), 'failed' (ordinary I/O error).
  */
-export function writeContainedFileExclusive(finalPath: string, data: Buffer): ContainedWriteResult {
-  const root = getWorkspaceRoot();
+export function writeContainedFileExclusive(finalPath: string, data: Buffer, context?: FileWriteContext): ContainedWriteResult {
+  const root = context?.mode === 'central' ? path.dirname(finalPath) : getWorkspaceRoot();
   const isInsideRoot = (p: string): boolean =>
     p === root || p.startsWith(root + path.sep);
 
@@ -380,10 +388,17 @@ export function writeContainedFileExclusive(finalPath: string, data: Buffer): Co
   }
 
   let canonicalDir: string;
-  try {
-    canonicalDir = fs.realpathSync(dir);
-  } catch (err) {
-    return { ok: false, reason: 'failed', error: errMessage(err) };
+  if (context?.mode === 'central') {
+    if (!isAuthorisedWriteParent(dir)) {
+      return { ok: false, reason: 'rejected', error: 'Authorised save directory is missing or changed; refusing to write.' };
+    }
+    canonicalDir = dir;
+  } else {
+    try {
+      canonicalDir = fs.realpathSync(dir);
+    } catch (err) {
+      return { ok: false, reason: 'failed', error: errMessage(err) };
+    }
   }
   if (!isInsideRoot(canonicalDir)) {
     return {

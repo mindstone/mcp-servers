@@ -193,3 +193,7 @@ list, stops the read.
 Clients that do not negotiate this extension keep the connector's existing
 standalone file restrictions. This extension changes input-read permissions;
 existing output destinations, upload formats, size limits and file checks apply.
+
+### Host-authorised local saves
+
+When a host negotiates experimental `files/writeModes` version 1, declared save destinations use the canonical file or parent folder authorised for that concrete argument in the call's `files/writeMode` metadata. The host's path permissions apply instead of the connector's standalone path policy. File type, size, identity, exclusive-create and overwrite mechanics still apply. Clients that do not negotiate this protocol, or select standalone mode, retain the existing sandbox.

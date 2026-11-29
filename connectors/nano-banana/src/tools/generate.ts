@@ -1,3 +1,4 @@
+import { centralWritePath, fileWriteContext } from '../file-write-context.js';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -43,16 +44,19 @@ export function registerGenerateTools(server: McpServer): void {
         `- Be specific about style, colors, composition, and mood\n` +
         `- Mention artistic styles if relevant (e.g., "watercolor", "minimalist", "photorealistic")\n` +
         `- Include details about lighting, perspective, and background`,
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['save_path'], target: 'parent', expandTilde: true }] } },
       inputSchema: z.object({
         prompt: z.string().min(1).describe('Text description of the image to generate'),
         model: z.enum(ACCEPTED_MODELS).optional().describe(MODEL_DESCRIPTION),
         aspect_ratio: z.enum(SUPPORTED_ASPECT_RATIOS).optional().describe('Aspect ratio for the generated image (default: 1:1)'),
         image_size: z.enum(SUPPORTED_IMAGE_SIZES).optional().describe(IMAGE_SIZE_DESCRIPTION),
-        save_path: z.string().optional().describe('Optional file path to save the image. IMPORTANT: Must be inside the workspace directory so the image can be displayed inline.'),
+        save_path: z.string().optional().describe('Optional file path to save the image. When connected to a host that authorizes file writes, its path permission decision applies. Standalone clients require the path inside the workspace directory.'),
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    async (input): Promise<CallToolResult> => {
+    async (input, extra): Promise<CallToolResult> => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
+      if (input.save_path) centralWritePath(writes, input.save_path, ['save_path'], 'parent');
       if (!hasApiKey()) {
         return {
           content: [{
@@ -184,7 +188,7 @@ export function registerGenerateTools(server: McpServer): void {
       // Optionally save to disk with path traversal protection
       let savedPath: string | null = null;
       if (input.save_path) {
-        const resolveResult = resolveSavePath(input.save_path, imageMimeType);
+        const resolveResult = resolveSavePath(input.save_path, imageMimeType, writes);
         if (!resolveResult.ok) {
           return {
             content: [{ type: 'text', text: JSON.stringify({ ok: false, error: resolveResult.error }) }],
@@ -197,7 +201,7 @@ export function registerGenerateTools(server: McpServer): void {
         // staged in a fresh mkdtemp dir and hard-linked into place — an
         // existing file (or planted symlink) at the target is never
         // truncated or followed.
-        const writeResult = writeContainedFileExclusive(resolveResult.path, Buffer.from(imageData, 'base64'));
+        const writeResult = writeContainedFileExclusive(resolveResult.path, Buffer.from(imageData, 'base64'), writes);
         if (writeResult.ok) {
           savedPath = writeResult.path;
           logError(`[NanoBanana] Saved to: ${savedPath}`);

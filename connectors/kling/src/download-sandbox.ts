@@ -1,3 +1,4 @@
+import { centralWritePath, isAuthorisedWriteParent, type FileWriteContext } from './file-write-context.js';
 /**
  * Local-file write sandbox for `download_kling_video`, plus SSRF validation
  * for download URLs.
@@ -141,61 +142,77 @@ function isPathInDenyList(resolvedAbs: string): { hit: true; reason: string } | 
  * Auto-creates the download root directory if missing so the default works
  * out-of-the-box.
  */
-export function assertDownloadPathInRoot(outputPath: string): {
+export function assertDownloadPathInRoot(outputPath: string, context?: FileWriteContext): {
   resolved: string;
   root: string;
   existing?: { dev: number; ino: number };
 } {
-  const lexicalRoot = getDownloadRoot();
-  // Auto-create the root so the default just works. Tolerate failures here —
-  // they'll surface later when we try to canonicalise it.
-  try {
-    fs.mkdirSync(lexicalRoot, { recursive: true });
-  } catch {
-    /* tolerate; realpath below will fail with a clear error */
-  }
+  const allowed = centralWritePath(context, outputPath, ['output_path']);
+  let resolved: string;
+  let realRoot: string;
+  if (allowed === undefined) {
+    const lexicalRoot = getDownloadRoot();
+    // Auto-create the root so the default just works. Tolerate failures here —
+    // they'll surface later when we try to canonicalise it.
+    try {
+      fs.mkdirSync(lexicalRoot, { recursive: true });
+    } catch {
+      /* tolerate; realpath below will fail with a clear error */
+    }
 
-  const realRoot = fs.realpathSync(lexicalRoot);
+    realRoot = fs.realpathSync(lexicalRoot);
 
-  const lexical = path.resolve(outputPath);
-  const lexicalParent = path.dirname(lexical);
+    const lexical = path.resolve(outputPath);
+    const lexicalParent = path.dirname(lexical);
 
-  const denyMessage = `Output path is outside the download sandbox root: ${outputPath}`;
-  const denyResolution =
-    `Pick an output_path inside ${realRoot} (the default download directory), ` +
-    `or point ${KLING_DOWNLOAD_ROOT_ENV} at a different directory inside the workspace.`;
+    const denyMessage = `Output path is outside the download sandbox root: ${outputPath}`;
+    const denyResolution =
+      `Pick an output_path inside ${realRoot} (the default download directory), ` +
+      `or point ${KLING_DOWNLOAD_ROOT_ENV} at a different directory inside the workspace.`;
 
-  // (1) Lexical check — catches `..` traversal and "completely outside"
-  // paths regardless of filesystem state.
-  if (!isUnder(lexicalParent, lexicalRoot) && !isUnder(lexicalParent, realRoot)) {
-    throw new KlingError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
-  }
+    // (1) Lexical check — catches `..` traversal and "completely outside"
+    // paths regardless of filesystem state.
+    if (!isUnder(lexicalParent, lexicalRoot) && !isUnder(lexicalParent, realRoot)) {
+      throw new KlingError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
+    }
 
-  // (2) Realpath check on the parent dir — catches symlink-escape.
-  let realParent: string;
-  try {
-    realParent = fs.realpathSync(lexicalParent);
-  } catch {
-    throw new KlingError(
-      `Parent directory does not exist or is not accessible: ${lexicalParent}`,
-      'OUTPUT_PARENT_NOT_FOUND',
-      `Create ${lexicalParent} first, or pick an output_path inside ${realRoot}.`,
-    );
-  }
-  if (!isUnder(realParent, realRoot)) {
-    throw new KlingError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
-  }
+    // (2) Realpath check on the parent dir — catches symlink-escape.
+    let realParent: string;
+    try {
+      realParent = fs.realpathSync(lexicalParent);
+    } catch {
+      throw new KlingError(
+        `Parent directory does not exist or is not accessible: ${lexicalParent}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        `Create ${lexicalParent} first, or pick an output_path inside ${realRoot}.`,
+      );
+    }
+    if (!isUnder(realParent, realRoot)) {
+      throw new KlingError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
+    }
 
-  const resolved = path.join(realParent, path.basename(lexical));
+    resolved = path.join(realParent, path.basename(lexical));
 
-  // (3) Static deny-list — applies even when nominally inside the root.
-  const denied = isPathInDenyList(resolved);
-  if (denied.hit) {
-    throw new KlingError(
-      `Output path matches the sensitive deny-list and is refused: ${outputPath}`,
-      'OUTPUT_PATH_DENY_LISTED',
-      `Refused: ${denied.reason}. Paths under ~/.ssh, ~/.aws, /etc, and shell rc files (~/.bashrc, ~/.zshrc) cannot be overwritten by Kling downloads even when the download root would otherwise permit it.`,
-    );
+    // (3) Static deny-list — applies even when nominally inside the root.
+    const denied = isPathInDenyList(resolved);
+    if (denied.hit) {
+      throw new KlingError(
+        `Output path matches the sensitive deny-list and is refused: ${outputPath}`,
+        'OUTPUT_PATH_DENY_LISTED',
+        `Refused: ${denied.reason}. Paths under ~/.ssh, ~/.aws, /etc, and shell rc files (~/.bashrc, ~/.zshrc) cannot be overwritten by Kling downloads even when the download root would otherwise permit it.`,
+      );
+    }
+
+  } else {
+    resolved = allowed;
+    realRoot = path.dirname(allowed);
+    if (!isAuthorisedWriteParent(realRoot)) {
+      throw new KlingError(
+        `Authorised parent directory is missing, inaccessible or changed: ${realRoot}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        'Create the destination folder if needed, then retry the call to authorise it again.',
+      );
+    }
   }
 
   // (4) Refuse to write through a pre-existing symlink or any non-regular

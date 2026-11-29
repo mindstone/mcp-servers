@@ -1,3 +1,4 @@
+import { centralWritePath, isAuthorisedWriteParent, type FileWriteContext } from './file-write-context.js';
 import { centralReadPath, type FileReadContext } from './file-read-context.js';
 /**
  * Files on this device that the connector may copy to or from a computer: only inside the
@@ -59,25 +60,48 @@ export async function libraryFileToRead(path: string, env?: NodeJS.ProcessEnv, c
 }
 
 /** Writes a new Library file; never replaces one that exists. */
-export async function writeNewLibraryFile(path: string, data: Buffer, env?: NodeJS.ProcessEnv): Promise<string> {
-  const root = await realpath(libraryRoot(env)).catch(() => {
-    throw new ConnectorError('The Library folder does not exist.', 'NO_LIBRARY', 'Check the Library location in your MCP host\'s settings, then try again.');
-  });
-  const lexical = resolve(root, path);
-  if (outside(root, lexical)) throw refused(path);
-  const folder = await realpath(dirname(lexical)).catch(() => {
-    throw new ConnectorError(`The folder for ${path} does not exist in the Library.`, 'NO_FOLDER', 'Copy into an existing folder, or into the top of the Library.');
-  });
-  if (outside(root, folder)) throw refused(path);
-  const target = resolve(folder, basename(lexical));
+export async function writeNewLibraryFile(path: string, data: Buffer, env?: NodeJS.ProcessEnv, context?: FileWriteContext): Promise<string> {
+  const allowed = centralWritePath(context, path, ['library_path']);
+  let target: string;
+  let root: string;
+  if (allowed === undefined) {
+    root = await realpath(libraryRoot(env)).catch(() => {
+      throw new ConnectorError('The Library folder does not exist.', 'NO_LIBRARY', 'Check the Library location in your MCP host\'s settings, then try again.');
+    });
+    const lexical = resolve(root, path);
+    if (outside(root, lexical)) throw refused(path);
+    const folder = await realpath(dirname(lexical)).catch(() => {
+      throw new ConnectorError(`The folder for ${path} does not exist in the Library.`, 'NO_FOLDER', 'Copy into an existing folder, or into the top of the Library.');
+    });
+    if (outside(root, folder)) throw refused(path);
+    target = resolve(folder, basename(lexical));
+  } else {
+    target = allowed;
+    root = dirname(allowed);
+    if (!isAuthorisedWriteParent(root)) {
+      throw new ConnectorError(
+        `The folder for ${path} is missing, inaccessible or changed.`,
+        'NO_FOLDER',
+        'Create the destination folder if needed, then retry the copy to authorise it again.',
+      );
+    }
+  }
   const file = await open(target, 'wx', 0o600).catch((error: NodeJS.ErrnoException) => {
-    if (error.code === 'EEXIST') throw new ConnectorError(`${path} already exists in the Library.`, 'DESTINATION_EXISTS', 'Choose a new file name; copies never overwrite Library files.');
-    throw new ConnectorError(`${path} could not be created in the Library.`, 'WRITE_FAILED', 'Check the folder is writable, then try again.');
+    if (error.code === 'EEXIST') throw new ConnectorError(
+      allowed === undefined ? `${path} already exists in the Library.` : `${path} already exists.`,
+      'DESTINATION_EXISTS',
+      allowed === undefined ? 'Choose a new file name; copies never overwrite Library files.' : 'Choose a new file name; copies never overwrite existing files.',
+    );
+    throw new ConnectorError(
+      allowed === undefined ? `${path} could not be created in the Library.` : `${path} could not be created.`,
+      'WRITE_FAILED',
+      'Check the folder is writable, then try again.',
+    );
   });
   try {
     await file.writeFile(data);
   } finally {
     await file.close();
   }
-  return relative(root, target);
+  return allowed === undefined ? relative(root, target) : target;
 }

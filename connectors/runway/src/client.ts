@@ -1,3 +1,4 @@
+import { centralWritePath, isAuthorisedWriteParent, type FileWriteContext } from './file-write-context.js';
 import { centralReadPath, type FileReadContext } from './file-read-context.js';
 /**
  * Runway API HTTP client.
@@ -213,60 +214,76 @@ function isPathInDenyList(resolvedAbs: string): { hit: true; reason: string } | 
  * directory if missing so the default `~/Downloads/runway-mcp` works
  * out-of-the-box.
  */
-export function assertDownloadPathInRoot(outputPath: string): { resolved: string; root: string } {
-  const lexicalRoot = getDownloadRoot();
-  // Auto-create the configured root so the default just works. Tolerate
-  // failures here — they'll surface later when we try to canonicalise it.
-  try {
-    fs.mkdirSync(lexicalRoot, { recursive: true });
-  } catch {
-    /* tolerate; realpath below will fail with a clear error */
-  }
+export function assertDownloadPathInRoot(outputPath: string, context?: FileWriteContext): { resolved: string; root: string } {
+  const allowed = centralWritePath(context, outputPath, ['output_path']);
+  let resolved: string;
+  let realRoot: string;
+  if (allowed === undefined) {
+    const lexicalRoot = getDownloadRoot();
+    // Auto-create the configured root so the default just works. Tolerate
+    // failures here — they'll surface later when we try to canonicalise it.
+    try {
+      fs.mkdirSync(lexicalRoot, { recursive: true });
+    } catch {
+      /* tolerate; realpath below will fail with a clear error */
+    }
 
-  const realRoot = fs.realpathSync(lexicalRoot);
+    realRoot = fs.realpathSync(lexicalRoot);
 
-  const lexical = path.resolve(outputPath);
-  const lexicalParent = path.dirname(lexical);
+    const lexical = path.resolve(outputPath);
+    const lexicalParent = path.dirname(lexical);
 
-  const denyMessage = `Output path is outside the RUNWAY_DOWNLOAD_ROOT sandbox: ${outputPath}`;
-  const denyResolution =
-    `Set ${RUNWAY_DOWNLOAD_ROOT_ENV} to a directory that contains the target file, ` +
-    `or pick an output_path inside ${realRoot}.`;
+    const denyMessage = `Output path is outside the RUNWAY_DOWNLOAD_ROOT sandbox: ${outputPath}`;
+    const denyResolution =
+      `Set ${RUNWAY_DOWNLOAD_ROOT_ENV} to a directory that contains the target file, ` +
+      `or pick an output_path inside ${realRoot}.`;
 
-  const isUnder = (p: string, root: string) =>
-    p === root || p.startsWith(root + path.sep);
+    const isUnder = (p: string, root: string) =>
+      p === root || p.startsWith(root + path.sep);
 
-  // (1) Lexical check — catches `..` traversal and "completely outside"
-  // paths regardless of filesystem state.
-  if (!isUnder(lexicalParent, lexicalRoot) && !isUnder(lexicalParent, realRoot)) {
-    throw new RunwayError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
-  }
+    // (1) Lexical check — catches `..` traversal and "completely outside"
+    // paths regardless of filesystem state.
+    if (!isUnder(lexicalParent, lexicalRoot) && !isUnder(lexicalParent, realRoot)) {
+      throw new RunwayError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
+    }
 
-  // (2) Realpath check on the parent dir — catches symlink-escape.
-  let realParent: string;
-  try {
-    realParent = fs.realpathSync(lexicalParent);
-  } catch {
-    throw new RunwayError(
-      `Parent directory does not exist or is not accessible: ${lexicalParent}`,
-      'OUTPUT_PARENT_NOT_FOUND',
-      `Create ${lexicalParent} first, or pick an output_path inside ${realRoot}.`,
-    );
-  }
-  if (!isUnder(realParent, realRoot)) {
-    throw new RunwayError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
-  }
+    // (2) Realpath check on the parent dir — catches symlink-escape.
+    let realParent: string;
+    try {
+      realParent = fs.realpathSync(lexicalParent);
+    } catch {
+      throw new RunwayError(
+        `Parent directory does not exist or is not accessible: ${lexicalParent}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        `Create ${lexicalParent} first, or pick an output_path inside ${realRoot}.`,
+      );
+    }
+    if (!isUnder(realParent, realRoot)) {
+      throw new RunwayError(denyMessage, 'OUTPUT_OUTSIDE_DOWNLOAD_ROOT', denyResolution);
+    }
 
-  const resolved = path.join(realParent, path.basename(lexical));
+    resolved = path.join(realParent, path.basename(lexical));
 
-  // (3) Static deny-list — applies even when nominally inside the root.
-  const denied = isPathInDenyList(resolved);
-  if (denied.hit) {
-    throw new RunwayError(
-      `Output path matches the sensitive deny-list and is refused: ${outputPath}`,
-      'OUTPUT_PATH_DENY_LISTED',
-      `Refused: ${denied.reason}. Paths under ~/.ssh, ~/.aws, /etc, and shell rc files (~/.bashrc, ~/.zshrc) cannot be overwritten by Runway downloads even when ${RUNWAY_DOWNLOAD_ROOT_ENV} would otherwise permit it.`,
-    );
+    // (3) Static deny-list — applies even when nominally inside the root.
+    const denied = isPathInDenyList(resolved);
+    if (denied.hit) {
+      throw new RunwayError(
+        `Output path matches the sensitive deny-list and is refused: ${outputPath}`,
+        'OUTPUT_PATH_DENY_LISTED',
+        `Refused: ${denied.reason}. Paths under ~/.ssh, ~/.aws, /etc, and shell rc files (~/.bashrc, ~/.zshrc) cannot be overwritten by Runway downloads even when ${RUNWAY_DOWNLOAD_ROOT_ENV} would otherwise permit it.`,
+      );
+    }
+
+  } else {
+    resolved = allowed;
+    realRoot = path.dirname(allowed);
+    if (!isAuthorisedWriteParent(realRoot)) {
+      throw new RunwayError(
+        `Authorised parent directory is missing, inaccessible or changed: ${realRoot}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        'Create the destination folder if needed, then retry the call to authorise it again.',
+      );
+    }
   }
 
   // (4) Refuse to write through a non-regular-file existing target.

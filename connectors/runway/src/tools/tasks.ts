@@ -1,3 +1,4 @@
+import { fileWriteContext } from '../file-write-context.js';
 import { randomUUID } from 'crypto';
 import * as path from 'path';
 import { centralReadPath, fileReadContext } from '../file-read-context.js';
@@ -150,17 +151,18 @@ export function registerTaskTools(server: McpServer): void {
   server.registerTool(
     'download_runway_output',
     {
+      _meta: { 'files/writeOutputs': { version: 1, outputs: [{ selector: ['output_path'], target: 'file', expandTilde: false }] } },
       description:
         'Download a Runway output (video, image, audio) to a local file. ' +
         'Use after a task succeeds to save the output locally. ' +
-        'output_path MUST live inside RUNWAY_DOWNLOAD_ROOT (default ~/Downloads/runway-mcp). ' +
-        'Sensitive paths (~/.ssh, ~/.aws, /etc, ~/.bashrc, ~/.zshrc) are refused even when the root would otherwise permit them. ' +
+        'When connected to a host that authorizes file writes, its path permission decision applies to output_path. For standalone clients, output_path MUST live inside RUNWAY_DOWNLOAD_ROOT (default ~/Downloads/runway-mcp). ' +
+        'For standalone clients, sensitive paths (~/.ssh, ~/.aws, /etc, ~/.bashrc, ~/.zshrc) are refused even when the root would otherwise permit them. ' +
         'By default, refuses to overwrite an existing file (atomic flags: "wx") — pass overwrite: true to replace it. ' +
         'An overwrite is staged to a temporary file and moved into place only after the download succeeds, so a failed download leaves the existing file untouched.',
       inputSchema: z.object({
         url: z.string().describe('Output URL from a completed task.'),
         output_path: z.string().describe(
-          'Local file path to save to. Must be inside RUNWAY_DOWNLOAD_ROOT (default ~/Downloads/runway-mcp). Parent directory must exist.',
+          'Local file path to save to. When connected to a host that authorizes file writes, its path permission decision applies. For standalone clients, must be inside RUNWAY_DOWNLOAD_ROOT (default ~/Downloads/runway-mcp). Parent directory must exist.',
         ),
         overwrite: z.boolean().optional().describe(
           'If true, replace an existing file at output_path once the download succeeds; a failed download keeps the existing file. Defaults to false (refuses to clobber).',
@@ -168,7 +170,8 @@ export function registerTaskTools(server: McpServer): void {
       }),
       annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, extra) => {
+      const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
       const url = args.url;
       const outputPath = args.output_path;
       const overwrite = args.overwrite === true;
@@ -188,7 +191,7 @@ export function registerTaskTools(server: McpServer): void {
       const fs = await import('fs');
       let safe: { resolved: string; root: string };
       try {
-        safe = assertDownloadPathInRoot(outputPath);
+        safe = assertDownloadPathInRoot(outputPath, writes);
       } catch (err) {
         if (err instanceof RunwayError) {
           return JSON.stringify({
