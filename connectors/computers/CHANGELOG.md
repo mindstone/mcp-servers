@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-11-29
+
+### Changed
+
+- Under Rebel, saves and downloads go where Rebel's own file permissions allow, with its usual approval for other folders; standalone keeps the workspace check.
+
 ### Security
 
 - Google Cloud: the connector follows an operation link from a Compute Engine reply only when it is a plain `https://compute.googleapis.com` (or `www.googleapis.com`) operation path in the connected project, rebuilt on Compute Engine's own address, so the account token is never sent anywhere else.
