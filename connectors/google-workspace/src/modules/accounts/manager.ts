@@ -13,7 +13,8 @@ import {
   readCredentialFile,
 } from '../../utils/guardedCredentialRead.js';
 import logger from '../../utils/logger.js';
-import { isUnauthorizedError } from './unauthorized.js';
+import { isGoogleAuthFailure, markSignInRenewed } from './unauthorized.js';
+import { markMayHaveWritten, mayHaveWritten } from '../../utils/google-retry.js';
 
 export class AccountManager {
   private readonly accountsPath: string;
@@ -121,8 +122,13 @@ export class AccountManager {
       // Perform the operation
       return await operation();
     } catch (error) {
-      if (isUnauthorizedError(error)) {
+      if (error instanceof AccountError) throw error;
+      if (isGoogleAuthFailure(error)) {
         if (isRefreshDisabled()) {
+          if (mayHaveWritten(error)) {
+            const message = (error instanceof Error ? error.message : String(error)).replace(/^MCP error -?\d+: /, '');
+            throw markMayHaveWritten(new AccountError(`Authentication required. ${message}`, 'AUTH_REQUIRED', 'Connect Google Workspace to continue', error));
+          }
           throw new AccountError(
             'Authentication required',
             'AUTH_REQUIRED',
@@ -130,10 +136,36 @@ export class AccountManager {
           );
         }
 
-        // If we get a 401 during operation, try one more token renewal
-        logger.warn('Received 401 during operation, attempting final token renewal');
+        // If Google refuses authentication during the operation, try one final renewal.
+        logger.warn('Authentication refused during operation, attempting final token renewal');
         const finalRenewal = await this.tokenManager.autoRenewToken(email);
         
+        // A failure that may already have changed data is reported, never replayed.
+        if (mayHaveWritten(error)) {
+          const message = (error instanceof Error ? error.message : String(error)).replace(/^MCP error -?\d+: /, '');
+          // Only a real refresh proves the sign-in works again; `VALID` just means the saved
+          // token has not expired yet, and Google has refused it, so that still needs a sign-in.
+          if (finalRenewal.status === 'REFRESHED') {
+            throw markSignInRenewed(markMayHaveWritten(new Error(
+              `${message} Google refused the saved sign-in partway through; it has been renewed, so check the result before trying again.`
+            )));
+          }
+          if (!finalRenewal.success && finalRenewal.canRetry) {
+            throw markMayHaveWritten(new AccountError(
+              `Token refresh failed temporarily. ${message} This request may already have partly run; check the result before trying it again.`,
+              'TEMPORARY_AUTH_ERROR',
+              'Please try again later',
+              error
+            ));
+          }
+          throw markMayHaveWritten(new AccountError(
+            `Authentication required. ${message}`,
+            'AUTH_REQUIRED',
+            finalRenewal.reason || 'Please re-authenticate your account',
+            error
+          ));
+        }
+
         if (finalRenewal.success) {
           // Retry the operation with renewed token
           return await operation();

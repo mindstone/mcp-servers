@@ -3,6 +3,7 @@ import type { GaxiosError, RetryConfig } from 'gaxios' with { 'resolution-mode':
 import { extractHttpStatus } from './apiError.js';
 
 const TERMINAL_RETRY_DECISION = Symbol.for('google-workspace.terminal-retry-decision');
+const MAY_HAVE_WRITTEN = Symbol.for('google-workspace.may-have-written');
 const RETRY_METHODS = new Set(['GET', 'HEAD', 'PUT', 'OPTIONS', 'DELETE']);
 const EXTENDED_RATE_LIMIT_METHODS = new Set(['GET', 'HEAD', 'OPTIONS']);
 // Google's documented exponential backoff caps at 32–64 seconds. Our 32-second
@@ -51,17 +52,35 @@ export function isShortWindowRateLimit(error: unknown): boolean {
 
 /** Only this request policy can declare a terminal retry decision. */
 export function isGoogleRecoveryExhausted(error: unknown): boolean {
+  return hasMark(error, TERMINAL_RETRY_DECISION);
+}
+
+function hasMark(error: unknown, mark: symbol): boolean {
   const seen = new Set<object>();
   while (typeof error === 'object' && error !== null && !seen.has(error)) {
-    if ((error as { [TERMINAL_RETRY_DECISION]?: unknown })[TERMINAL_RETRY_DECISION] === true) return true;
+    if ((error as { [key: symbol]: unknown })[mark] === true) return true;
     seen.add(error);
     error = (error as { cause?: unknown }).cause;
   }
   return false;
 }
 
+/**
+ * Marks a failure from an operation that may already have changed the user's data,
+ * so a token renewal never re-runs it (the retry would repeat those writes).
+ */
+export function markMayHaveWritten<T extends object>(target: T): T {
+  Object.defineProperty(target, MAY_HAVE_WRITTEN, { value: true });
+  return target;
+}
+
+export function mayHaveWritten(error: unknown): boolean {
+  return hasMark(error, MAY_HAVE_WRITTEN);
+}
+
 export function preserveGoogleRetryDecision<T extends object>(target: T, cause: unknown): T {
   if (isGoogleRecoveryExhausted(cause)) Object.defineProperty(target, TERMINAL_RETRY_DECISION, { value: true });
+  if (mayHaveWritten(cause)) markMayHaveWritten(target);
   return target;
 }
 

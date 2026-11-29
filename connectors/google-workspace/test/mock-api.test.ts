@@ -43,6 +43,7 @@ const mockedEndpoints = [
   endpoint('GET', 'https://www.googleapis.com/drive/v3/files'),
   endpoint('GET', 'https://www.googleapis.com/drive/v3/drives'),
   endpoint('POST', 'https://www.googleapis.com/upload/drive/v3/files'),
+  endpoint('POST', 'https://docs.googleapis.com/v1/documents'),
   endpoint('GET', 'https://docs.googleapis.com/v1/documents/{documentId}'),
   endpoint('POST', 'https://docs.googleapis.com/v1/documents/{documentId}:batchUpdate'),
   endpoint('GET', 'https://sheets.googleapis.com/v4/spreadsheets/{spreadsheetId}'),
@@ -54,6 +55,7 @@ const mockedEndpoints = [
   endpoint('GET', 'https://people.googleapis.com/v1/people/me/connections'),
   endpoint('GET', 'https://tasks.googleapis.com/tasks/v1/lists/{taskListId}/tasks'),
   endpoint('POST', 'https://tasks.googleapis.com/tasks/v1/lists/{taskListId}/tasks'),
+  endpoint('GET', 'https://forms.googleapis.com/v1/forms/{formId}'),
   endpoint('GET', 'https://forms.googleapis.com/v1/forms/{formId}/responses'),
   endpoint('GET', 'https://www.googleapis.com/drive/v3/files/{fileId}/comments'),
   endpoint('POST', 'https://www.googleapis.com/drive/v3/files/{fileId}/comments'),
@@ -285,6 +287,9 @@ function installHappyPathGoogleApiMocks(): void {
       return HttpResponse.json({ id: 'task-created-1', title: body.title ?? 'Created task', status: 'needsAction' });
     }),
 
+    http.get('https://forms.googleapis.com/v1/forms/form-1', () => HttpResponse.json({
+      formId: 'form-1', info: { title: 'Mock Form' }, items: [],
+    })),
     http.get('https://forms.googleapis.com/v1/forms/form-1/responses', () => HttpResponse.json({
       responses: [{ responseId: 'response-1', createTime: '2026-05-19T12:00:00Z', answers: {} }],
     })),
@@ -558,6 +563,7 @@ describe('Google Workspace mock API happy paths', () => {
 
     const forms = await handlers.handleListFormResponses({ form_id: 'form-1', max_results: 5 });
     expect(JSON.stringify(forms)).toContain('response-1');
+    expect(String(forms)).toContain('Mock Form');
 
     const comments = await handlers.handleListComments({ file_id: 'file-1', page_size: 5 });
     expect(String(comments)).toContain('Looks good');
@@ -2207,6 +2213,29 @@ const DRIVE_SCOPE = {
   },
 };
 
+describe('Docs create', () => {
+  it('does not create a second document when adding content is refused after the create', async () => {
+    let creates = 0;
+    mswServer.use(
+      http.post('https://docs.googleapis.com/v1/documents', () => {
+        creates += 1;
+        return HttpResponse.json({ documentId: `created-${creates}`, title: 'Notes' });
+      }),
+      http.post('https://docs.googleapis.com/v1/documents/:documentId\\:batchUpdate', () =>
+        HttpResponse.json({ error: { code: 401, message: 'Invalid Credentials', status: 'UNAUTHENTICATED' } }, { status: 401 })),
+    );
+    const handlers = await loadHandlers();
+
+    const response = await handlers.call('create_workspace_document', { title: 'Notes', content: 'Hello' });
+    expect(response.isError).toBe(true);
+    expect(creates).toBe(1);
+    const envelope = JSON.parse(response.content[0].text) as Record<string, unknown>;
+    expect(envelope).toMatchObject({ status: 'auth_required' });
+    expect(String(envelope.error_detail)).toContain('Created document created-1');
+    expect(String(envelope.error_detail)).toContain('check the result before trying it again');
+  });
+});
+
 describe('Docs tab copy', () => {
   it('keeps the copy outcome sentence with rate-limit advice through the real tool path', async () => {
     const { batches } = installCopyDocMocks({ failWhen: (req) => Boolean(req.insertText), failStatus: 429 });
@@ -2238,6 +2267,11 @@ describe('Docs tab copy', () => {
     });
     expect(response.isError).toBe(true);
     expect(batches.filter(batch => batch.requests.some(req => req.insertText))).toHaveLength(1);
+    // Google refused a token that has not expired, so the AI is asked to sign in, and told what was written.
+    const envelope = JSON.parse(response.content[0].text) as Record<string, unknown>;
+    expect(envelope).toMatchObject({ status: 'auth_required' });
+    expect(String(envelope.error_detail)).toContain('partly written');
+    expect(String(envelope.error_detail)).toContain('check the result before trying it again');
   });
 
   it('copies into a new nested tab: checks first, reads the source without suggestions, and reports a passed verification', async () => {

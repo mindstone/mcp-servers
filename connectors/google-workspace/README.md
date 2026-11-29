@@ -114,6 +114,8 @@ This server is designed to run alongside a host application that performs the Go
 
 The connector does not run a callback server and does not generate OAuth URLs. The MCP host computes the Google OAuth URL and handles the callback. Once the host has written the account's token file under `CREDENTIALS_PATH/` and an entry into `ACCOUNTS_PATH`, the next tool call succeeds.
 
+Across Google services, a request rejected with HTTP 401 or OAuth `invalid_grant` gets one final token-renewal attempt when refresh is enabled. If renewal confirms sign-in is required, the connector returns the same `auth_required` response, including when service or handler errors wrap the original refusal. File-permission refusals, quota errors, and network failures keep their ordinary error responses.
+
 ## Host configuration examples
 
 ### Claude Desktop / Cursor

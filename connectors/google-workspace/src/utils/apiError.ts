@@ -10,6 +10,7 @@ import {
   preserveGoogleRetryDecision,
 } from './google-retry.js';
 import { AccountError } from '../modules/accounts/types.js';
+import { isGoogleAuthFailure } from '../modules/accounts/unauthorized.js';
 
 /**
  * Links `target` to the original thrown value as a non-enumerable `cause`, so
@@ -289,19 +290,19 @@ export function isAuthHandoffError(error: unknown): boolean {
 }
 
 /**
- * True when the server's `formatErrorResponse` owns this error's tool result: an
- * auth hand-off code (the `auth_required` reconnect, or a pass-through such as
- * `CREDENTIAL_FILE_REFUSED`) or any `AccountError`, whose `resolution` is connector
- * text. A handler's own result builder rethrows these instead of summarising them,
+ * True when the server's `formatErrorResponse` owns this error's tool result: a
+ * wrapped Google auth failure, an auth hand-off code (the `auth_required` reconnect,
+ * or a pass-through such as `CREDENTIAL_FILE_REFUSED`) or any `AccountError`, whose
+ * `resolution` is connector text. A handler's result builder rethrows these instead of summarising them,
  * so the resolution and the hand-off are written in one place.
  */
 export function isServerFormattedError(error: unknown): boolean {
-  return isAuthHandoffError(error) || error instanceof AccountError;
+  return isAuthHandoffError(error) || error instanceof AccountError || isGoogleAuthFailure(error);
 }
 
 /** Keep structured recovery decisions out of lossy string-only error results. */
 export function isPassthroughGoogleError(error: unknown): boolean {
-  return isAuthHandoffError(error) || isGoogleRecoveryExhausted(error) || extractHttpStatus(error) === 429 || isShortWindowRateLimit(error);
+  return isAuthHandoffError(error) || isGoogleAuthFailure(error) || isGoogleRecoveryExhausted(error) || extractHttpStatus(error) === 429 || isShortWindowRateLimit(error);
 }
 
 /**

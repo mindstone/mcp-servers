@@ -1,3 +1,5 @@
+import { AccountError } from './types.js';
+
 export function isUnauthorizedError(error: unknown): boolean {
   if (!error || typeof error !== 'object') return false;
 
@@ -24,6 +26,55 @@ export function isUnauthorizedError(error: unknown): boolean {
     || candidate.response?.statusCode === '401'
     || candidate.response?.data?.error === 'unauthorized'
     || candidate.errors?.some((entry) => entry.reason === 'authError') === true;
+}
+
+const SIGN_IN_RENEWED = Symbol.for('google-workspace.sign-in-renewed');
+
+/** Marks a report whose refusal has been resolved by a renewal, so it is never read as a refusal again. */
+export function markSignInRenewed<T extends object>(target: T): T {
+  Object.defineProperty(target, SIGN_IN_RENEWED, { value: true });
+  return target;
+}
+
+function signInRenewed(error: unknown): boolean {
+  const seen = new Set<object>();
+  let current = error;
+  for (let depth = 0; depth < 8; depth++) {
+    if (!current || typeof current !== 'object' || seen.has(current)) return false;
+    if ((current as { [key: symbol]: unknown })[SIGN_IN_RENEWED] === true) return true;
+    seen.add(current);
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
+/** Operation-time auth failures, including errors wrapped by services and handlers. */
+export function isGoogleAuthFailure(error: unknown): boolean {
+  if (signInRenewed(error)) return false;
+  const seen = new Set<object>();
+  let current = error;
+  for (let depth = 0; depth < 8; depth++) {
+    if (!current || typeof current !== 'object' || seen.has(current)) return false;
+    seen.add(current);
+    // The connector's own account verdict is final: a temporary refresh failure keeps the
+    // refusal as its cause for diagnosis, but it is a retry, not a sign-in.
+    if (current instanceof AccountError) return current.code === 'AUTH_REQUIRED';
+    if (isUnauthorizedError(current)) return true;
+
+    const candidate = current as {
+      error?: unknown;
+      response?: { data?: { error?: unknown } };
+      message?: unknown;
+      cause?: unknown;
+    };
+    if (candidate.error === 'invalid_grant'
+      || candidate.response?.data?.error === 'invalid_grant'
+      || (typeof candidate.message === 'string' && candidate.message.includes('invalid_grant'))) {
+      return true;
+    }
+    current = candidate.cause;
+  }
+  return false;
 }
 
 export function isRefreshTokenInvalidError(error: unknown): boolean {

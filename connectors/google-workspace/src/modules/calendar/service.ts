@@ -15,7 +15,7 @@ import {
 } from './types.js';
 import { DriveService } from '../drive/service.js';
 import { AccountError } from '../accounts/types.js';
-import { isUnauthorizedError } from '../accounts/unauthorized.js';
+import { isGoogleAuthFailure } from '../accounts/unauthorized.js';
 import { isPassthroughGoogleError } from '../../utils/apiError.js';
 import { wrapUntrustedContent } from '../../utils/untrusted-controls.js';
 
@@ -416,7 +416,7 @@ export class CalendarService {
     } catch (error: unknown) {
       if (isGoogleRecoveryExhausted(error)) throw error;
       if (isShortWindowRateLimit(error)) throw error;
-      if (isUnauthorizedError(error)) {
+      if (isGoogleAuthFailure(error)) {
         if (process.env.GOOGLE_WORKSPACE_DISABLE_REFRESH === '1') {
           throw new AccountError(
             'Calendar authentication required',

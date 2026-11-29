@@ -30,7 +30,7 @@ import { TabCopyError, TabCopyRequest, copyTabContent } from './tabCopy.js';
 import { computeMoveApiIndex } from '../../utils/tabPosition.js';
 import { DOCS_SCOPES } from './scopes.js';
 import { describeApiError, describeApiErrorUntrusted, extractHttpStatus, failedResult, isAuthHandoffError, isPassthroughGoogleError, withCause } from '../../utils/apiError.js';
-import { preserveGoogleRetryDecision } from '../../utils/google-retry.js';
+import { markMayHaveWritten, preserveGoogleRetryDecision } from '../../utils/google-retry.js';
 import { wrapUntrustedJsonValues } from '../../utils/untrusted-content.js';
 import {
   ALL_TEXT_KEYS,
@@ -327,6 +327,7 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
     email: string,
     options: CreateDocumentOptions
   ): Promise<DocsOperationResult> {
+    let documentId: string | null | undefined;
     try {
       await this.ensureInitialized();
       this.checkInitialized();
@@ -343,7 +344,7 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
         },
       });
 
-      const documentId = createResponse.data.documentId;
+      documentId = createResponse.data.documentId;
       if (!documentId) {
         return {
           success: false,
@@ -381,7 +382,13 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
     } catch (error) {
       // An expired/revoked grant must keep its reconnect signal — folding it
       // into a plain error string would skip the host's auth_required handoff.
-      if (isPassthroughGoogleError(error)) throw error;
+      if (isPassthroughGoogleError(error)) {
+        // The document already exists: a replay would create a second one.
+        if (documentId) {
+          throw markMayHaveWritten(withCause(new Error(`Created document ${documentId}, but adding its content failed.`), error));
+        }
+        throw error;
+      }
       return failedResult(error, describeApiError(error));
     }
   }
@@ -1262,8 +1269,10 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
       }
       const cause = error.cause;
       let outcome = '';
+      let mayHaveWritten = true;
       if (createdTabId && client) {
         const cleaned = await this.deleteHalfWrittenTab(client, options.documentId, createdTabId);
+        mayHaveWritten = !cleaned;
         outcome = cleaned
           ? ` The new tab ${createdTabId} was deleted again, so nothing changed.`
           : ` The new tab ${createdTabId} could not be deleted and may be partly written; delete it with delete_workspace_document_tab before trying again.`;
@@ -1276,16 +1285,19 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
         outcome = ` Target tab ${destination.tabId} may have been cleared or partly written; check it and restore it from the document's version history if needed.`;
       } else {
         outcome = ' Nothing was written to the document.';
+        mayHaveWritten = false;
       }
       // Auth handoffs keep their reconnect signal (after the cleanup attempt).
       if (isAuthHandoffError(cause)) throw cause;
       if (cause instanceof DocsInputError) throw cause;
       const status = extractHttpStatus(cause);
-      return preserveGoogleRetryDecision(withCause({
+      const failure = preserveGoogleRetryDecision(withCause({
         success: false,
         error: `Copy failed during "${error.phase}": ${describeApiErrorUntrusted(cause, DOCS_API_ERROR_SOURCE)}.${outcome}`,
         ...(status === 429 ? { status } : {}),
       }, cause), cause);
+      // Re-running a copy that may have written would write it twice.
+      return mayHaveWritten ? markMayHaveWritten(failure) : failure;
     }
   }
 

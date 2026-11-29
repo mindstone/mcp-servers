@@ -3,7 +3,7 @@ import { createRequire } from 'node:module';
 import { Server } from "@modelcontextprotocol/sdk/server/index.js";
 import { createStdioTransport } from "./stdio-transport.js";
 import logger, { renderLogArg } from '../utils/logger.js';
-import { isGoogleRecoveryExhausted } from '../utils/google-retry.js';
+import { isGoogleRecoveryExhausted, mayHaveWritten } from '../utils/google-retry.js';
 import {
   GENERIC_NEXT_STEP,
   classifyGoogleFailure,
@@ -12,6 +12,7 @@ import {
   hasErrorDetails,
   summariseGoogleError,
 } from '../utils/apiError.js';
+import { isGoogleAuthFailure } from '../modules/accounts/unauthorized.js';
 import {
   CallToolRequestSchema,
   ListToolsRequestSchema,
@@ -1144,36 +1145,19 @@ export class GSuiteServer {
     // the string auth codes checked below).
     const rawCode = (error as { code?: unknown } | null)?.code;
     const code = typeof rawCode === 'string' ? rawCode : undefined;
-    const status = typeof error === 'object' && error !== null
-      ? (error as { response?: { status?: unknown }; status?: unknown; code?: unknown }).response?.status
-        ?? (error as { response?: { status?: unknown }; status?: unknown; code?: unknown }).status
-        ?? (error as { response?: { status?: unknown }; status?: unknown; code?: unknown }).code
-      : undefined;
-    const numericStatus = typeof status === 'number'
-      ? status
-      : typeof status === 'string' && /^\d+$/.test(status)
-        ? Number(status)
-        : undefined;
 
-    if (code === 'AUTH_REQUIRED' || code === 'HOST_ORCHESTRATED_AUTH_REQUIRED') {
+    if (code === 'AUTH_REQUIRED' || code === 'HOST_ORCHESTRATED_AUTH_REQUIRED' || isGoogleAuthFailure(error)) {
       return {
         status: 'auth_required',
         user_action: { id: 'google.connect_account' },
         agent_action: {
           instruction: "Connect Google Workspace to continue. The user will be redirected to Google's sign-in."
         },
-        setupToolName: 'authenticate_workspace_account'
-      };
-    }
-
-    if (numericStatus === 401) {
-      return {
-        status: 'auth_required',
-        user_action: { id: 'google.connect_account' },
-        agent_action: {
-          instruction: "Connect Google Workspace to continue. The user will be redirected to Google's sign-in."
-        },
-        setupToolName: 'authenticate_workspace_account'
+        setupToolName: 'authenticate_workspace_account',
+        // The request may already have partly run: say what happened so it is checked, not repeated.
+        ...(mayHaveWritten(error)
+          ? errorDetailField(`${errorDetailText(error)} This request may already have partly run; check the result before trying it again.`)
+          : {})
       };
     }
 

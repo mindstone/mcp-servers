@@ -97,7 +97,7 @@ describe('calendar module transient-refresh mapping', () => {
 
   it('handleCalendarOperation maps a canRetry result on 401 recovery to a temporary (non-reconnect) error', async () => {
     const { manager, calendar } = await initModule();
-    // The operation fails with a 401 → isUnauthorizedError → validateToken re-check returns a
+    // The operation fails with a 401 → isGoogleAuthFailure → validateToken re-check returns a
     // transient blip. Old behaviour rethrew the raw 401 (→ reconnect CTA); the fix throws
     // TEMPORARY_AUTH_ERROR (retryable, generic path).
     vi.spyOn(manager, 'validateToken').mockResolvedValue({
