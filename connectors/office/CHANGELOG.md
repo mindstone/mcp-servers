@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-11-30
+
+### Changed
+
+- Word paragraph positions are 0-based and checked, positional writes return the paragraph used, find_text gives real indexes, multi-cell Excel writes work, and Mac undo wording.
+
 ### Changed
 
 - Tool descriptions no longer tell the assistant to ask before edits with limited undo support; the tools stay marked destructive so the host decides.
