@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.7.1] - 2026-11-30
+
+### Changed
+
+- Under Rebel, a download to an approved folder that does not exist yet creates the folder before saving; standalone is unchanged.
+
 ## [0.7.0] - 2026-11-29
 
 ### Changed
