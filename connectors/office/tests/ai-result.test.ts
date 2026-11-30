@@ -176,6 +176,11 @@ it.each(['win32', 'darwin'] as const)('advertises and returns the same undo inst
     expect(undo('excel', 'delete_worksheet')).toContain("clears Excel's undo history");
     expect(undo('excel', 'delete_worksheet')).not.toMatch(/confirm with the user/i);
     expect(undo('excel', 'delete_rows_columns')).toContain('Ctrl+Z');
+    const macClause = 'On a Mac, the user may need to click in the document first, so Undo applies to it and not the Rebel panel.';
+    for (const [app, action] of [['word', 'insert_text'], ['excel', 'write_range']]) {
+      if (platform === 'darwin') expect(undo(app!, action!), `${app} ${action}`).toContain(macClause);
+      else expect(undo(app!, action!), `${app} ${action}`).not.toContain('On a Mac');
+    }
     if (platform === 'win32') {
       expect(undo('powerpoint', 'delete_slide')).toBe('The user can undo this with Ctrl+Z (Cmd+Z on Mac).');
       expect(undo('powerpoint', 'add_slide')).toContain('Ctrl+Z twice (text, then slide)');

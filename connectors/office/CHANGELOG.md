@@ -16,6 +16,13 @@ are maintained manually as part of the PR review checklist.
 - Tool descriptions no longer tell the assistant to ask before edits with limited undo support; the tools stay marked destructive so the host decides.
 - `rebel_office_powerpoint_update_text` and `rebel_office_powerpoint_set_speaker_notes` are now marked destructive, as the README already said, so the host decides when to ask before them too.
 
+### Fixed
+
+- Word paragraph positions are described as 0-based on every tool that takes or returns one, out-of-range errors name the valid range, and positional Word edits return the paragraph they used (index, 1-based number and opening text), so an off-by-one is visible instead of silent.
+- `find_text` returns each match's real paragraph index (or `null` when several paragraphs share the same text, or on Word older than API 1.3, where tables are left out of the paragraph list) instead of the match number.
+- Excel `write_range` with a multi-cell address (for example `A6:D6`) now writes from its top-left cell instead of failing on a size mismatch.
+- On a Mac, Word and Excel undo instructions say to click in the document first, so Undo applies to the document rather than the Rebel panel.
+
 ## [0.4.3] - 2026-11-26
 
 ### Changed

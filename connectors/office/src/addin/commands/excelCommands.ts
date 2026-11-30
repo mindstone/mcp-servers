@@ -137,8 +137,8 @@ async function writeRange(params: Record<string, unknown>): Promise<CommandResul
     const rowCount = rows.length;
     const colCount = Math.max(...rows.map((r) => (r as unknown[]).length));
 
-    // Expand range from starting cell to fit data dimensions
-    const startRange = sheet.getRange(rangeAddr as string);
+    // Grow from the range's top-left cell, so "A6" and "A6:D6" both fit the data.
+    const startRange = sheet.getRange(rangeAddr as string).getCell(0, 0);
     const targetRange = startRange.getResizedRange(rowCount - 1, colCount - 1);
 
     // Pad rows to uniform column count

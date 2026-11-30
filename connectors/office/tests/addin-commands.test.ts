@@ -529,7 +529,7 @@ describe('truthful command results', () => {
       text: 'New text', location: 'afterParagraph', paragraphIndex: 8, style: 'Quote',
       target: { type: action === 'add_comment' ? 'paragraph' : 'paragraphRange', paragraphIndex: 8, startParagraph: 8 },
       formatting: { bold: true },
-    })).toMatchObject({ success: false, code: 'INVALID_ARGUMENT', error: expect.stringContaining('1 paragraphs') });
+    })).toMatchObject({ success: false, code: 'INVALID_ARGUMENT', error: expect.stringContaining('1 paragraphs; valid indexes are 0 to 0 (0-based)') });
   });
 
   it.each(['format_text', 'add_comment', 'apply_style'])('requires selected text for %s', async (action) => {
@@ -1022,6 +1022,7 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
   interface Table { kind: 'table'; values: string[][]; style: string }
   interface Paragraph {
     kind: 'paragraph';
+    readonly text: string;
     style: string;
     runs: InsertRange[];
     pictures: Picture[];
@@ -1065,6 +1066,7 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
     let paragraphStyle = inheritedStyle;
     const paragraph: Paragraph = {
       kind: 'paragraph',
+      get text() { return runs.map(run => run.text).join(''); },
       get style() { return paragraphStyle; },
       set style(value: string) { write(`style:${value}`); paragraphStyle = value; },
       runs,
@@ -1594,4 +1596,95 @@ it('returns no untouched properties in previous shape formatting', async () => {
   });
   expect(result.success).toBe(true);
   if (result.success) expect((result.data as { previous: unknown }).previous).toEqual({ name: 'Title 1' });
+});
+
+describe('Word paragraph positions are checkable (FOX-7780 Stage 23)', () => {
+  function install(context: unknown) {
+    mockOfficeApp('Word', context);
+    Object.assign(g.Word as object, { InsertLocation: { start: 'Start', end: 'End', after: 'After', before: 'Before', replace: 'Replace' }, BreakType: { page: 'Page', line: 'Line', sectionNext: 'SectionNext', sectionContinuous: 'SectionContinuous' } });
+  }
+  const anchorB = { index: 1, number: 2, opening: 'B delivery' };
+
+  it.each([
+    ['insert_text', { text: 'New', location: 'afterParagraph' }],
+    ['insert_text', { text: 'New', location: 'beforeParagraph' }],
+    ['insert_table', { headers: ['H'], rows: [['r']], location: 'afterParagraph' }],
+    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' }, location: 'afterParagraph' }],
+  ] as const)('%s %o returns the anchor paragraph it used, in the same two batches', async (action, params) => {
+    const model = makeWordInsertContext('Normal', ['A intro', 'B delivery', 'C close']);
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler(action), action)({ ...params, paragraphIndex: 1 }))
+      .toMatchObject({ success: true, data: { anchor: anchorB } });
+    expect(model.batches).toHaveLength(2);
+    expect(model.batches[0]).toEqual([]);
+  });
+
+  it('cuts a long anchor opening to 80 characters', async () => {
+    const model = makeWordInsertContext('Normal', ['x'.repeat(100)]);
+    install(model.context);
+    const result = await mustGet(getWordCommandHandler('insert_text'), 'insert_text')({ text: 'New', location: 'afterParagraph', paragraphIndex: 0 });
+    expect(result).toMatchObject({ success: true, data: { anchor: { index: 0, number: 1, opening: `${'x'.repeat(80)}…` } } });
+  });
+
+  it('insert_break and add_comment return the anchor paragraph', async () => {
+    const { context, paragraphs } = makeWordParagraphsContext(['A intro', 'B delivery', 'C close']);
+    const comment = { id: 'c1', load: vi.fn() };
+    for (const paragraph of paragraphs) Object.assign(paragraph, {
+      insertBreak: vi.fn(), getRange: () => ({ insertComment: () => comment }),
+    });
+    install(context);
+    expect(await mustGet(getWordCommandHandler('insert_break'), 'insert_break')({ type: 'page', paragraphIndex: 1 }))
+      .toMatchObject({ success: true, data: { paragraphIndex: 1, anchor: anchorB } });
+    expect(await mustGet(getWordCommandHandler('add_comment'), 'add_comment')({ text: 'Note', target: { type: 'paragraph', paragraphIndex: 1 } }))
+      .toMatchObject({ success: true, data: { commentId: 'c1', anchor: anchorB } });
+  });
+
+  it('find_text gives the real paragraph index, and none for a repeated paragraph', async () => {
+    const texts = ['Intro', 'Delivery is late', 'Close', 'Delivery is late'];
+    const unique = ['Intro', 'Close', 'Delivery is on time'];
+    for (const [doc, expected] of [[texts, null], [unique, 2]] as const) {
+      const match = { text: 'Delivery', paragraphs: { getFirst: () => ({ text: doc.find(t => t.startsWith('Delivery'))!, load: vi.fn() }) } };
+      const context = {
+        document: { body: { paragraphs: { items: doc.map(text => ({ text })), load: vi.fn() }, search: () => ({ items: [match], load: vi.fn() }) } },
+        sync: vi.fn(async () => {}),
+      };
+      install(context);
+      expect(await mustGet(getWordCommandHandler('find_text'), 'find_text')({ searchText: 'Delivery' }))
+        .toMatchObject({ success: true, data: { matches: [{ paragraphIndex: expected }] } });
+    }
+  });
+
+  it('find_text gives no paragraph index before WordApi 1.3, where body paragraphs leave out tables', async () => {
+    const match = { text: 'Delivery', paragraphs: { getFirst: () => ({ text: 'Delivery', load: vi.fn() }) } };
+    const paragraphs = { items: [{ text: 'Delivery' }], load: vi.fn() };
+    install({ document: { body: { paragraphs, search: () => ({ items: [match], load: vi.fn() }) } }, sync: vi.fn(async () => {}) });
+    const isSetSupported = vi.fn(() => false);
+    g.Office = { context: { requirements: { isSetSupported } } };
+    expect(await mustGet(getWordCommandHandler('find_text'), 'find_text')({ searchText: 'Delivery' }))
+      .toMatchObject({ success: true, data: { matches: [{ paragraphIndex: null, paragraphText: 'Delivery' }] } });
+    expect(isSetSupported).toHaveBeenCalledWith('WordApi', '1.3');
+    expect(paragraphs.load).not.toHaveBeenCalled();
+  });
+});
+
+describe('excel write_range starts at the top-left cell (FOX-7780 Stage 23, F4)', () => {
+  it.each(['A6', 'A6:D6'])('writes a 1x4 row given %s to A6:D6', async (range) => {
+    const written: Array<{ address: string; values: unknown }> = [];
+    const at = (col: number, row: number, cols: number, rows: number) => ({
+      getCell: (r: number, c: number) => at(col + c, row + r, 1, 1),
+      getResizedRange: (dr: number, dc: number) => {
+        const target = { address: `${String.fromCharCode(65 + col)}${row}:${String.fromCharCode(65 + col + cols - 1 + dc)}${row + rows - 1 + dr}` };
+        return new Proxy(target, { set: (_t, key, value) => { if (key === 'values') written.push({ address: target.address, values: value }); return true; } });
+      },
+    });
+    const parse = (address: string) => {
+      const [start, end = start] = address.split(':');
+      const col = start!.charCodeAt(0) - 65, row = Number(start!.slice(1));
+      return at(col, row, end!.charCodeAt(0) - 65 - col + 1, Number(end!.slice(1)) - row + 1);
+    };
+    mockOfficeApp('Excel', { workbook: { worksheets: { getActiveWorksheet: () => ({ getRange: parse }) } }, sync: vi.fn(async () => {}) });
+    expect(await mustGet(getExcelCommandHandler('write_range'), 'write_range')({ range, values: [['a', 'b', 'c', 'd']] }))
+      .toMatchObject({ success: true });
+    expect(written).toEqual([{ address: 'A6:D6', values: [['a', 'b', 'c', 'd']] }]);
+  });
 });

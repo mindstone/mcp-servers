@@ -798,6 +798,8 @@ const ERROR_CATALOG = {
 };
 
 const nativeUndo = 'The user can undo this with Ctrl+Z (Cmd+Z on Mac).';
+// Mac Office applies Undo to whatever has focus; after an edit that is often the Rebel panel (FOX-7780 Stage 23, M1).
+const macFocusUndo = ' On a Mac, the user may need to click in the document first, so Undo applies to it and not the Rebel panel.';
 const macPowerpointUndo = "PowerPoint for Mac can't reliably undo add-in edits with Cmd+Z. ";
 const readBeforeReversing = ' Read the current slide or shape with rebel_office_powerpoint_get_slides and rebel_office_powerpoint_get_slide_content (or rebel_office_powerpoint_get_speaker_notes for notes) first; ask the user before reversing if it has changed since the edit.';
 const reuseReturnedText = ' When reusing returned text (including names and formatting values), use the text inside the untrusted-content envelope, not the envelope markup.';
@@ -836,7 +838,8 @@ const undoForTool = (name, annotations) => {
   if (app === 'powerpoint' && process.platform === 'darwin') {
     return macPowerpointUndo + (Object.hasOwn(wording.darwin, action) ? wording.darwin[action] : wording.darwin.default) + readBeforeReversing;
   }
-  return Object.hasOwn(wording, action) ? wording[action] : wording.default;
+  const text = Object.hasOwn(wording, action) ? wording[action] : wording.default;
+  return process.platform === 'darwin' && text === nativeUndo ? text + macFocusUndo : text;
 };
 
 const toMcpResult = (result) => {
@@ -1259,13 +1262,18 @@ registerTool(TOOL_NAMES.status, {
   }
 });
 
+// Word paragraph positions are 0-based everywhere; people count from 1 (Stage 23, W1).
+const wordParagraphIndex = '0-based: the first paragraph is 0, so a person\'s "paragraph 4" is index 3.';
+const wordParagraphTarget = wordParagraphIndex + ' If the person\'s number doesn\'t match the document but their description matches exactly one paragraph, use that paragraph, make the edit and say which paragraph you used; ask only if no paragraph or several match.';
+
 // 1. rebel_office_word_read_document
 registerTool(TOOL_NAMES.readDocument, {
   title: 'Read Word document',
   description:
     'Read the content of the currently open Word document. Returns the full text organized by ' +
     'paragraphs with heading levels, styles, and structure markers. Use this to understand ' +
-    "what's in a document before making edits.\n\n" +
+    "what's in a document before making edits. Each paragraph's `index` is 0-based: the first " +
+    'paragraph is 0.\n\n' +
     'For very large documents, use the `maxParagraphs` parameter to limit output and ' +
     '`startParagraph` to paginate through content.\n\n' +
     'Common use cases: reviewing a draft, extracting key points, understanding document ' +
@@ -1291,7 +1299,7 @@ registerTool(TOOL_NAMES.readDocument, {
         "type": "integer",
         "minimum": 0,
         "default": 0,
-        "description": "Paragraph offset for pagination."
+        "description": `Paragraph to start from, for pagination. ${wordParagraphIndex}`
       }
     }
   },
@@ -1315,7 +1323,7 @@ registerTool(TOOL_NAMES.getDocumentStructure, {
   title: 'Get document outline',
   description:
     'Get the outline structure of the currently open Word document — headings, sections, and ' +
-    'page counts. Returns a hierarchical tree of headings with their levels and paragraph indices.\n\n' +
+    'page counts. Returns a hierarchical tree of headings with their levels and 0-based paragraph indices (the first paragraph is 0).\n\n' +
     'Useful for understanding document organization before making targeted edits, building a table ' +
     'of contents, or navigating to specific sections.\n\n' +
     'Related tools: Use `rebel_office_word_read_document` with `startParagraph` to read content ' +
@@ -1374,7 +1382,8 @@ registerTool(TOOL_NAMES.findText, {
   title: 'Find text in document',
   description:
     'Search for text occurrences in the document. Returns matching locations with surrounding ' +
-    'context. Supports case-sensitive and whole-word matching.\n\n' +
+    'context. Supports case-sensitive and whole-word matching. Each match gives its paragraph\'s ' +
+    'text and 0-based `paragraphIndex` (null when it cannot be told apart, such as when several paragraphs have the same text).\n\n' +
     'Use before `rebel_office_word_replace_text` to preview what will be changed, or to locate ' +
     'specific content for commenting or formatting.\n\n' +
     'Common use cases: finding all mentions of a term, locating a specific section, previewing ' +
@@ -1460,7 +1469,7 @@ registerTool(TOOL_NAMES.insertText, {
       "paragraphIndex": {
         "type": "integer",
         "minimum": 0,
-        "description": "Target paragraph index (required for afterParagraph/beforeParagraph)."
+        "description": `Target paragraph (required for afterParagraph/beforeParagraph). ${wordParagraphTarget}`
       },
       "style": {
         "type": "string",
@@ -1576,12 +1585,12 @@ registerTool(TOOL_NAMES.formatText, {
           "startParagraph": {
             "type": "integer",
             "minimum": 0,
-            "description": "Start paragraph index (for paragraphRange)."
+            "description": `Start paragraph (for paragraphRange). ${wordParagraphTarget}`
           },
           "endParagraph": {
             "type": "integer",
             "minimum": 0,
-            "description": "End paragraph index (for paragraphRange)."
+            "description": `End paragraph, inclusive (for paragraphRange). ${wordParagraphIndex}`
           },
           "searchText": {
             "type": "string",
@@ -1723,7 +1732,7 @@ registerTool(TOOL_NAMES.insertTable, {
       "paragraphIndex": {
         "type": "integer",
         "minimum": 0,
-        "description": "Paragraph index for afterParagraph location."
+        "description": `Paragraph to insert after (for afterParagraph). ${wordParagraphTarget}`
       },
       "style": {
         "type": "string",
@@ -1805,7 +1814,7 @@ registerTool(TOOL_NAMES.insertImage, {
       "paragraphIndex": {
         "type": "integer",
         "minimum": 0,
-        "description": "Paragraph index for afterParagraph location."
+        "description": `Paragraph to insert after (for afterParagraph). ${wordParagraphTarget}`
       },
       "width": {
         "type": "number",
@@ -1862,7 +1871,7 @@ registerTool(TOOL_NAMES.insertBreak, {
       "paragraphIndex": {
         "type": "integer",
         "minimum": 0,
-        "description": "Insert after this paragraph. Defaults to end of document."
+        "description": `Insert after this paragraph. Defaults to end of document. ${wordParagraphTarget}`
       }
     },
     "required": [
@@ -2038,7 +2047,7 @@ registerTool(TOOL_NAMES.addComment, {
           "paragraphIndex": {
             "type": "integer",
             "minimum": 0,
-            "description": "Paragraph index (for type \"paragraph\")."
+            "description": `Paragraph to comment on (for type \"paragraph\"). ${wordParagraphTarget}`
           },
           "searchText": {
             "type": "string",

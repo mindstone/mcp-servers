@@ -45,6 +45,26 @@ export function getWordCommandHandler(action: string): WordCommandHandler | null
 // Command implementations
 // ---------------------------------------------------------------------------
 
+/**
+ * The paragraph a positional edit targets. Indexes are 0-based; the error names the valid range and
+ * write results return the anchor's opening text, so the AI can check it against the person's words.
+ */
+function paragraphAt(paragraphs: Word.ParagraphCollection, idx: number): Word.Paragraph {
+  const count = paragraphs.items.length;
+  if (!Number.isInteger(idx) || idx < 0 || idx >= count) {
+    fail('INVALID_ARGUMENT', `Paragraph index ${idx} out of range. Document has ${count} paragraphs; valid indexes are 0 to ${count - 1} (0-based).`);
+  }
+  return paragraphs.items[idx]!;
+}
+
+const ANCHOR_OPENING_CHARS = 80;
+
+/** Which paragraph a write used: its 0-based index, the 1-based number a person would say, and how it opens. */
+function anchorOf(paragraph: Word.Paragraph, idx: number): { index: number; number: number; opening: string } {
+  const text = paragraph.text ?? '';
+  return { index: idx, number: idx + 1, opening: text.length > ANCHOR_OPENING_CHARS ? `${text.slice(0, ANCHOR_OPENING_CHARS)}…` : text };
+}
+
 interface ParagraphInfo {
   text: string;
   style: string;
@@ -256,6 +276,7 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
     const lines = (text as string).split(/\r\n?|\n/).filter((line) => line.length > 0);
     const parsedLines = lines.map(parseMarkdownLine);
     const formatting: DeferredInsertFormatting = { styles: [], runs: [] };
+    let target: ReturnType<typeof anchorOf> | undefined;
 
     switch (location) {
       case 'end':
@@ -277,14 +298,11 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
           fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "afterParagraph".');
         }
         const paragraphs = context.document.body.paragraphs;
-        paragraphs.load('items');
+        paragraphs.load('items/text');
         await context.sync();
 
-        if (!Number.isInteger(idx) || idx < 0 || idx >= paragraphs.items.length) {
-          fail('INVALID_ARGUMENT', `Paragraph index ${idx} out of range. Document has ${paragraphs.items.length} paragraphs.`);
-        }
-
-        let anchor = paragraphs.items[idx]!;
+        let anchor = paragraphAt(paragraphs, idx);
+        target = anchorOf(anchor, idx);
         for (const parsed of parsedLines) {
           anchor = anchor.insertParagraph('', Word.InsertLocation.after);
           insertMarkdownParagraph(parsed, anchor, style, formatting);
@@ -298,14 +316,11 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
           fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "beforeParagraph".');
         }
         const paragraphs = context.document.body.paragraphs;
-        paragraphs.load('items');
+        paragraphs.load('items/text');
         await context.sync();
 
-        if (!Number.isInteger(idx) || idx < 0 || idx >= paragraphs.items.length) {
-          fail('INVALID_ARGUMENT', `Paragraph index ${idx} out of range. Document has ${paragraphs.items.length} paragraphs.`);
-        }
-
-        const insertBefore = paragraphs.items[idx]!;
+        const insertBefore = paragraphAt(paragraphs, idx);
+        target = anchorOf(insertBefore, idx);
         for (const parsed of parsedLines) {
           const newParagraph = insertBefore.insertParagraph('', Word.InsertLocation.before);
           insertMarkdownParagraph(parsed, newParagraph, style, formatting);
@@ -335,7 +350,7 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
       if (segment.italic) range.font.italic = true;
     }
     await context.sync();
-    return { success: true, paragraphsInserted: parsedLines.length, location, paragraphIndex: params['paragraphIndex'] };
+    return { success: true, paragraphsInserted: parsedLines.length, location, paragraphIndex: params['paragraphIndex'], ...(target ? { anchor: target } : {}) };
   });
 }
 
@@ -385,6 +400,7 @@ async function addComment(params: Record<string, unknown>): Promise<CommandResul
 
   return executeWordCommand(async (context) => {
     let range: Word.Range;
+    let anchor: ReturnType<typeof anchorOf> | undefined;
     const targetType = target?.type ?? 'selection';
 
     switch (targetType) {
@@ -401,13 +417,12 @@ async function addComment(params: Record<string, unknown>): Promise<CommandResul
           fail('INVALID_ARGUMENT', 'The "paragraphIndex" field is required for target type "paragraph".');
         }
         const paragraphs = context.document.body.paragraphs;
-        paragraphs.load('items');
+        paragraphs.load('items/text');
         await context.sync();
 
-        if (!Number.isInteger(idx) || idx < 0 || idx >= paragraphs.items.length) {
-          fail('INVALID_ARGUMENT', `Paragraph index ${idx} out of range. Document has ${paragraphs.items.length} paragraphs.`);
-        }
-        range = paragraphs.items[idx]!.getRange('Whole');
+        const paragraph = paragraphAt(paragraphs, idx);
+        anchor = anchorOf(paragraph, idx);
+        range = paragraph.getRange('Whole');
         break;
       }
 
@@ -435,7 +450,7 @@ async function addComment(params: Record<string, unknown>): Promise<CommandResul
     comment.load('id');
     await context.sync();
 
-    return { success: true, commentId: comment.id };
+    return { success: true, commentId: comment.id, ...(anchor ? { anchor } : {}) };
   });
 }
 
@@ -556,7 +571,8 @@ async function getDocumentStructure(params: Record<string, unknown>): Promise<Co
 
 interface FindMatch {
   text: string;
-  paragraphIndex: number;
+  /** 0-based index of the match's paragraph; null when several paragraphs have the same text. */
+  paragraphIndex: number | null;
   paragraphText: string;
 }
 
@@ -591,6 +607,10 @@ async function findText(params: Record<string, unknown>): Promise<CommandResult>
       matchWholeWord,
     });
     results.load('text');
+    // Before WordApi 1.3, body.paragraphs leaves out table paragraphs, so a table hit could take
+    // another paragraph's index: those hosts give no index.
+    const indexable = Office.context.requirements.isSetSupported('WordApi', '1.3');
+    if (indexable) body.paragraphs.load('items/text');
     await context.sync();
 
     const totalMatches = results.items.length;
@@ -607,11 +627,19 @@ async function findText(params: Record<string, unknown>): Promise<CommandResult>
     }
     await context.sync();
 
+    // Word has no paragraph index, so match the paragraph's text; a repeated text gives no index.
+    const indexByText = new Map<string, number | null>();
+    if (indexable) {
+      body.paragraphs.items.forEach((paragraph, index) => {
+        indexByText.set(paragraph.text, indexByText.has(paragraph.text) ? null : index);
+      });
+    }
     for (let i = 0; i < count; i++) {
+      const paragraphText = paragraphRefs[i]?.text ?? '';
       matches.push({
         text: results.items[i]!.text,
-        paragraphIndex: i,
-        paragraphText: paragraphRefs[i]?.text ?? '',
+        paragraphIndex: indexByText.get(paragraphText) ?? null,
+        paragraphText,
       });
     }
 
@@ -727,14 +755,12 @@ async function formatText(params: Record<string, unknown>): Promise<CommandResul
         paragraphs.load('items');
         await context.sync();
 
-        if (!Number.isInteger(startIdx) || !Number.isInteger(endIdx) || startIdx < 0 || endIdx < startIdx || startIdx >= paragraphs.items.length || endIdx >= paragraphs.items.length) {
-          fail('INVALID_ARGUMENT',
-            `Paragraph index out of range. Document has ${paragraphs.items.length} paragraphs.`,
-          );
-        }
+        const first = paragraphAt(paragraphs, startIdx);
+        const last = paragraphAt(paragraphs, endIdx);
+        if (endIdx < startIdx) fail('INVALID_ARGUMENT', `End paragraph ${endIdx} is before start paragraph ${startIdx}.`);
 
-        const startRange = paragraphs.items[startIdx]!.getRange('Start');
-        const endRange = paragraphs.items[endIdx]!.getRange('End');
+        const startRange = first.getRange('Start');
+        const endRange = last.getRange('End');
         range = startRange.expandTo(endRange);
         break;
       }
@@ -844,22 +870,20 @@ async function insertTable(params: Record<string, unknown>): Promise<CommandResu
     }
 
     let table: Word.Table;
+    let anchor: ReturnType<typeof anchorOf> | undefined;
 
     if (location === 'afterParagraph') {
       if (typeof params['paragraphIndex'] !== 'number') {
         fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "afterParagraph".');
       }
       const paragraphs = context.document.body.paragraphs;
-      paragraphs.load('items');
+      paragraphs.load('items/text');
       await context.sync();
 
       const idx = params['paragraphIndex'] as number;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= paragraphs.items.length) {
-        fail('INVALID_ARGUMENT',
-          `Paragraph index ${idx} out of range. Document has ${paragraphs.items.length} paragraphs.`,
-        );
-      }
-      table = paragraphs.items[idx]!.insertTable(rowCount, columnCount, Word.InsertLocation.after, values);
+      const paragraph = paragraphAt(paragraphs, idx);
+      anchor = anchorOf(paragraph, idx);
+      table = paragraph.insertTable(rowCount, columnCount, Word.InsertLocation.after, values);
     } else {
       table = context.document.body.insertTable(
         rowCount,
@@ -874,7 +898,7 @@ async function insertTable(params: Record<string, unknown>): Promise<CommandResu
     }
 
     await context.sync();
-    return { success: true, rowCount: (rows as string[][]).length, columnCount };
+    return { success: true, rowCount: (rows as string[][]).length, columnCount, ...(anchor ? { anchor } : {}) };
   });
 }
 
@@ -936,6 +960,7 @@ async function insertImage(params: Record<string, unknown>): Promise<CommandResu
 
   return executeWordCommand(async (context) => {
     let image: Word.InlinePicture;
+    let anchor: ReturnType<typeof anchorOf> | undefined;
 
     if (location === 'replaceSelection') {
       const selection = context.document.getSelection();
@@ -945,16 +970,13 @@ async function insertImage(params: Record<string, unknown>): Promise<CommandResu
         fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "afterParagraph".');
       }
       const paragraphs = context.document.body.paragraphs;
-      paragraphs.load('items');
+      paragraphs.load('items/text');
       await context.sync();
 
       const idx = params['paragraphIndex'] as number;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= paragraphs.items.length) {
-        fail('INVALID_ARGUMENT',
-          `Paragraph index ${idx} out of range. Document has ${paragraphs.items.length} paragraphs.`,
-        );
-      }
-      image = paragraphs.items[idx]!.insertParagraph('', Word.InsertLocation.after)
+      const paragraph = paragraphAt(paragraphs, idx);
+      anchor = anchorOf(paragraph, idx);
+      image = paragraph.insertParagraph('', Word.InsertLocation.after)
         .insertInlinePictureFromBase64(base64Data, Word.InsertLocation.end);
     } else {
       const body = context.document.body;
@@ -971,7 +993,7 @@ async function insertImage(params: Record<string, unknown>): Promise<CommandResu
     if (typeof params['height'] === 'number') image.height = params['height'];
 
     await context.sync();
-    return { success: true, location, paragraphIndex: params['paragraphIndex'] };
+    return { success: true, location, paragraphIndex: params['paragraphIndex'], ...(anchor ? { anchor } : {}) };
   });
 }
 
@@ -1008,28 +1030,17 @@ async function insertBreak(params: Record<string, unknown>): Promise<CommandResu
 
   return executeWordCommand(async (context) => {
     const paragraphs = context.document.body.paragraphs;
-    paragraphs.load('items');
+    paragraphs.load('items/text');
     await context.sync();
 
-    let targetParagraph: Word.Paragraph;
-
-    if (typeof params['paragraphIndex'] === 'number') {
-      const idx = params['paragraphIndex'] as number;
-      if (!Number.isInteger(idx) || idx < 0 || idx >= paragraphs.items.length) {
-        fail('INVALID_ARGUMENT',
-          `Paragraph index ${idx} out of range. Document has ${paragraphs.items.length} paragraphs.`,
-        );
-      }
-      targetParagraph = paragraphs.items[idx]!;
-    } else {
-      // Default to the last paragraph
-      targetParagraph = paragraphs.items[paragraphs.items.length - 1]!;
-    }
+    // Default to the last paragraph
+    const idx = typeof params['paragraphIndex'] === 'number' ? params['paragraphIndex'] : paragraphs.items.length - 1;
+    const targetParagraph = paragraphAt(paragraphs, idx);
 
     targetParagraph.insertBreak(wordBreakType, Word.InsertLocation.after);
     await context.sync();
 
-    return { success: true, type: breakType, paragraphIndex: params['paragraphIndex'] ?? paragraphs.items.length - 1 };
+    return { success: true, type: breakType, paragraphIndex: idx, anchor: anchorOf(targetParagraph, idx) };
   });
 }
 
@@ -1532,11 +1543,9 @@ async function applyStyle(params: Record<string, unknown>): Promise<CommandResul
         paragraphs.load('items');
         await context.sync();
 
-        if (!Number.isInteger(startIdx) || !Number.isInteger(endIdx) || startIdx < 0 || endIdx < startIdx || startIdx >= paragraphs.items.length || endIdx >= paragraphs.items.length) {
-          fail('INVALID_ARGUMENT',
-            `Paragraph index out of range. Document has ${paragraphs.items.length} paragraphs.`,
-          );
-        }
+        paragraphAt(paragraphs, startIdx);
+        paragraphAt(paragraphs, endIdx);
+        if (endIdx < startIdx) fail('INVALID_ARGUMENT', `End paragraph ${endIdx} is before start paragraph ${startIdx}.`);
         paragraphsToStyle = paragraphs.items.slice(startIdx, endIdx + 1);
         break;
       }

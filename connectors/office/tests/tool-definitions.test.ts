@@ -233,10 +233,24 @@ it('derives all 60 app identities from their actual sidecar action', async () =>
   }
 });
 
+it('says every Word paragraph position is 0-based, and target positions say how to recover a wrong number', () => {
+  const fields = [...hooks.registeredTools].filter(([name]) => name.startsWith('rebel_office_word_')).flatMap(([name, tool]) =>
+    Object.entries((tool.inputSchema as { properties?: Record<string, { description?: string; properties?: Record<string, { description?: string }> }> }).properties ?? {})
+      .flatMap(([key, schema]) => [[key, schema] as const, ...Object.entries(schema.properties ?? {})])
+      .filter(([key]) => /^(paragraphIndex|startParagraph|endParagraph)$/.test(key))
+      .map(([key, schema]) => ({ field: `${name}.${key}`, description: schema.description ?? '' })));
+  expect(fields.length).toBeGreaterThanOrEqual(8);
+  for (const { field, description } of fields) {
+    // apply_style's schema is pinned by super-mcp's fixture, so it keeps its shorter wording.
+    expect(description, field).toContain(field.includes('apply_style') ? '0-based' : '0-based: the first paragraph is 0');
+    if (!/read_document|endParagraph|apply_style/.test(field)) expect(description, field).toContain('make the edit and say which paragraph you used');
+  }
+});
+
 it('keeps the public tool names and input schemas unchanged', async () => {
   const { createHash } = await import('node:crypto');
   const surface = [...hooks.registeredTools].map(([name, tool]) => ({ name, inputSchema: tool.inputSchema }));
-  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"7e1b1008aa7f7ce03adbbcd53ccc6289ef9684887f7db4d1005224b7ac0044bc"`);
+  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"c618769b83ffa4af21ad06d07eeafcff3a210f28b6dd3439affb463d6d01b1e2"`);
 });
 
 it('leaves permission decisions to the host and keeps undo-limited tools destructive', async () => {
