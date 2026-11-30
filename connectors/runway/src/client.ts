@@ -277,6 +277,15 @@ export function assertDownloadPathInRoot(outputPath: string, context?: FileWrite
   } else {
     resolved = allowed;
     realRoot = path.dirname(allowed);
+    try {
+      fs.mkdirSync(realRoot, { recursive: true });
+    } catch {
+      throw new RunwayError(
+        `Authorised parent directory is missing, inaccessible or changed: ${realRoot}`,
+        'OUTPUT_PARENT_NOT_FOUND',
+        'Create the destination folder if needed, then retry the call to authorise it again.',
+      );
+    }
     if (!isAuthorisedWriteParent(realRoot)) {
       throw new RunwayError(
         `Authorised parent directory is missing, inaccessible or changed: ${realRoot}`,

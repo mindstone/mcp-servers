@@ -61,6 +61,15 @@ describe('centrally authorised output saves', () => {
     expect(fs.readFileSync(destination)).toEqual(bytes);
   });
 
+  it('creates a missing authorised parent and saves the output there', async () => {
+    await connect();
+    const parent = path.join(approved, 'new-downloads', 'clips');
+    const destination = path.join(parent, 'output.png');
+    expect(fs.existsSync(parent)).toBe(false);
+    expectSuccess(await save(destination, destination));
+    expect(fs.readFileSync(destination)).toEqual(bytes);
+  });
+
   it('advertises write negotiation and the exact tool output declaration', async () => {
     await connect();
     expect(pair.client.getServerCapabilities()?.experimental?.['files/writeModes']).toEqual({ version: 1 });
@@ -157,15 +166,35 @@ describe('central overwrite', () => {
 });
 
 describe('central parent errors', () => {
-  it.each(['missing', 'changed'])('returns a typed error for a %s authorised parent', async state => {
+  it('returns the existing typed error when parent creation fails', async () => {
     await connect();
-    if (state === 'missing') {
-      fs.rmdirSync(approved);
-    } else {
-      const moved = path.join(base, 'moved');
-      fs.renameSync(approved, moved);
-      fs.symlinkSync(moved, approved, 'junction');
-    }
+    const obstruction = path.join(approved, 'not-a-folder');
+    fs.writeFileSync(obstruction, 'keep this file');
+    const destination = path.join(obstruction, 'new-downloads', 'output.png');
+    const result = await save(destination, destination);
+    expect(JSON.parse((result.content as { text: string }[])[0].text).ok).toBe(false);
+    expect(JSON.stringify(result)).toContain('OUTPUT_PARENT_NOT_FOUND');
+    expect(fs.readFileSync(obstruction, 'utf8')).toBe('keep this file');
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('refuses a new parent reached through a symlink under the authorised folder', async () => {
+    await connect();
+    const moved = path.join(base, 'moved');
+    fs.mkdirSync(moved);
+    fs.symlinkSync(moved, path.join(approved, 'redirect'), 'junction');
+    const destination = path.join(approved, 'redirect', 'new-downloads', 'output.png');
+    const result = await save(destination, destination);
+    expect(JSON.stringify(result)).toContain('OUTPUT_PARENT_NOT_FOUND');
+    expect(fs.existsSync(path.join(moved, 'new-downloads', 'output.png'))).toBe(false);
+    expect(upstream).not.toHaveBeenCalled();
+  });
+
+  it('returns a typed error for a changed authorised parent', async () => {
+    await connect();
+    const moved = path.join(base, 'moved');
+    fs.renameSync(approved, moved);
+    fs.symlinkSync(moved, approved, 'junction');
     const destination = path.join(approved, 'output.png');
     const result = await save(destination, destination);
     expect(JSON.parse((result.content as { text: string }[])[0].text).ok).toBe(false);
