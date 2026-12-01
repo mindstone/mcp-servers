@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-01
+
+### Changed
+
+- When a Mac blocks set-up, the AI's advice names the Files & Folders switches for Word, Excel and PowerPoint, and Allow if the Mac asks.
+
 ### Changed
 
 - When a Mac blocks set-up, the AI's advice names the Files & Folders switches for Word, Excel and PowerPoint, and Allow if the Mac asks, instead of quitting and reopening Rebel.
