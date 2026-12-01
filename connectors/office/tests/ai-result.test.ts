@@ -43,6 +43,11 @@ describe('one Office result shape', () => {
     for (const read of reads[app as keyof typeof reads]) expect(result.error.fix).toContain(`rebel_office_${app}_${read}`);
   });
 
+  it('gives the Files & Folders switches and the question as the two ways past blocked Office access', () => {
+    const { result } = format(stampUntrustedSource({ success: false, code: 'OFFICE_ACCESS_BLOCKED' }, 'word', 'insert_text'));
+    expect(result.error.fix).toBe("The user's computer blocked Rebel's setup in Word, Excel and PowerPoint. This setup lets Rebel work with their documents. Ask them to open System Settings, go to Privacy & Security, then Files & Folders, and turn on Word, Excel and PowerPoint under Mindstone Rebel. If their computer asks whether Mindstone Rebel can access data from other apps instead, they choose Allow. Don't retry until they say they have.");
+  });
+
   it('tells the caller to read current state before repeating a timed-out edit', () => {
     const { result } = format(stampUntrustedSource({ success: false, code: 'COMMAND_TIMEOUT' }, 'excel', 'write_range'));
     expect(result.error.fix).toMatch(/read.*current state.*before.*repeat/i);

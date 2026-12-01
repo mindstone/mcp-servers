@@ -79,9 +79,11 @@ it.each([
   expect(JSON.stringify(result)).not.toContain('Next steps');
   expect(JSON.stringify(result)).not.toContain('Home tab');
   if (expectedCode === 'OFFICE_ACCESS_BLOCKED') {
-    expect(result.error.fix).toContain("If they chose Don't Allow");
-    expect(result.error.fix).toContain("if asked");
+    expect(result.error.fix).toContain('Privacy & Security, then Files & Folders');
+    expect(result.error.fix).toContain('turn on Word, Excel and PowerPoint under Mindstone Rebel');
+    expect(result.error.fix).toContain('they choose Allow');
     expect(result.error.fix).toContain("Don't retry until they say they have");
+    expect(result.error.fix).not.toMatch(/quit and reopen|can't fix this by itself/i);
   }
 });
 
