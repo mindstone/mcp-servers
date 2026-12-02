@@ -17,6 +17,9 @@
 
 import * as fs from 'node:fs';
 import * as path from 'node:path';
+import { randomUUID } from 'node:crypto';
+import { z } from 'zod';
+import { createConnectorRenewalClient, type RenewalPermit, type RenewalOutcome } from './connectorRenewalClient.js';
 import {
   ConnectorError,
   REFRESH_AUTH_REJECTED,
@@ -33,6 +36,14 @@ import { sanitizeErrorMessage } from './utils.js';
 import { readRegularFileNoFollow, UnsafeTokenFileError } from './safeTokenFileRead.js';
 
 const REFRESH_BUFFER_MS = 5 * 60 * 1000;
+type TokenSlot = 'bot' | 'user';
+type RefreshedTokens = { accessToken: string; refreshToken: string; expiresAt?: number };
+type RefreshResult = { kind: 'rotation'; tokens: RefreshedTokens } | { kind: 'usable'; accessToken: string };
+type RenewalOperation = {
+  opId: string;
+  revision: number;
+  publication?: { permit: RenewalPermit; outcome: RenewalOutcome };
+};
 
 /** User refresh failures after which a read may use the bot token instead. */
 const USER_REFRESH_BOT_READ_CODES: ReadonlyArray<string> = [
@@ -50,6 +61,16 @@ function connectionCredentials(tokens: SlackTokenData) {
     botToken, userToken, botRefreshToken, userRefreshToken,
     botExpiresAt, userExpiresAt, botUserId, authedUserId,
     appKind, appId, clientId, clientSecret,
+  };
+}
+
+function slotCredentials(tokens: SlackTokenData, slot: TokenSlot) {
+  return {
+    [`${slot}Token`]: tokens[`${slot}Token`],
+    [`${slot}RefreshToken`]: tokens[`${slot}RefreshToken`],
+    [`${slot}ExpiresAt`]: tokens[`${slot}ExpiresAt`],
+    ...(slot === 'bot' ? { botUserId: tokens.botUserId } : { authedUserId: tokens.authedUserId }),
+    clientId: tokens.clientId, clientSecret: tokens.clientSecret, appKind: tokens.appKind, appId: tokens.appId,
   };
 }
 
@@ -128,9 +149,15 @@ export class SlackTokenProvider {
   private cachedTokens: SlackTokenData | null = null;
   private lastDiskSignature: string | null = null;
   private connectionRevision = 0;
+  private readonly slotRevisions = { bot: 0, user: 0 };
+  private readonly diskSlotSignatures: Record<TokenSlot, string | null> = { bot: null, user: null };
   private persistPending = false;
   private botRefreshPromise: Promise<string> | null = null;
   private userRefreshPromise: Promise<string | null> | null = null;
+  private readonly renewalClient = process.env.SLACK_RENEWAL_COORDINATOR_STATE
+    ? createConnectorRenewalClient(process.env.SLACK_RENEWAL_COORDINATOR_STATE) : undefined;
+  private readonly renewalOperations = new Map<TokenSlot, RenewalOperation>();
+  private readonly publicationFlights = new Map<TokenSlot, Promise<void>>();
 
   constructor(
     private readonly configPath: string,
@@ -197,7 +224,12 @@ export class SlackTokenProvider {
       }
       const code = (err as NodeJS.ErrnoException)?.code;
       if (code === 'ENOENT') {
-        if (this.lastDiskSignature !== null) this.connectionRevision++;
+        if (this.lastDiskSignature !== null) {
+          this.connectionRevision++;
+          this.slotRevisions.bot++;
+          this.slotRevisions.user++;
+        }
+        this.diskSlotSignatures.bot = this.diskSlotSignatures.user = null;
         this.lastDiskSignature = null;
         this.cachedTokens = null;
         this.persistPending = false;
@@ -223,10 +255,20 @@ export class SlackTokenProvider {
       const tokens = JSON.parse(raw) as SlackTokenData;
       const signature = JSON.stringify(connectionCredentials(tokens));
       if (signature !== this.lastDiskSignature) {
+        let merged = tokens;
+        for (const slot of ['bot', 'user'] as const) {
+          const slotSignature = JSON.stringify(slotCredentials(tokens, slot));
+          if (slotSignature !== this.diskSlotSignatures[slot]) this.slotRevisions[slot]++;
+          else if (this.renewalClient && this.persistPending && this.cachedTokens) {
+            // A sibling write must not erase this slot's unsaved rotation.
+            merged = { ...merged, ...slotCredentials(this.cachedTokens, slot) };
+          }
+          this.diskSlotSignatures[slot] = slotSignature;
+        }
         this.connectionRevision++;
         this.lastDiskSignature = signature;
-        this.cachedTokens = tokens;
-        this.persistPending = false;
+        this.cachedTokens = merged;
+        this.persistPending = JSON.stringify(connectionCredentials(merged)) !== signature;
       } else if (this.cachedTokens) {
         this.cachedTokens = { ...tokens, ...connectionCredentials(this.cachedTokens) };
       }
@@ -245,6 +287,10 @@ export class SlackTokenProvider {
   private isExpired(expiresAt: number | undefined): boolean {
     if (!expiresAt) return false;
     return expiresAt < Date.now() + REFRESH_BUFFER_MS;
+  }
+
+  private refreshRevision(slot: TokenSlot): number {
+    return this.renewalClient ? this.slotRevisions[slot] : this.connectionRevision;
   }
 
   /** Compatibility no-op: every access already observes disk changes. */
@@ -273,14 +319,14 @@ export class SlackTokenProvider {
   }
 
   // Getters must read the current cache after awaiting this helper, with no await before revision/flight decisions.
-  private async tokensForRequest(): Promise<ConnectorError | undefined> {
+  private async tokensForRequest(slot: TokenSlot): Promise<{ readError?: ConnectorError; useCurrentToken?: boolean }> {
     try {
       await this.loadTokens();
     } catch (readError) {
       if (readError instanceof ConnectorError && this.cachedTokens &&
           (readError.code === 'TOKEN_FILE_PERMISSION_DENIED' || readError.code === 'TOKEN_FILE_UNREADABLE')) {
         console.error(`[slack-mcp] ${readError.code}`);
-        return readError;
+        return { readError };
       }
       throw readError;
     }
@@ -293,11 +339,19 @@ export class SlackTokenProvider {
         if (!(err instanceof ConnectorError && err.code === 'TOKEN_PERSIST_FAILED')) throw err;
       }
     }
-    return undefined;
+    const usable = this.cachedTokens && this.usableSlotTokens(slot, this.cachedTokens);
+    if (this.renewalOperations.get(slot)?.publication && usable) {
+      this.publishRenewal(slot).catch(() => {
+        console.error(`[slack-mcp] ${slot} renewal publication retry failed.`);
+      });
+      return { useCurrentToken: true };
+    }
+    await this.publishRenewal(slot);
+    return {};
   }
 
   async getBotToken(): Promise<string> {
-    const readError = await this.tokensForRequest();
+    const { readError, useCurrentToken } = await this.tokensForRequest('bot');
     const tokens = this.cachedTokens;
     if (!tokens?.botToken) {
       if (readError) throw readError;
@@ -307,6 +361,8 @@ export class SlackTokenProvider {
         'Re-authenticate the Slack workspace via your MCP host application to provision tokens.',
       );
     }
+
+    if (useCurrentToken && this.usableSlotTokens('bot', tokens)) return tokens.botToken;
 
     // Non-rotating token: never expires.
     if (!tokens.botRefreshToken) return tokens.botToken;
@@ -329,14 +385,16 @@ export class SlackTokenProvider {
 
     if (this.botRefreshPromise) return this.botRefreshPromise;
 
-    const revision = this.connectionRevision;
+    const revision = this.refreshRevision('bot');
     logRefreshEvent('refresh_attempt', { teamId: this.teamId, tokenType: 'bot' });
     this.botRefreshPromise = (async () => {
       try {
-        const result = await this.refreshToken(refreshToken, 'bot', tokens);
+        const refresh = await this.coordinatedRefresh(refreshToken, 'bot', tokens, revision);
+        if (refresh.kind === 'usable') return refresh.accessToken;
+        const result = refresh.tokens;
         // Keep consumed refresh credentials before the ownership read can fail.
         // An already observed disconnect/replacement must not regain old tokens.
-        if (revision === this.connectionRevision && this.cachedTokens) {
+        if (revision === this.refreshRevision('bot') && this.cachedTokens) {
           // Merge into the current snapshot so the other role's completed
           // rotation and arbitrary host fields survive this save.
           this.cachedTokens = {
@@ -348,13 +406,15 @@ export class SlackTokenProvider {
           this.persistPending = true;
         }
         await this.loadTokens();
-        if (revision !== this.connectionRevision) {
+        if (revision !== this.refreshRevision('bot')) {
+          await this.publishRenewal('bot');
           // Release the old flight before resolving the replacement connection.
           this.botRefreshPromise = null;
           return this.getBotToken();
         }
         const updated = this.cachedTokens!;
         await this.saveTokens(updated);
+        await this.publishRenewal('bot');
         logRefreshEvent('refresh_success', {
           teamId: this.teamId,
           tokenType: 'bot',
@@ -429,12 +489,14 @@ export class SlackTokenProvider {
   }
 
   private async acquireUserToken(): Promise<string | null> {
-    const readError = await this.tokensForRequest();
+    const { readError, useCurrentToken } = await this.tokensForRequest('user');
     const tokens = this.cachedTokens;
     if (!tokens?.userToken) {
       if (readError) throw readError;
       return null;
     }
+
+    if (useCurrentToken && this.usableSlotTokens('user', tokens)) return tokens.userToken;
 
     if (!tokens.userRefreshToken) return tokens.userToken;
 
@@ -454,14 +516,16 @@ export class SlackTokenProvider {
 
     if (this.userRefreshPromise) return this.userRefreshPromise;
 
-    const revision = this.connectionRevision;
+    const revision = this.refreshRevision('user');
     logRefreshEvent('refresh_attempt', { teamId: this.teamId, tokenType: 'user' });
     this.userRefreshPromise = (async () => {
       try {
-        const result = await this.refreshToken(refreshToken, 'user', tokens);
+        const refresh = await this.coordinatedRefresh(refreshToken, 'user', tokens, revision);
+        if (refresh.kind === 'usable') return refresh.accessToken;
+        const result = refresh.tokens;
         // Retain the rotation on an inconclusive read, but never save until
         // disk ownership is known. The next request retries observation first.
-        if (revision === this.connectionRevision && this.cachedTokens) {
+        if (revision === this.refreshRevision('user') && this.cachedTokens) {
           this.cachedTokens = {
             ...this.cachedTokens,
             userToken: result.accessToken,
@@ -471,7 +535,8 @@ export class SlackTokenProvider {
           this.persistPending = true;
         }
         await this.loadTokens();
-        if (revision !== this.connectionRevision) {
+        if (revision !== this.refreshRevision('user')) {
+          await this.publishRenewal('user');
           if (!this.cachedTokens) {
             throw new ConnectorError(
               'Slack connection was removed during user token refresh.',
@@ -485,6 +550,7 @@ export class SlackTokenProvider {
         }
         const updated = this.cachedTokens!;
         await this.saveTokens(updated);
+        await this.publishRenewal('user');
         logRefreshEvent('refresh_success', {
           teamId: this.teamId,
           tokenType: 'user',
@@ -536,10 +602,114 @@ export class SlackTokenProvider {
     return this.userRefreshPromise;
   }
 
+  private renewalIdentity(slot: TokenSlot) {
+    // The suffix identifies a grant within the shared file, not a second file.
+    return { provider: 'slack' as const, relativePath: `workspaces/${this.teamId}.json#${slot}` };
+  }
+
+  private renewalWait(): ConnectorError {
+    return new ConnectorError('Slack token renewal is waiting for its coordinator.', REFRESH_TRANSIENT,
+      'Retry the operation in a few seconds.');
+  }
+
+  private renewalRejected(): ConnectorError {
+    return new ConnectorError('Slack token renewal requires a fresh sign-in.', REFRESH_AUTH_REJECTED,
+      'Re-authenticate the Slack workspace via your MCP host application.');
+  }
+
+  private usableSlotTokens(slot: TokenSlot, tokens: SlackTokenData) {
+    const expiresAt = tokens[`${slot}ExpiresAt`];
+    return tokens[`${slot}Token`] && (expiresAt == null || expiresAt > Date.now())
+      ? { accessToken: tokens[`${slot}Token`]!, refreshToken: tokens[`${slot}RefreshToken`], expiresAt } : null;
+  }
+
+  private publishRenewal(slot: TokenSlot): Promise<void> {
+    const existing = this.publicationFlights.get(slot);
+    if (existing) return existing;
+    const flight = this.performPublication(slot).finally(() => {
+      this.publicationFlights.delete(slot);
+    });
+    this.publicationFlights.set(slot, flight);
+    return flight;
+  }
+
+  private async performPublication(slot: TokenSlot): Promise<void> {
+    const operation = this.renewalOperations.get(slot);
+    if (!this.renewalClient || !operation?.publication) return;
+    const publication = operation.publication;
+    if (publication.outcome.kind === 'success') {
+      if (operation.revision !== this.refreshRevision(slot)) {
+        // A disconnect/replacement won. Never publish old tokens as its successor.
+        publication.outcome = { kind: 'uncertain' };
+      } else if (this.persistPending || this.cachedTokens?.[`${slot}Token`] !== publication.outcome.tokens.accessToken
+        || this.cachedTokens?.[`${slot}RefreshToken`] !== publication.outcome.tokens.refreshToken
+        || this.cachedTokens?.[`${slot}ExpiresAt`] !== (publication.outcome.tokens.expiresAt ?? undefined)) {
+        return; // The authoritative file must contain the rotation before publication.
+      }
+    }
+    const result = await this.renewalClient.publishRefresh(this.renewalIdentity(slot), publication.permit, publication.outcome);
+    if (result !== 'wait' && this.renewalOperations.get(slot) === operation) this.renewalOperations.delete(slot);
+    if (result === 'needs_re_sign_in') throw this.renewalRejected();
+    if (result === 'conflict' || result === 'invalid') throw this.renewalWait();
+  }
+
+  private async coordinatedRefresh(refreshToken: string, slot: TokenSlot, tokens: SlackTokenData, revision: number): Promise<RefreshResult> {
+    const client = this.renewalClient;
+    if (!client) return { kind: 'rotation', tokens: await this.refreshToken(refreshToken, slot, tokens) };
+    let operation = this.renewalOperations.get(slot);
+    if (operation?.publication) {
+      // tokensForRequest already retried publication; do not dispatch while it is owed.
+      const usable = this.usableSlotTokens(slot, tokens);
+      if (usable) return { kind: 'usable', accessToken: usable.accessToken };
+      throw this.renewalWait();
+    }
+    if (!operation || operation.revision !== revision) {
+      operation = { opId: randomUUID(), revision };
+      this.renewalOperations.set(slot, operation);
+    }
+    const admission = await client.beforeRefresh({ identity: this.renewalIdentity(slot), opId: operation.opId,
+      tokens: { accessToken: tokens[`${slot}Token`]!, refreshToken, expiresAt: tokens[`${slot}ExpiresAt`] ?? null } });
+    if (admission.kind === 'wait') {
+      if (admission.publication) {
+        const { outcome, ...permit } = admission.publication;
+        operation.publication = { permit, outcome };
+      }
+      const usable = this.usableSlotTokens(slot, tokens);
+      if (usable) return { kind: 'usable', accessToken: usable.accessToken };
+      throw this.renewalWait();
+    }
+    if (admission.kind !== 'permit') this.renewalOperations.delete(slot);
+    if (admission.kind === 'needs_re_sign_in') throw this.renewalRejected();
+    if (admission.kind === 'current') {
+      return { kind: 'rotation', tokens: { accessToken: admission.tokens.accessToken,
+        refreshToken: admission.tokens.refreshToken ?? refreshToken, expiresAt: admission.tokens.expiresAt ?? undefined } };
+    }
+    if (admission.kind === 'legacy') return { kind: 'rotation', tokens: await this.refreshToken(refreshToken, slot, tokens) };
+    let outcome: RenewalOutcome = { kind: 'not_dispatched' };
+    try {
+      await this.loadTokens();
+      if (revision !== this.refreshRevision(slot) || !admission.tokens.refreshToken) throw this.renewalWait();
+      const result = await this.refreshToken(admission.tokens.refreshToken, slot, tokens,
+        { coordinated: true, onDispatch: () => { outcome = { kind: 'uncertain' }; } });
+      operation.publication = { permit: admission.permit, outcome: { kind: 'success', tokens: result } };
+      return { kind: 'rotation', tokens: result };
+    } catch (error) {
+      if (error instanceof ConnectorError) {
+        if (error.code === REFRESH_AUTH_REJECTED) outcome = { kind: 'rejected' };
+        else if (error.code === REFRESH_RATE_LIMITED || typeof error.extra?.http_status === 'number'
+          && error.extra.http_status >= 400 && error.extra.http_status < 500) outcome = { kind: 'not_dispatched' };
+      }
+      operation.publication = { permit: admission.permit, outcome };
+      await this.publishRenewal(slot);
+      throw error;
+    }
+  }
+
   private async refreshToken(
     refreshToken: string,
     tokenType: 'bot' | 'user',
     tokens: SlackTokenData,
+    options: { coordinated: boolean; onDispatch?: () => void } = { coordinated: false },
   ): Promise<{ accessToken: string; refreshToken: string; expiresAt: number }> {
     // A rotating token needs refreshing but the host did not wire OAuth client
     // credentials. We cannot complete the refresh, so fail loud with a
@@ -568,11 +738,13 @@ export class SlackTokenProvider {
     // indefinitely on a network stall (postmortem 260421 invariant).
     let response: Response;
     try {
+      const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+      options.onDispatch?.();
       response = await globalThis.fetch('https://slack.com/api/oauth.v2.access', {
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString(),
-        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        signal,
       });
     } catch (err) {
       // Network error / abort / DNS — transient. Keep the cached tokens;
@@ -611,6 +783,16 @@ export class SlackTokenProvider {
           extra,
         );
       }
+      if (options.coordinated && response.status >= 400 && response.status < 500) {
+        let body: unknown;
+        try { body = JSON.parse(bodyText); } catch { /* The HTTP error below reports unreadable bodies. */ }
+        const rejection = z.object({ error: z.string() }).safeParse(body);
+        if (rejection.success && SLACK_REFRESH_AUTH_REJECTED_ERRORS.includes(rejection.data.error)) {
+          throw new ConnectorError(`Slack ${tokenType} token refresh rejected by Slack: ${rejection.data.error}.`,
+            REFRESH_AUTH_REJECTED, 'Re-authenticate the Slack workspace via your MCP host application.',
+            { slack_error_code: rejection.data.error });
+        }
+      }
       if (response.status >= 500 && response.status <= 599) {
         throw new ConnectorError(
           `Slack ${tokenType} token refresh upstream error (HTTP ${response.status}).`,
@@ -635,7 +817,10 @@ export class SlackTokenProvider {
       expires_in?: number;
     };
     try {
-      data = (await response.json()) as typeof data;
+      const body: unknown = await response.json();
+      data = options.coordinated ? z.object({ ok: z.boolean().optional(), error: z.string().optional(),
+        access_token: z.string().min(1).optional(), refresh_token: z.string().min(1).optional(),
+        expires_in: z.number().finite().positive().optional() }).parse(body) : body as typeof data;
     } catch (err) {
       const msg = err instanceof Error ? err.message : String(err);
       throw new ConnectorError(
@@ -674,6 +859,11 @@ export class SlackTokenProvider {
         'Slack returned an unexpected response. Re-authenticate via your MCP host application.',
         { ok: data.ok ?? false },
       );
+    }
+
+    if (options.coordinated && !data.refresh_token) {
+      throw new ConnectorError(`Slack ${tokenType} token refresh response missing refresh_token.`,
+        REFRESH_MALFORMED_RESPONSE, 'Slack returned an unexpected response. Retry the operation in a few seconds.');
     }
 
     return {
@@ -759,6 +949,9 @@ export class SlackTokenProvider {
         // Windows or filesystem without dir-fsync — accept.
       }
       this.lastDiskSignature = JSON.stringify(connectionCredentials(tokens));
+      for (const slot of ['bot', 'user'] as const) {
+        this.diskSlotSignatures[slot] = JSON.stringify(slotCredentials(tokens, slot));
+      }
       this.persistPending = false;
     } catch (err) {
       // Best-effort cleanup of the temp file, only if this call created it:

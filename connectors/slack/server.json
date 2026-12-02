@@ -55,6 +55,13 @@
           "format": "string"
         },
         {
+          "name": "SLACK_RENEWAL_COORDINATOR_STATE",
+          "description": "Optional host renewal coordinator state file containing a local port and bearer token",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
+        },
+        {
           "name": "SLACK_REQUEST_TIMEOUT_MS",
           "description": "Override the upstream timeout (max 300000ms = 5 min)",
           "isRequired": false,

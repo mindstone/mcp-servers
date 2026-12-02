@@ -6,6 +6,14 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Optional host renewal coordination for bot and user tokens, keeping shared rotating refresh tokens from being used twice.
+
+### Fixed
+
+- Coordinated renewal preserves changes to the other token slot, keeps the existing refresh token when a current reply omits it, avoids rewriting credentials while waiting, and retries owed publications without delaying calls with valid access tokens.
+
 ## [0.3.10] - 2026-11-23
 
 ### Changed
