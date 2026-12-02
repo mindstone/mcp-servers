@@ -13,7 +13,7 @@ import { GmailError } from '../src/modules/gmail/types.js';
 import { markMayHaveWritten, mayHaveWritten } from '../src/utils/google-retry.js';
 
 /**
- * FOX-13230: a Google refusal raised inside a service call is wrapped twice
+ * A Google refusal raised inside a service call is wrapped twice
  * (`GmailError(FETCH_ERROR, cause)` then `McpError(-32603, cause)`) before it
  * reaches the account wrapper and the server's error formatter. Both read only
  * the outer error, so the sign-in hand-off (`status: 'auth_required'`) was lost:
@@ -67,7 +67,7 @@ class ErrorWrappingDriveService extends DriveService {
   }
 }
 
-describe('wrapped Google refusals keep the sign-in hand-off (FOX-13230)', () => {
+describe('wrapped Google refusals keep the sign-in hand-off', () => {
   it('formats a 401 wrapped by the Gmail service and handler as auth_required', () => {
     expect(formatErrorResponse(wrapLikeGmailSearch(googleUnauthorized()))).toMatchObject(AUTH_REQUIRED_HANDOFF);
   });
