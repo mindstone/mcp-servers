@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.1.3] - 2026-12-02
+
+### Changed
+
+- Optional renewal coordinator: when a host sets MICROSOFT_RENEWAL_COORDINATOR_STATE, connectors share one token refresh instead of each refreshing alone. Unset, nothing changes.
+
 ### Added
 
 - Optional host renewal coordination admits each refresh and reports its outcome; unavailable coordinators wait without independent refresh or a false reconnect request.
