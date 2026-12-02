@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -15,7 +16,7 @@ export function registerContactTools(server: McpServer): void {
         email_contains: z.string().optional().describe('Filter by email'),
         related_account_id: z.string().optional().describe('Filter by Account ID'),
         fields: z.array(z.string()).optional().describe('Custom fields (valid API names)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -50,8 +51,8 @@ export function registerContactTools(server: McpServer): void {
         phone: z.string().optional().describe('Phone number'),
         title: z.string().optional().describe('Job title'),
         related_account_id: z.string().optional().describe('Account ID to associate with'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields as key-value pairs'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields as key-value pairs'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -81,8 +82,8 @@ export function registerContactTools(server: McpServer): void {
         email: z.string().optional().describe('Email address'),
         phone: z.string().optional().describe('Phone number'),
         title: z.string().optional().describe('Job title'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields as key-value pairs'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields as key-value pairs'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

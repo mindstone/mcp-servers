@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg } from '../utils.js';
 import { withConnection } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
@@ -185,7 +186,7 @@ export function registerQueryTools(server: McpServer): void {
       inputSchema: z.object({
         query: z.string().min(1).optional().describe('SOQL query string'),
         soql: z.string().min(1).optional().describe('Alias of query.'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -206,7 +207,7 @@ export function registerQueryTools(server: McpServer): void {
       inputSchema: z.object({
         object_name: z.string().min(1).optional().describe('Object API name (Account, Contact, Opportunity, Lead, CustomObject__c)'),
         object: z.string().min(1).optional().describe('Alias of object_name.'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -249,7 +250,7 @@ export function registerQueryTools(server: McpServer): void {
       description: `List available Salesforce sObjects. Default shows custom objects only. Set custom_only=false to include standard objects.`,
       inputSchema: z.object({
         custom_only: z.boolean().optional().describe('Show only custom objects (default: true)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -276,8 +277,8 @@ export function registerQueryTools(server: McpServer): void {
       description: `Generic record creation for any Salesforce object. For standard objects, prefer dedicated tools.`,
       inputSchema: z.object({
         object_name: z.string().min(1).describe('sObject API name (e.g., Invoice__c, Case)'),
-        fields: z.record(z.unknown()).describe('Field-value pairs to set on the new record'),
-      }),
+        fields: z.record(z.string(), z.unknown()).describe('Field-value pairs to set on the new record'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -300,8 +301,8 @@ export function registerQueryTools(server: McpServer): void {
         object_name: z.string().min(1).describe('sObject API name'),
         id: z.string().min(1).optional().describe('Salesforce record ID to update'),
         record_id: z.string().min(1).optional().describe('Alias of id.'),
-        fields: z.record(z.unknown()).describe('Field-value pairs to update'),
-      }),
+        fields: z.record(z.string(), z.unknown()).describe('Field-value pairs to update'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -331,9 +332,9 @@ export function registerQueryTools(server: McpServer): void {
           field: z.string().describe('Field API name'),
           operator: z.enum(['=', '!=', '<', '>', '<=', '>=', 'LIKE']).describe('Comparison operator. LIKE matches the value literally, ignoring case: % and _ are not wildcards.'),
           value: z.union([z.string(), z.number(), z.boolean(), z.null()]).describe(FILTER_VALUE_DESCRIPTION),
-        })).optional().describe('WHERE conditions (AND-joined)'),
+        }).meta(NO_UNDECLARED_KEYS)).optional().describe('WHERE conditions (AND-joined)'),
         limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOSL, sanitizeRecords, requireArg } from '../utils.js';
 import { withConnection } from '../client.js';
 
@@ -34,7 +35,7 @@ export function registerSearchTools(server: McpServer): void {
           .optional()
           .describe('Objects to search (default: Account, Contact, Lead, Opportunity)'),
         limit: z.number().int().min(1).max(200).optional().describe('Max total results 1-200 (default: 200)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

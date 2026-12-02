@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQLLike, validateFields, sanitizeRecords } from '../utils.js';
 import { withConnection } from '../client.js';
 
@@ -15,7 +16,7 @@ export function registerUserTools(server: McpServer): void {
         role_contains: z.string().optional().describe('Filter by UserRole.Name'),
         is_active: z.boolean().optional().describe('Filter by active status'),
         fields: z.array(z.string()).optional().describe('Custom fields'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

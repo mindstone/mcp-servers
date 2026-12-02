@@ -20,6 +20,10 @@ are maintained manually as part of the PR review checklist.
 
 - The `salesforce_update_opportunity` description tells the assistant to take "next" or "previous" stage from that order, never from stage names, and to ask when the order is missing or the next stage would close the deal without a clear won or lost.
 
+### Security
+
+- websocket-driver moves from 0.7.5 to 0.8.3 (GHSA-v36f-rjg3-3v46 and eight other advisories), and zod from 3.25.76 to 4.6.7 (GHSA-mrhx-c7xc-m3w5). Dev-only tooling moves to fixed releases too, so `npm audit` reports no High or Critical. Tool input schemas are unchanged, except that free-form `fields` objects now say their keys are strings.
+
 ## [0.3.0] - 2026-11-22
 
 ### Changed

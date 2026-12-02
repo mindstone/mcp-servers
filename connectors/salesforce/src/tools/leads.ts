@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -16,7 +17,7 @@ export function registerLeadTools(server: McpServer): void {
         email_contains: z.string().optional().describe('Filter by email'),
         status: z.string().optional().describe('Filter by status'),
         fields: z.array(z.string()).optional().describe('Custom fields'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -53,8 +54,8 @@ export function registerLeadTools(server: McpServer): void {
         phone: z.string().optional().describe('Phone number'),
         title: z.string().optional().describe('Job title'),
         status: z.string().optional().describe('Lead status'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -81,7 +82,7 @@ export function registerLeadTools(server: McpServer): void {
         lead_id: z.string().min(1).describe('Lead ID to convert (required)'),
         create_opportunity: z.boolean().optional().describe('Create opportunity (default: true)'),
         opportunity_name: z.string().optional().describe('Name for new opportunity'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -119,8 +120,8 @@ export function registerLeadTools(server: McpServer): void {
         phone: z.string().optional().describe('Phone number'),
         title: z.string().optional().describe('Job title'),
         status: z.string().optional().describe('Lead status'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

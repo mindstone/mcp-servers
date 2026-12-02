@@ -33,7 +33,7 @@
   "dependencies": {
     "@modelcontextprotocol/sdk": "^1.26.0",
     "jsforce": "^3.6.2",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@mindstone/mcp-test-harness": "file:../../test-harness",

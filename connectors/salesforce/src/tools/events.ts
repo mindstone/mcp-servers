@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDateTime, formatVendorErrors, sanitizeRecords } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError } from '../types.js';
@@ -17,7 +18,7 @@ export function registerEventTools(server: McpServer): void {
         start_from: z.string().optional().describe('Events starting on/after this date or datetime (YYYY-MM-DD or ISO 8601; see tool description for an example)'),
         start_to: z.string().optional().describe('Events starting on/before this date or datetime (YYYY-MM-DD or ISO 8601)'),
         fields: z.array(z.string()).optional().describe('Custom fields (must be valid API names)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -55,8 +56,8 @@ export function registerEventTools(server: McpServer): void {
         what_id: z.string().optional().describe('Account or Opportunity ID to relate'),
         is_all_day_event: z.boolean().optional().describe('All-day event (default: false)'),
         owner_id: z.string().optional().describe('Owner User ID'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields as key-value pairs'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields as key-value pairs'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

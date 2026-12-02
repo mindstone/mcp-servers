@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQL, sanitizeRecords, formatVendorErrors } from '../utils.js';
 import { withConnection, isSessionExpiredError } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -16,7 +17,7 @@ export function registerNoteTools(server: McpServer): void {
         parent_id: z.string().min(1).describe('Record ID the notes are attached to (required)'),
         include_body: z.boolean().optional().describe('Include full note body text (default: false — returns title and preview only)'),
         limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -70,7 +71,7 @@ export function registerNoteTools(server: McpServer): void {
         title: z.string().min(1).describe('Note title (required)'),
         body: z.string().min(1).describe('Note body text (required)'),
         parent_id: z.string().optional().describe('Record ID to attach the note to'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

@@ -1,6 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { createHash } from 'node:crypto';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, sanitizeExternalData } from '../utils.js';
 import { getAuthMode, loadAccounts, loadToken, startStandaloneOAuth } from '../auth.js';
 import { bridgeRequest } from '../bridge.js';
@@ -204,7 +205,7 @@ Accepts the account \`ref\` from salesforce_list_connected_accounts as well as t
 Permanently removes stored credentials. Use when switching accounts or troubleshooting.`,
       inputSchema: z.object({
         username: z.string().min(1).describe('Username or account ref of the account to disconnect'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,

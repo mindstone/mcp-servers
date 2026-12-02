@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, formatSOQLDate, sanitizeRecords } from '../utils.js';
 import { withConnection } from '../client.js';
 
@@ -17,7 +18,7 @@ export function registerCampaignTools(server: McpServer): void {
         start_date_from: z.string().optional().describe('Campaigns starting on/after date (YYYY-MM-DD)'),
         start_date_to: z.string().optional().describe('Campaigns starting on/before date (YYYY-MM-DD)'),
         fields: z.array(z.string()).optional().describe('Custom fields (must be valid API names)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -52,7 +53,7 @@ export function registerCampaignTools(server: McpServer): void {
         contact_id: z.string().optional().describe('Filter by Contact ID'),
         status: z.string().optional().describe('Filter by member status (Sent, Responded)'),
         fields: z.array(z.string()).optional().describe('Custom fields (must be valid API names)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

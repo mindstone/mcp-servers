@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -19,7 +20,7 @@ export function registerTaskTools(server: McpServer): void {
         activity_date_from: z.string().optional().describe('Filter tasks on/after date (YYYY-MM-DD)'),
         activity_date_to: z.string().optional().describe('Filter tasks on/before date (YYYY-MM-DD)'),
         fields: z.array(z.string()).optional().describe('Custom fields'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -57,8 +58,8 @@ export function registerTaskTools(server: McpServer): void {
         activity_date: z.string().optional().describe('Due date (YYYY-MM-DD)'),
         description: z.string().optional().describe('Task description'),
         owner_id: z.string().optional().describe('Owner User ID'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
@@ -94,8 +95,8 @@ export function registerTaskTools(server: McpServer): void {
         activity_date: z.string().optional().describe('Due date (YYYY-MM-DD)'),
         description: z.string().optional().describe('Description'),
         owner_id: z.string().optional().describe('Owner User ID'),
-        fields: z.record(z.unknown()).optional().describe('Additional/custom fields'),
-      }),
+        fields: z.record(z.string(), z.unknown()).optional().describe('Additional/custom fields'),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {

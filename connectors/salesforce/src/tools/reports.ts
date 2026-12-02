@@ -1,5 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
+import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import { withErrorHandling, sanitizeExternalData } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError } from '../types.js';
@@ -12,7 +13,7 @@ export function registerReportTools(server: McpServer): void {
       inputSchema: z.object({
         report_id: z.string().min(1).describe('Salesforce report ID (15 or 18 characters, from the report URL)'),
         include_details: z.boolean().optional().describe('Include detail rows in the result (default: false — groupings and aggregates only)'),
-      }),
+      }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
