@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-02
+
+### Changed
+
+- Stage order and picklist values for opportunities; websocket-driver 0.8.3 and zod 4.6.7 security fixes
+
 ### Added
 
 - `salesforce_get_opportunities` returns the org's own stage order (`stageOrder`: each active stage's API value with closed and won flags), and, when the org has opportunity record types, each record's `RecordTypeId` and that record type's stages in order (`stageOrderByRecordType`). If the order cannot be read, the deals still come back with `stageOrder: null` and `stageOrderUnavailable` saying so; an expired sign-in still fails the call, as for any other read.
