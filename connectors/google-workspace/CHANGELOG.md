@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Optional host renewal coordination admits each refresh and reports its outcome; unavailable coordinators wait without independent refresh or a false reconnect request.
+
 ### Changed
 
 - `copy_workspace_document_tab` no longer needs `overwrite_existing: true` to copy into an existing tab; the tool stays marked destructive, so the host's permission settings decide when to ask. `send_chat_message` and `delete_drive_file` no longer tell the AI to confirm with the person first. A call that still passes it keeps working: it is ignored.
@@ -295,7 +299,7 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
-- `compose_workspace_email` now fails closed when invoked with empty/missing `to`, `subject`, or `body` instead of silently rendering a blank editable draft form. It raises a validation error whose message the host surfaces to the user (via the connector's structured error response), so the agent can re-prompt with concrete content. Recipients are also filtered for non-empty strings so `to: [""]` no longer slips past as a valid recipient list. Fixes the silent-failure mode reported in REBEL-5MF where the agent would emit a `presentation: 'primary'` envelope with empty structured content, leaving the user staring at a blank form with no observable error.
+- `compose_workspace_email` now fails closed when invoked with empty/missing `to`, `subject`, or `body` instead of silently rendering a blank editable draft form. It raises a validation error whose message the host surfaces to the user (via the connector's structured error response), so the agent can re-prompt with concrete content. Recipients are also filtered for non-empty strings so `to: [""]` no longer slips past as a valid recipient list. Fixes the silent-failure mode where the agent would emit a `presentation: 'primary'` envelope with empty structured content, leaving the user staring at a blank form with no observable error.
 
 ## [0.1.1] - 2026-05-19
 

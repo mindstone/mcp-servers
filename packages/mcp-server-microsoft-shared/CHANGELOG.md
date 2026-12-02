@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Optional host renewal coordination admits each refresh and reports its outcome; unavailable coordinators wait without independent refresh or a false reconnect request.
+
 ## [0.1.2] - 2026-11-26
 
 ### Changed

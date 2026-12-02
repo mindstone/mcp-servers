@@ -84,6 +84,13 @@
           "isRequired": false,
           "isSecret": false,
           "format": "filepath"
+        },
+        {
+          "name": "GOOGLE_WORKSPACE_RENEWAL_COORDINATOR_STATE",
+          "description": "Optional host renewal coordinator state file containing its loopback port and bearer token",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
         }
       ]
     }

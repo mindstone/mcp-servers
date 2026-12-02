@@ -10,6 +10,7 @@ import {
   CredentialFileRefusedError,
   readCredentialFile,
 } from '../../utils/guardedCredentialRead.js';
+import { registerGoogleCredential } from '../../oauth/coordinatedClient.js';
 import { isRefreshTokenInvalidError } from './unauthorized.js';
 
 /**
@@ -38,14 +39,20 @@ export class TokenManager {
     return path.join(this.credentialsPath, `${sanitizedEmail}.token.json`);
   }
 
+  private registerCredential(email: string, token: unknown): void {
+    registerGoogleCredential(this.getTokenPath(email), token,
+      () => this.loadToken(email), credentials => this.saveToken(email, credentials));
+  }
+
   async saveToken(email: string, tokenData: any): Promise<void> {
-    logger.info(`Saving token for account: ${email}`);
+    logger.info('Saving account token');
     try {
       // Ensure base credentials directory exists with restrictive permissions
       await fs.mkdir(this.credentialsPath, { recursive: true, mode: 0o700 });
       const tokenPath = this.getTokenPath(email);
       await atomicCredentialWrite(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 });
-      logger.debug(`Token saved successfully at: ${tokenPath}`);
+      this.registerCredential(email, tokenData);
+      logger.debug('Token saved successfully');
     } catch (error) {
       throw new AccountError(
         'Failed to save token',
@@ -57,12 +64,14 @@ export class TokenManager {
   }
 
   async loadToken(email: string): Promise<any> {
-    logger.debug(`Loading token for account: ${email}`);
+    logger.debug('Loading account token');
     try {
       const data = await readCredentialFile(this.getTokenPath(email));
       // File doesn't exist - return null to trigger OAuth flow
-      if (data === null) return null;
-      return JSON.parse(data);
+      if (data === null) { this.registerCredential(email, null); return null; }
+      const token: unknown = JSON.parse(data);
+      this.registerCredential(email, token);
+      return token;
     } catch (error) {
       if (error instanceof CredentialFileRefusedError) {
         logger.warn('Refused to read a saved sign-in file', { reason: error.reason });
@@ -101,10 +110,11 @@ export class TokenManager {
   }
 
   async deleteToken(email: string): Promise<void> {
-    logger.info(`Deleting token for account: ${email}`);
+    logger.info('Deleting account token');
     try {
       const tokenPath = this.getTokenPath(email);
       await fs.unlink(tokenPath);
+      this.registerCredential(email, null);
       logger.debug('Token file deleted successfully');
     } catch (error) {
       if (error instanceof Error && 'code' in error && error.code !== 'ENOENT') {
@@ -175,7 +185,7 @@ export class TokenManager {
    * Returns the renewal result and new token if successful
    */
   async autoRenewToken(email: string): Promise<TokenRenewalResult> {
-    logger.debug(`Attempting auto-renewal for account: ${email}`);
+    logger.debug('Attempting token auto-renewal');
     
     try {
       const token = await this.loadToken(email);
@@ -257,7 +267,7 @@ export class TokenManager {
   }
 
   async validateToken(email: string, skipValidationForNew: boolean = false): Promise<TokenStatus> {
-    logger.debug(`Validating token for account: ${email}`);
+    logger.debug('Validating account token');
     
     try {
       const token = await this.loadToken(email);

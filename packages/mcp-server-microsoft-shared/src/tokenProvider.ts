@@ -8,6 +8,7 @@ import {
   readGuardedCredentialFile,
 } from './guardedCredentialRead.js';
 import { z } from 'zod';
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalWaitError } from './connectorRenewalClient.js';
 
 import type { MicrosoftAccount } from './types.js';
 import type { MicrosoftCredentialFileKind, MicrosoftCredentialFileReason } from './guardedCredentialRead.js';
@@ -114,6 +115,8 @@ export class TokenProvider {
   private clientId: string;
   private email: string | null = null;
   private staleTempSweepDone = false;
+  private readonly renewal = process.env.MICROSOFT_RENEWAL_COORDINATOR_STATE
+    ? new ConnectorRenewal(process.env.MICROSOFT_RENEWAL_COORDINATOR_STATE) : undefined;
 
   constructor(configDir: string, clientId: string, email?: string) {
     this.configDir = configDir;
@@ -277,12 +280,19 @@ export class TokenProvider {
 
       log.warn('Token expired, attempting refresh', { account: redactEmail(resolvedEmail) });
       try {
-        const refreshedToken = await this.refreshToken(diskRefreshToken, diskToken.scope);
+        const refreshedToken = this.renewal
+          ? await this.coordinatedRefresh(resolvedEmail, diskToken)
+          : await this.refreshToken(diskRefreshToken, diskToken.scope);
         this.setCache(resolvedEmail, refreshedToken);
-        await this.saveToken(resolvedEmail, refreshedToken);
+        if (!this.renewal) await this.saveToken(resolvedEmail, refreshedToken);
         log.info('Token refreshed successfully', { account: redactEmail(resolvedEmail) });
         return refreshedToken.access_token;
       } catch (err) {
+        if (err instanceof RenewalWaitError) {
+          // A configured authority never delegates a refresh to this connector on transport failure.
+          if (diskToken.expires_at > Date.now()) return diskToken.access_token;
+          throw new RenewalWaitError();
+        }
         const fallbackToken = await this.loadToken(resolvedEmail);
         if (fallbackToken && fallbackToken.expires_at > Date.now() + 5 * 60 * 1000) {
           log.warn('Refresh failed but another process refreshed, using disk token', { account: redactEmail(resolvedEmail) });
@@ -300,7 +310,41 @@ export class TokenProvider {
     return token.access_token;
   }
 
-  private async refreshToken(refreshToken: string, existingScope?: string): Promise<TokenData> {
+  private async coordinatedRefresh(email: string, token: TokenData): Promise<TokenData> {
+    let saved = token;
+    let legacy = false;
+    try {
+      const result = await this.renewal!.refresh({ provider: 'microsoft', relativePath: `credentials/${sanitizeEmail(email)}.token.json` },
+        { accessToken: token.access_token, refreshToken: token.refresh_token, expiresAt: token.expires_at },
+        async (permitted, dispatched) => {
+          const latest = await this.loadToken(email);
+          if (!latest || latest.refresh_token !== token.refresh_token) throw new RenewalWaitError();
+          saved = await this.refreshToken(permitted.refreshToken!, token.scope, dispatched);
+          return { accessToken: saved.access_token, refreshToken: saved.refresh_token, expiresAt: saved.expires_at };
+        }, async current => {
+          const latest = await this.loadToken(email);
+          if (!latest || !(latest.access_token === token.access_token && latest.refresh_token === token.refresh_token
+            || latest.access_token === current.accessToken && latest.refresh_token === current.refreshToken)) {
+            throw new RenewalAttemptError('uncertain');
+          }
+          saved = { ...saved, access_token: current.accessToken, refresh_token: current.refreshToken ?? token.refresh_token,
+            expires_at: current.expiresAt ?? Date.now() + 3600 * 1000 };
+          this.setCache(email, saved);
+          await this.saveToken(email, saved);
+        }, async () => {
+          legacy = true;
+          saved = await this.refreshToken(token.refresh_token!, token.scope);
+          return { accessToken: saved.access_token, refreshToken: saved.refresh_token, expiresAt: saved.expires_at };
+        });
+      return { ...saved, access_token: result.accessToken, refresh_token: result.refreshToken,
+        expires_at: result.expiresAt ?? Date.now() + 3600 * 1000 };
+    } catch (error) {
+      if (legacy || error instanceof RenewalRejectedError) throw error;
+      throw new RenewalWaitError();
+    }
+  }
+
+  private async refreshToken(refreshToken: string, existingScope?: string, dispatched?: () => void): Promise<TokenData> {
     const params: Record<string, string> = {
       client_id: this.clientId,
       grant_type: 'refresh_token',
@@ -311,11 +355,31 @@ export class TokenProvider {
       params['scope'] = existingScope;
     }
 
+    const body = new URLSearchParams(params).toString();
+    const signal = dispatched ? AbortSignal.timeout(30000) : undefined;
+    dispatched?.();
     const response = await fetch('https://login.microsoftonline.com/common/oauth2/v2.0/token', {
       method: 'POST',
       headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-      body: new URLSearchParams(params).toString(),
+      body,
+      ...(signal ? { signal } : {}),
     });
+
+    if (dispatched) {
+      // Parse before logging: neither provider error bodies nor credentials belong in stderr.
+      const payload: unknown = await response.json();
+      if (!response.ok) {
+        const failure = z.object({ error: z.string() }).safeParse(payload);
+        throw new RenewalAttemptError(response.status < 500 && failure.success &&
+          ['invalid_grant', 'interaction_required'].includes(failure.data.error)
+          ? 'rejected' : response.status >= 400 && response.status < 500 ? 'not_dispatched' : 'uncertain');
+      }
+      const data = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1).optional(),
+        expires_in: z.number().positive().finite().optional(), token_type: z.string().optional(), scope: z.string().optional(),
+      }).parse(payload);
+      return { access_token: data.access_token, refresh_token: data.refresh_token ?? refreshToken,
+        expires_at: Date.now() + (data.expires_in ?? 3600) * 1000, token_type: data.token_type ?? 'Bearer', scope: data.scope };
+    }
 
     if (!response.ok) {
       const errorText = await response.text();

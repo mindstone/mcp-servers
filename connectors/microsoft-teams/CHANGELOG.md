@@ -4,6 +4,10 @@ All notable changes to this connector will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Optional host renewal coordination through `MICROSOFT_RENEWAL_COORDINATOR_STATE` (requires the coordinated-renewal shared library release).
+
 ### Changed
 
 - `send_chat_message`, `compose_chat_message` and `list_chat_messages` now say that Teams chats have no threaded replies, so when asked to reply to a specific chat message the assistant sends a new message and tells the user so.
@@ -108,7 +112,7 @@ All notable changes to this connector will be documented in this file.
 
 ### Changed
 
-- Envelope external Microsoft 365 content in <untrusted-content> before returning to the model (FOX-3490); float microsoft-shared to ^0.1.0 (0.1.1).
+- Envelope external Microsoft 365 content in <untrusted-content> before returning to the model; float microsoft-shared to ^0.1.0 (0.1.1).
 
 ## [0.1.1] - 2026-05-19
 

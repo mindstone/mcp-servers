@@ -1,4 +1,6 @@
 import { OAuth2Client } from 'google-auth-library';
+import { RenewalWaitError, RenewalRejectedError } from '../../connectorRenewalClient.js';
+import { CoordinatedOAuth2Client } from '../../oauth/coordinatedClient.js';
 import { AccountError } from './types.js';
 import logger from '../../utils/logger.js';
 
@@ -34,7 +36,7 @@ export class GoogleOAuthClient {
       return;
     }
 
-    this.oauth2Client = new OAuth2Client(this.clientId, this.clientSecret);
+    this.oauth2Client = new CoordinatedOAuth2Client(this.clientId, this.clientSecret);
     this.initialized = true;
     logger.info('OAuth client initialized for token refresh');
   }
@@ -122,6 +124,7 @@ export class GoogleOAuthClient {
       logger.info('Successfully refreshed access token');
       return credentials;
     } catch (error) {
+      if (error instanceof RenewalWaitError || error instanceof RenewalRejectedError) throw error;
       // Preserve the underlying error message and chain via `cause`. Previously
       // this catch threw a hardcoded `'Failed to refresh token'`, which meant
       // TokenManager's substring detection for `invalid_grant` / `revoked` /

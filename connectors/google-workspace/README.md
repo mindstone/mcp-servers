@@ -283,3 +283,26 @@ list, stops the read.
 Clients that do not negotiate this extension keep the connector's existing
 standalone file restrictions. This extension changes input-read permissions;
 existing output destinations, upload formats, size limits and file checks apply.
+
+### Optional host renewal coordination
+
+A host that coordinates credentials across processes may set
+`GOOGLE_WORKSPACE_RENEWAL_COORDINATOR_STATE` to a regular JSON state file containing
+`{"port": 12345, "token": "host-generated-bearer-token"}`. The connector sends authenticated
+POST requests to `http://127.0.0.1:<port>/credentials/renewal`, asking `beforeRefresh` for
+admission and reporting `publishRefresh` afterwards. This covers explicit refreshes and
+Google's automatic refresh during API calls. Standalone hosts leave the setting unset;
+refresh then works as before. `GOOGLE_WORKSPACE_DISABLE_REFRESH` still takes precedence.
+
+The grant identity is `{provider: "google-workspace", relativePath}`. For
+`CREDENTIALS_PATH=<provider-folder>/<instance>/credentials`, the relative path is
+`<instance>/credentials/<sanitised-email>.token.json`; for a direct
+`<google-workspace-mcp>/credentials` folder it is `credentials/<sanitised-email>.token.json`.
+The host must use that same storage identity. Token files must first be loaded through
+the account token manager before an OAuth client can refresh them in coordinated mode.
+
+A configured coordinator that cannot be reached makes renewal wait. An access token that
+is still usable may serve the request; otherwise the connector returns a temporary error,
+without asking the person to reconnect or renewing independently. A `legacy` answer keeps
+the ordinary provider refresh. Pending outcomes are published before another attempt;
+operation IDs and pending publications are retained for the life of the connector process.

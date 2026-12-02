@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Optional host renewal coordination through `MICROSOFT_RENEWAL_COORDINATOR_STATE` (requires the coordinated-renewal shared library release).
+
 ## [0.2.1] - 2026-11-26
 
 ### Changed
@@ -61,7 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
-- Envelope external Microsoft 365 content in <untrusted-content> before returning to the model (FOX-3490); float microsoft-shared to ^0.1.0 (0.1.1).
+- Envelope external Microsoft 365 content in <untrusted-content> before returning to the model; float microsoft-shared to ^0.1.0 (0.1.1).
 
 ## [0.1.1] - 2026-05-19
 

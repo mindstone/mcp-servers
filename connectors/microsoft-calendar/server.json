@@ -56,6 +56,13 @@
           "isSecret": false,
           "default": "60000",
           "format": "number"
+        },
+        {
+          "name": "MICROSOFT_RENEWAL_COORDINATOR_STATE",
+          "description": "Optional host renewal coordinator state file containing its loopback port and bearer token",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
         }
       ]
     }

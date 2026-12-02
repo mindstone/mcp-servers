@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Optional host renewal coordination through `MICROSOFT_RENEWAL_COORDINATOR_STATE` (requires the coordinated-renewal shared library release).
+
 ### Changed
 
 - The descriptions of the tools that create, upload, delete, move, copy, rename, publish, share, change permissions or change list items and metadata now say plainly what happens, who sees it, and whether it can be undone. These externally visible write actions are marked `destructiveHint: true`. `delete_library_item` and `delete_list_item` say the item goes to the site's recycle bin, `move_library_item` says it moves only within the same library, `create_sharing_link` says the default link works for anyone in the organization and may expire under the organization's sharing policy, `revoke_item_permission` says people may keep access through another grant, and `download_library_file` says its link works without sign-in for a short time and should not be shared.
@@ -61,7 +65,7 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
-- Envelope external Microsoft 365 content in <untrusted-content> before returning to the model (FOX-3490); float microsoft-shared to ^0.1.0 (0.1.1).
+- Envelope external Microsoft 365 content in <untrusted-content> before returning to the model; float microsoft-shared to ^0.1.0 (0.1.1).
 
 ## [0.1.1] - 2026-05-19
 

@@ -229,3 +229,7 @@ Mail tools run on the `Mail.ReadWrite` + `Mail.Send` delegated grants. The autom
 ## Licence
 
 [FSL-1.1-MIT](./LICENSE) — Functional Source License, Version 1.1, with MIT future licence. Free for non-competing use; relicenses to MIT on the converter date in `LICENSE`.
+
+### Optional host renewal coordination
+
+Hosts may set `MICROSOFT_RENEWAL_COORDINATOR_STATE` to a coordinator state file. See the [shared library configuration](../../packages/mcp-server-microsoft-shared/README.md#optional-host-renewal-coordination) for its protocol and outage behaviour. Leave it unset for standalone refresh.

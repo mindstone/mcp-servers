@@ -76,3 +76,22 @@ Host-injected environment variables interpreted by this library:
 This package is a strict 1:1 OSS port of an in-process Microsoft Graph
 helper library, with cohort hygiene fixes (atomic credential writes,
 host-injected refresh-disable gate, internal-reference scrub).
+
+### Optional host renewal coordination
+
+Hosts may set `MICROSOFT_RENEWAL_COORDINATOR_STATE` to a regular JSON state file containing
+`{"port": 12345, "token": "host-generated-bearer-token"}`. All five Microsoft connectors
+use this shared setting. The library sends authenticated POST requests to
+`http://127.0.0.1:<port>/credentials/renewal`: `beforeRefresh` admits each provider attempt,
+and `publishRefresh` reports its outcome after saving new tokens. The grant identity is
+`{provider: "microsoft", relativePath: "credentials/<sanitised-email>.token.json"}`,
+relative to the configured Microsoft storage folder. The host must use the same identity.
+
+This is an optional host feature: unset means ordinary standalone refresh, and `legacy`
+from the coordinator also preserves that path. `MICROSOFT_DISABLE_REFRESH=1` retains its
+existing meaning. A configured coordinator that is unavailable makes renewal wait; a
+still-usable access token may serve the request, otherwise the error is temporary and
+never asks for reconnection. The library never refreshes independently on coordinator
+failure. Pending outcomes are published before another attempt; operation IDs and pending
+publications are retained for the life of the connector process. Microsoft responses that
+omit a new refresh token keep the token used for the permitted attempt.
