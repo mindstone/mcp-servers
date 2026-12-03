@@ -214,6 +214,10 @@ Known Drive API limitations for shared-drive files (not fixable in this connecto
 - Files native to a shared drive have no `owners[]` — ownership belongs to the drive itself. Use `lastModifyingUser` and `createdTime` as proxies when attributing files.
 - The Revisions API does not support shared-drive files, so `list_file_revisions` / `download_file_revision` only work for My Drive files.
 
+### Docs formatting
+
+`create_workspace_document`, `replace_workspace_document` and `append_to_workspace_document` write markdown as Docs formatting: headings, bulleted and numbered lists (nested by indent), quotes, code, bold, italic, strikethrough and web or mail links. Tables and images stay as their markdown text, and web addresses and file paths are written exactly as given. Each new paragraph starts as plain body text, without the heading, list or character style of the text before it. An append's first line continues the document's last paragraph and keeps its style, unless it is a heading, list item, quote or code, which starts a new paragraph; start the text with a newline to begin a new paragraph. `insert_workspace_document_text` writes plain text.
+
 ### Docs tabs
 
 A Google Doc can hold many tabs, nested up to a few levels deep. Every tab has a tab id such as `t.abc123`; `list_workspace_document_tabs` shows the whole tree with each tab's id, parent and position. A Docs link containing `?tab=t.xxxx` points at one tab, and `t.xxxx` is its tab id.

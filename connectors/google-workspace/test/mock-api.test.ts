@@ -1348,12 +1348,16 @@ describe('Docs tabs', () => {
 
     const legacy = String(await handlers.handleAppendDocument({ document_id: 'nested-doc', text: 'More notes' }));
     expect(gets).toEqual([{ includeTabsContent: null, fields: null }]);
-    expect(batches[0]).toEqual({ requests: [{ insertText: { location: { index: 25 }, text: 'More notes' } }] });
+    // The insert is today's; the requests after it only format the inserted text.
+    expect(batches[0].requests[0]).toEqual({ insertText: { location: { index: 25 }, text: 'More notes' } });
     expect(legacy.startsWith('Text appended successfully!\n\nDocument: ')).toBe(true);
 
     const scoped = String(await handlers.handleAppendDocument({ document_id: 'nested-doc', tab_id: 't.a1', text: 'Carried over' }));
     expect(gets[1]).toEqual({ includeTabsContent: 'true', fields: null });
-    expect(batches[1]).toEqual({ requests: [{ insertText: { location: { index: 22, tabId: 't.a1' }, text: 'Carried over' } }] });
+    expect(batches[1].requests[0]).toEqual({ insertText: { location: { index: 22, tabId: 't.a1' }, text: 'Carried over' } });
+    for (const request of batches[1].requests.slice(1)) {
+      expect((Object.values(request)[0] as { range: { tabId?: string } }).range.tabId).toBe('t.a1');
+    }
     expect(scoped.startsWith('Text appended successfully! (tab <untrusted-content source="google-workspace:docs:document/nested-doc">t.a1</untrusted-content>)\n\nDocument: ')).toBe(true);
 
     await handlers.handleAppendDocument({ document_id: 'nested-doc', tabId: 'default', text: 'First tab' });
@@ -1366,20 +1370,20 @@ describe('Docs tabs', () => {
 
     await handlers.handleReplaceDocument({ document_id: 'nested-doc', content: 'Fresh start' });
     expect(gets).toEqual([{ includeTabsContent: null, fields: null }]);
-    expect(batches[0]).toEqual({
-      requests: [
-        { deleteContentRange: { range: { startIndex: 1, endIndex: 25 } } },
-        { insertText: { location: { index: 1 }, text: 'Fresh start' } },
-      ],
-    });
+    // The delete and insert are today's; the requests after them only format the inserted text.
+    expect(batches[0].requests.slice(0, 2)).toEqual([
+      { deleteContentRange: { range: { startIndex: 1, endIndex: 25 } } },
+      { insertText: { location: { index: 1 }, text: 'Fresh start' } },
+    ]);
 
     const scoped = String(await handlers.handleReplaceDocument({ document_id: 'nested-doc', tab_id: 't.b', content: 'Reset' }));
-    expect(batches[1]).toEqual({
-      requests: [
-        { deleteContentRange: { range: { startIndex: 1, endIndex: 18, tabId: 't.b' } } },
-        { insertText: { location: { index: 1, tabId: 't.b' }, text: 'Reset' } },
-      ],
-    });
+    expect(batches[1].requests.slice(0, 2)).toEqual([
+      { deleteContentRange: { range: { startIndex: 1, endIndex: 18, tabId: 't.b' } } },
+      { insertText: { location: { index: 1, tabId: 't.b' }, text: 'Reset' } },
+    ]);
+    for (const request of batches[1].requests.slice(2)) {
+      expect((Object.values(request)[0] as { range: { tabId?: string } }).range.tabId).toBe('t.b');
+    }
     expect(scoped.startsWith('Document content replaced successfully! (tab <untrusted-content source="google-workspace:docs:document/nested-doc">t.b</untrusted-content>)\n\n')).toBe(true);
   });
 

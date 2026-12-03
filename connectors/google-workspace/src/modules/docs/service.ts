@@ -32,6 +32,7 @@ import { DOCS_SCOPES } from './scopes.js';
 import { describeApiError, describeApiErrorUntrusted, extractHttpStatus, failedResult, isAuthHandoffError, isPassthroughGoogleError, withCause } from '../../utils/apiError.js';
 import { markMayHaveWritten, preserveGoogleRetryDecision } from '../../utils/google-retry.js';
 import { wrapUntrustedJsonValues } from '../../utils/untrusted-content.js';
+import { markdownToDocsRequests } from './markdown.js';
 import {
   ALL_TEXT_KEYS,
   DocsInputError,
@@ -352,20 +353,12 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
         };
       }
 
-      // Add initial content if provided
-      if (options.content) {
+      // Add initial content if provided, its markdown written as formatting
+      const contentRequests = options.content ? markdownToDocsRequests(options.content, { index: 1 }) : [];
+      if (contentRequests.length > 0) {
         await client.documents.batchUpdate({
           documentId,
-          requestBody: {
-            requests: [
-              {
-                insertText: {
-                  location: { index: 1 },
-                  text: options.content,
-                },
-              },
-            ],
-          },
+          requestBody: { requests: contentRequests },
         });
       }
 
@@ -414,19 +407,14 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
         const tab = resolveTab(flat, options.tabId, { allowDefault: true });
         const endIndex = bodyEndIndex(tab.tab.documentTab?.body);
 
-        await client.documents.batchUpdate({
-          documentId: options.documentId,
-          requestBody: {
-            requests: [
-              {
-                insertText: {
-                  location: { index: endIndex, tabId: tab.tabId },
-                  text: options.text,
-                },
-              },
-            ],
-          },
+        const requests = markdownToDocsRequests(options.text, {
+          index: endIndex,
+          tabId: tab.tabId,
+          continuesParagraph: true,
         });
+        if (requests.length > 0) {
+          await client.documents.batchUpdate({ documentId: options.documentId, requestBody: { requests } });
+        }
 
         const result: DocumentResponse = {
           title: doc.title || 'Untitled',
@@ -444,20 +432,11 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
 
       const endIndex = this.getDocumentEndIndex(docResponse.data);
 
-      // Append text at the end
-      await client.documents.batchUpdate({
-        documentId: options.documentId,
-        requestBody: {
-          requests: [
-            {
-              insertText: {
-                location: { index: endIndex },
-                text: options.text,
-              },
-            },
-          ],
-        },
-      });
+      // Append text at the end, its markdown written as formatting
+      const requests = markdownToDocsRequests(options.text, { index: endIndex, continuesParagraph: true });
+      if (requests.length > 0) {
+        await client.documents.batchUpdate({ documentId: options.documentId, requestBody: { requests } });
+      }
 
       const result: DocumentResponse = {
         title: docResponse.data.title || 'Untitled',
@@ -502,13 +481,8 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
       });
     }
 
-    // Insert new content at start
-    requests.push({
-      insertText: {
-        location: { index: 1, ...(tabId !== undefined ? { tabId } : {}) },
-        text: content,
-      },
-    });
+    // Insert the new content at the start, its markdown written as formatting
+    requests.push(...markdownToDocsRequests(content, { index: 1, tabId }));
 
     return requests;
   }
