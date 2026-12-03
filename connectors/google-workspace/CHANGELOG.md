@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.5.13] - 2026-12-02
+
+### Changed
+
+- When Google asks you to sign in again partway through a task, you now get the sign-in prompt instead of a vague error, and nothing that may already have been written is done twice.
+
 ### Added
 
 - Optional host renewal coordination admits each refresh and reports its outcome; unavailable coordinators wait without independent refresh or a false reconnect request.
