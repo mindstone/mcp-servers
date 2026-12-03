@@ -1,6 +1,7 @@
+import { createRequire } from 'node:module';
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import { http, HttpResponse } from 'msw';
-import { Client } from '@microsoft/microsoft-graph-client';
+import type { Client as GraphClient } from '@mindstone/mcp-server-microsoft-shared';
 import { mswServer } from './fixtures/setup.js';
 import {
   createMicrosoftConfigDir,
@@ -8,6 +9,10 @@ import {
   type McpTestClient,
   type MicrosoftTestConfig,
 } from './fixtures/mcp-test-client.js';
+
+// The shared library bundles the Graph SDK since 0.1.2; load the copy the connector runs.
+const requireFromShared = createRequire(createRequire(import.meta.url).resolve('@mindstone/mcp-server-microsoft-shared'));
+const { Client } = requireFromShared('@microsoft/microsoft-graph-client') as { Client: typeof GraphClient };
 
 // Every Graph request is recorded by its raw URL (and body) so the tests can
 // assert the exact request target, and that a refused argument makes none.
