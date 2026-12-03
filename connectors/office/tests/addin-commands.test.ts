@@ -1688,3 +1688,111 @@ describe('excel write_range starts at the top-left cell (FOX-7780 Stage 23, F4)'
     expect(written).toEqual([{ address: 'A6:D6', values: [['a', 'b', 'c', 'd']] }]);
   });
 });
+
+// ---------------------------------------------------------------------------
+// PowerPoint — slide size on reads, read-back bounds on placing commands
+// (FOX-7780 Stage 25: a text box at top 620 on a 540-pt slide was reported as placed)
+// ---------------------------------------------------------------------------
+
+/** A PowerPoint context whose host does (or does not) have PowerPointApi 1.10's pageSetup. */
+function makeSizedPowerPointContext(hasSlideSize: boolean) {
+  const made = makePowerPointContext();
+  const pageSetup = { slideWidth: 960, slideHeight: 540, load: vi.fn() };
+  Object.assign(made.context.presentation, { pageSetup });
+  Object.assign(made.slide, { id: 'slide-1' });
+  mockOfficeApp('PowerPoint', made.context);
+  Object.assign(g.PowerPoint as object, { GeometricShapeType: { rectangle: 'Rectangle' } });
+  const isSetSupported = vi.fn((_set: string, version: string) => version !== '1.10' || hasSlideSize);
+  g.Office = { context: { requirements: { isSetSupported } } };
+  return { ...made, pageSetup, isSetSupported };
+}
+
+describe('powerpoint slide size on reads', () => {
+  const reads = ['get_slides', 'get_slide_content', 'get_presentation_properties'];
+
+  it.each(reads)('%s returns the slide size when PowerPoint reports it', async (action) => {
+    const { pageSetup, isSetSupported } = makeSizedPowerPointContext(true);
+    expect(await mustGet(getPowerpointCommandHandler(action), action)({ slideIndex: 1 }))
+      .toMatchObject({ success: true, data: { slideSize: { width: 960, height: 540 } } });
+    expect(isSetSupported).toHaveBeenCalledWith('PowerPointApi', '1.10');
+    expect(pageSetup.load).toHaveBeenCalledWith('slideWidth,slideHeight');
+  });
+
+  it.each(reads)('%s returns slideSize null, without touching pageSetup, on an older PowerPoint', async (action) => {
+    const { pageSetup } = makeSizedPowerPointContext(false);
+    expect(await mustGet(getPowerpointCommandHandler(action), action)({ slideIndex: 1 }))
+      .toMatchObject({ success: true, data: { slideSize: null } });
+    expect(pageSetup.load).not.toHaveBeenCalled();
+  });
+});
+
+describe('powerpoint placed-shape bounds', () => {
+  const position = { left: 120, top: 620, width: 720, height: 40 };
+  const placing: Array<[string, Record<string, unknown>]> = [
+    ['add_text_box', { text: 'Note', position }],
+    ['add_shape', { shapeType: 'rectangle', position }],
+    ['add_image', { source: { type: 'base64', base64: 'iVBORw0KGgo=' }, position }],
+    ['format_shape', { target: { type: 'shapeId', shapeId: 'shape-42' }, formatting: { top: 620 } }],
+  ];
+
+  function placeable(hasSlideSize: boolean) {
+    const made = makeSizedPowerPointContext(hasSlideSize);
+    const { context, slide, shape } = made;
+    Object.assign(shape, { left: 120, top: 100, width: 720, height: 40, textFrame: { textRange: { text: '', font: {}, paragraphFormat: {} } } });
+    Object.assign(slide.shapes, { addTextBox: () => shape, addGeometricShape: () => shape, addImage: () => shape });
+    // PowerPoint grows the box to fit its text when it syncs: the result must carry
+    // PowerPoint's own numbers, not echo the request back.
+    context.sync.mockImplementation(async () => { if (shape.top === 620) shape.height = 44; });
+    return made;
+  }
+
+  it.each(placing)('%s returns the bounds PowerPoint reports after the write, and the slide size', async (action, params) => {
+    const { shape } = placeable(true);
+    if (action !== 'format_shape') Object.assign(shape, { left: 120, top: 620, width: 720, height: 40 });
+    expect(await mustGet(getPowerpointCommandHandler(action), action)({ slideIndex: 1, ...params })).toMatchObject({
+      success: true,
+      data: { shapeId: 'shape-42', slideIndex: 1, bounds: { left: 120, top: 620, width: 720, height: 44 }, slideSize: { width: 960, height: 540 } },
+    });
+  });
+
+  it.each(placing)('%s returns slideSize null on an older PowerPoint, still with its bounds', async (action, params) => {
+    const { shape, pageSetup } = placeable(false);
+    if (action !== 'format_shape') Object.assign(shape, { left: 120, top: 620, width: 720, height: 40 });
+    expect(await mustGet(getPowerpointCommandHandler(action), action)({ slideIndex: 1, ...params })).toMatchObject({
+      success: true, data: { bounds: { left: 120, top: 620, width: 720, height: 44 }, slideSize: null },
+    });
+    expect(pageSetup.load).not.toHaveBeenCalled();
+  });
+
+  it('format_shape reports the whole box when only the height changes', async () => {
+    const { shape } = placeable(true);
+    Object.assign(shape, { top: 500 });
+    expect(await mustGet(getPowerpointCommandHandler('format_shape'), 'format_shape')({
+      slideIndex: 1, target: { type: 'shapeId', shapeId: 'shape-42' }, formatting: { height: 100 },
+    })).toMatchObject({ success: true, data: { bounds: { left: 120, top: 500, width: 720, height: 100 }, previous: { height: 40 } } });
+  });
+
+  it('format_shape commits its writes in the same sync that reads the bounds back', async () => {
+    const { context, shape } = placeable(false);
+    const trace: string[] = [];
+    let top = shape.top as number;
+    Object.defineProperty(shape, 'top', { get: () => top, set: (value: number) => { trace.push('write top'); top = value; }, configurable: true });
+    const load = shape.load as ReturnType<typeof vi.fn>;
+    load.mockImplementation((props: string) => { trace.push(`load ${props}`); });
+    const sync = context.sync.getMockImplementation();
+    context.sync.mockImplementation(async () => { trace.push('sync'); await sync?.(); });
+    await mustGet(getPowerpointCommandHandler('format_shape'), 'format_shape')({
+      slideIndex: 1, target: { type: 'shapeId', shapeId: 'shape-42' }, formatting: { top: 620 },
+    });
+    // No sync sits between the write and the bounds read, so no later sync can fail
+    // and turn a move PowerPoint already made into an error.
+    expect(trace.slice(trace.indexOf('write top'))).toEqual(['write top', 'load id,left,top,width,height', 'sync']);
+  });
+
+  it('keeps a created shape a success when the slide size read fails', async () => {
+    const { pageSetup } = placeable(true);
+    pageSetup.load.mockImplementation(() => { throw new Error('pageSetup unavailable'); });
+    expect(await mustGet(getPowerpointCommandHandler('add_text_box'), 'add_text_box')({ slideIndex: 1, text: 'Note', position }))
+      .toMatchObject({ success: true, data: { shapeId: 'shape-42', slideSize: null } });
+  });
+});

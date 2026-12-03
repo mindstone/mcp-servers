@@ -82,6 +82,18 @@ previous dimensions or line width of zero, or text formatting changed by
 `update_text`. Restoring previous text does not restore its original mixed
 formatting. Those limitations are stated in the tool's guidance. No undo history is stored by the connector.
 
+### Placing PowerPoint shapes
+
+Shape positions are in points from the slide's top-left corner. The PowerPoint
+reads return the slide size as `slideSize`. Adding a text box, image or shape,
+and formatting a shape, return the shape's final `bounds` and the `slideSize`.
+When any part of the shape is outside the slide, the result carries a `warning`
+built by the connector, outside the untrusted envelope. PowerPoint versions
+without PowerPointApi 1.10 (for example Windows LTSC) cannot report the slide
+size. Then, or when the read fails, `slideSize` is null and the warning says the
+placement could not be checked. Shapes may still be placed off the slide on
+purpose.
+
 For Excel `read_range` and `read_table` JSON rows, header-derived object keys
 are enveloped just like `headers`, including a column named `__proto__`.
 Other result keys that are not plain identifiers are also enveloped, including
@@ -350,8 +362,8 @@ Claude Desktop is possible but the host must provide a writable
 - `rebel_office_excel_refresh_pivot_table` — Refresh one pivot table, or all of them.
 
 ### PowerPoint (15)
-- `rebel_office_powerpoint_get_slides` — List slides with layout, title, and shape counts.
-- `rebel_office_powerpoint_get_slide_content` — Get all shapes and text on a specific slide.
+- `rebel_office_powerpoint_get_slides` — List slides with title and shape counts, and the slide size.
+- `rebel_office_powerpoint_get_slide_content` — Get all shapes, their positions and text on a slide, and the slide size.
 - `rebel_office_powerpoint_add_slide` — Add a new slide with a layout and optional content (destructive).
 - `rebel_office_powerpoint_apply_layout` — Change the layout of an existing slide (destructive).
 - `rebel_office_powerpoint_delete_slide` — Delete a slide by index (destructive).
@@ -364,7 +376,7 @@ Claude Desktop is possible but the host must provide a writable
 - `rebel_office_powerpoint_update_text` — Update text in a shape or layout placeholder (destructive).
 - `rebel_office_powerpoint_get_speaker_notes` — Read speaker notes for one or all slides.
 - `rebel_office_powerpoint_set_speaker_notes` — Set or replace speaker notes for a slide (destructive).
-- `rebel_office_powerpoint_get_presentation_properties` — Get presentation metadata, dimensions, and layouts.
+- `rebel_office_powerpoint_get_presentation_properties` — Get the slide count, slide size, and layouts.
 
 ## Smoke test
 

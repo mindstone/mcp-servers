@@ -56,6 +56,38 @@ function getSlideByIndex(
   return slides.getItemAt(slideIndex - 1);
 }
 
+type SlideSize = { width: number; height: number };
+
+/**
+ * The slide's width and height in points, or null when this PowerPoint cannot report it
+ * (pageSetup needs PowerPointApi 1.10). The server turns null into a "could not check"
+ * warning on placing commands, so the failure is reported to the AI, not hidden. A read
+ * failure also gives null: by then a placing command has already made its change.
+ */
+async function readSlideSize(context: PowerPoint.RequestContext): Promise<SlideSize | null> {
+  if (!Office.context.requirements.isSetSupported('PowerPointApi', '1.10')) return null;
+  try {
+    const pageSetup = context.presentation.pageSetup;
+    pageSetup.load('slideWidth,slideHeight');
+    await context.sync();
+    return { width: pageSetup.slideWidth, height: pageSetup.slideHeight };
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Where a shape actually is after its write, as PowerPoint reports it, plus the slide size,
+ * so the server can warn when the shape is outside the slide. Loads after the write sync, so
+ * the numbers are PowerPoint's own (it may resize a text box), not the request echoed back.
+ */
+async function placedShape(context: PowerPoint.RequestContext, shape: PowerPoint.Shape) {
+  shape.load('id,left,top,width,height');
+  await context.sync();
+  const bounds = { left: shape.left, top: shape.top, width: shape.width, height: shape.height };
+  return { shapeId: shape.id, bounds, slideSize: await readSlideSize(context) };
+}
+
 // ---------------------------------------------------------------------------
 // Command implementations
 // ---------------------------------------------------------------------------
@@ -113,7 +145,7 @@ async function getSlides(params: Record<string, unknown>): Promise<CommandResult
       });
     }
 
-    return { slideCount: slides.items.length, slides: result };
+    return { slideCount: slides.items.length, slideSize: await readSlideSize(context), slides: result };
   });
 }
 
@@ -185,6 +217,7 @@ async function getSlideContent(params: Record<string, unknown>): Promise<Command
     return {
       slideNumber: slideIndex,
       slideId: slide.id,
+      slideSize: await readSlideSize(context),
       shapeCount: shapes.items.length,
       shapes: shapeDetails,
     };
@@ -396,10 +429,7 @@ async function addTextBox(params: Record<string, unknown>): Promise<CommandResul
       }
     }
 
-    shape.load('id');
-    await context.sync();
-
-    return { success: true, shapeId: shape.id };
+    return { success: true, slideIndex, ...(await placedShape(context, shape)) };
   });
 }
 
@@ -473,10 +503,7 @@ async function addImage(params: Record<string, unknown>): Promise<CommandResult>
       height: position.height ?? 200,
     }) as PowerPoint.Shape;
 
-    shape.load('id');
-    await context.sync();
-
-    return { success: true, shapeId: shape.id };
+    return { success: true, slideIndex, ...(await placedShape(context, shape)) };
   });
 }
 
@@ -568,10 +595,7 @@ async function addShape(params: Record<string, unknown>): Promise<CommandResult>
       shape.lineFormat.weight = lineWidth;
     }
 
-    shape.load('id');
-    await context.sync();
-
-    return { success: true, shapeId: shape.id };
+    return { success: true, slideIndex, ...(await placedShape(context, shape)) };
   });
 }
 
@@ -815,6 +839,7 @@ async function getPresentationProperties(_params: Record<string, unknown>): Prom
 
     return {
       slideCount: slides.items.length,
+      slideSize: await readSlideSize(context),
       availableLayouts: layoutNames,
     };
   });
@@ -1076,7 +1101,7 @@ async function formatShape(params: Record<string, unknown>): Promise<CommandResu
     if (typeof formatting['height'] === 'number') shape.height = formatting['height'];
     if (typeof formatting['name'] === 'string') shape.name = formatting['name'];
 
-    await context.sync();
-    return { success: true, slideIndex, shapeId: shape.id, previous, ...(previousFillType === undefined ? {} : { previousFillType }) };
+    // placedShape's sync commits these writes and reads the final bounds in one batch.
+    return { success: true, slideIndex, ...(await placedShape(context, shape)), previous, ...(previousFillType === undefined ? {} : { previousFillType }) };
   });
 }

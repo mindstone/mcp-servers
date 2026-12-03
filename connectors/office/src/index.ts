@@ -842,6 +842,37 @@ const undoForTool = (name, annotations) => {
   return process.platform === 'darwin' && text === nativeUndo ? text + macFocusUndo : text;
 };
 
+// Placing a PowerPoint shape: warn when its final box is outside the slide, since the add-in
+// reports success either way (FOX-7780 Stage 25). Built here, from numbers only, so no
+// document text reaches the AI outside the untrusted envelope. Inside the slide is not proof
+// the shape can be seen (it may be covered), so nothing here says "visible".
+const PLACING_POWERPOINT_ACTIONS = new Set(['add_text_box', 'add_shape', 'add_image', 'format_shape']);
+const placementWarning = (app, action, data) => {
+  if (app !== 'powerpoint' || !PLACING_POWERPOINT_ACTIONS.has(action)) return undefined;
+  const { bounds, slideSize, slideIndex } = data && typeof data === 'object' ? data : {};
+  const box = bounds && typeof bounds === 'object' ? bounds : {};
+  if (!['left', 'top', 'width', 'height'].every(key => Number.isFinite(box[key]))) return undefined;
+  const slide = Number.isInteger(slideIndex) ? `slide ${slideIndex}` : 'the slide';
+  if (slideSize === null) {
+    return `Rebel could not read the slide size, so it could not check that this shape is inside ${slide}. Tell the user to check where it landed.`;
+  }
+  if (!slideSize || !Number.isFinite(slideSize.width) || !Number.isFinite(slideSize.height)) return undefined;
+  const pt = (value) => String(Math.round(value * 10) / 10);
+  const { left, top, width, height } = box;
+  const right = left + width;
+  const bottom = top + height;
+  // No overlap with the slide on one axis. A zero-width line on the slide's edge still overlaps.
+  const apart = (start, end, extent, size) => extent > 0 ? end <= 0 || start >= size : end < 0 || start > size;
+  const outside = apart(left, right, width, slideSize.width) || apart(top, bottom, height, slideSize.height);
+  const slack = 0.5; // PowerPoint reports sizes in fractions of a point
+  const inside = !outside && left >= -slack && top >= -slack && right <= slideSize.width + slack && bottom <= slideSize.height + slack;
+  if (inside) return undefined;
+  const where = `${slide} (${pt(slideSize.width)} x ${pt(slideSize.height)} pt): its box is left ${pt(left)}, top ${pt(top)}, width ${pt(width)}, height ${pt(height)} pt, measured from the slide's top-left corner`;
+  return outside
+    ? `This shape is entirely outside ${where}, so it will not show in the slideshow. Unless the user asked for that, move it onto the slide with rebel_office_powerpoint_format_shape before saying it is placed.`
+    : `This shape is partly outside ${where}, so the part outside will be cut off in the slideshow. Unless the user asked for that, move or resize it with rebel_office_powerpoint_format_shape before saying it is placed.`;
+};
+
 const toMcpResult = (result) => {
   const source = result?.[UNTRUSTED_SOURCE];
   const { app = 'office', action = 'unknown' } = result?.[RESULT_CONTEXT] || {};
@@ -877,7 +908,8 @@ const toMcpResult = (result) => {
     }
     const name = `rebel_office_${app}_${action}`;
     const undo = undoForTool(name, registeredTools.get(name)?.annotations);
-    body = { ok: true, app, action, data: wrap(guardDataKeys(data)), ...(undo ? { undo } : {}) };
+    const warning = placementWarning(app, action, data);
+    body = { ok: true, app, action, data: wrap(guardDataKeys(data)), ...(warning ? { warning } : {}), ...(undo ? { undo } : {}) };
   }
   return { content: [{ type: 'text', text: JSON.stringify(body, null, 2) }], ...(failed ? { isError: true } : {}) };
 };
@@ -3715,8 +3747,9 @@ registerTool(TOOL_NAMES.excelRefreshPivotTable, {
 registerTool(TOOL_NAMES.pptGetSlides, {
   title: 'List slides',
   description:
-    'List all slides in the active presentation with summaries — slide number, layout, title text ' +
-    '(if any), and shape count.\n\n' +
+    'List all slides in the active presentation with summaries — slide number, title text ' +
+    '(if any), and shape count — and the slide size in points (`slideSize`, null when this PowerPoint ' +
+    'cannot report it).\n\n' +
     'Use this to understand the presentation structure before making targeted edits. Returns a ' +
     'compact overview; use `rebel_office_powerpoint_get_slide_content` for full details on a ' +
     'specific slide.',
@@ -3743,7 +3776,8 @@ registerTool(TOOL_NAMES.pptGetSlideContent, {
   title: 'Get slide content',
   description:
     'Get the full content of a specific slide — all shapes, text boxes, images, and their properties ' +
-    '(position, size, text content, formatting).\n\n' +
+    '(position, size, text content, formatting) — and the slide size in points (`slideSize`, null when ' +
+    'this PowerPoint cannot report it). Shape positions are measured from the slide\'s top-left corner.\n\n' +
     'Use after `rebel_office_powerpoint_get_slides` to drill into a specific slide for detailed ' +
     'reading or editing.',
   inputSchema: {
@@ -3875,7 +3909,11 @@ registerTool(TOOL_NAMES.pptAddTextBox, {
   description:
     'Add a text box to a slide at a specified position. Configure font, size, color, and alignment.\n\n' +
     "Text boxes are independent shapes — for content in a slide layout's placeholder, use " +
-    '`rebel_office_powerpoint_update_text` instead.',
+    '`rebel_office_powerpoint_update_text` instead.\n\n' +
+    'Left and top are in points from the slide\'s top-left corner, and width and height are in points; ' +
+    'the slide\'s own size is `slideSize` in `rebel_office_powerpoint_get_slide_content`. The result ' +
+    'gives the shape\'s final `bounds` and the `slideSize`, and a `warning` if any part of the shape is ' +
+    'outside the slide.',
   inputSchema: {
     "type": "object",
     "properties": {
@@ -3975,7 +4013,11 @@ registerTool(TOOL_NAMES.pptAddImage, {
   title: 'Add image to slide',
   description:
     'Add an image to a slide from a file path or base64 data. Position and size the image ' +
-    'precisely on the slide. Supports PNG, JPEG, GIF, and SVG formats.',
+    'precisely on the slide. Supports PNG, JPEG, GIF, and SVG formats.\n\n' +
+    'Left and top are in points from the slide\'s top-left corner, and width and height are in points; ' +
+    'the slide\'s own size is `slideSize` in `rebel_office_powerpoint_get_slide_content`. The result ' +
+    'gives the shape\'s final `bounds` and the `slideSize`, and a `warning` if any part of the shape is ' +
+    'outside the slide.',
   inputSchema: {
     "type": "object",
     "properties": {
@@ -4061,7 +4103,11 @@ registerTool(TOOL_NAMES.pptAddShape, {
   title: 'Add shape',
   description:
     'Add a geometric shape to a slide. Supports rectangles, circles, arrows, stars, ' +
-    'and more. Shapes can contain text and have fill colors and line styles.',
+    'and more. Shapes can contain text and have fill colors and line styles.\n\n' +
+    'Left and top are in points from the slide\'s top-left corner, and width and height are in points; ' +
+    'the slide\'s own size is `slideSize` in `rebel_office_powerpoint_get_slide_content`. The result ' +
+    'gives the shape\'s final `bounds` and the `slideSize`, and a `warning` if any part of the shape is ' +
+    'outside the slide.',
   inputSchema: {
     "type": "object",
     "properties": {
@@ -4299,8 +4345,8 @@ registerTool(TOOL_NAMES.pptSetSpeakerNotes, {
 registerTool(TOOL_NAMES.pptGetPresentationProperties, {
   title: 'Get presentation properties',
   description:
-    "Get the presentation's metadata — title, slide dimensions, slide count, layout names, and " +
-    'theme information. Use to understand the presentation context before making changes.',
+    "Get the presentation's slide count, slide size in points (`slideSize`, null when this PowerPoint " +
+    'cannot report it), and layout names. Use to understand the presentation before making changes.',
   inputSchema: {
     "type": "object",
     "properties": {}
@@ -4430,7 +4476,11 @@ registerTool(TOOL_NAMES.pptFormatShape, {
     'Format an existing shape: fill color, line color/width, position (left/top), size ' +
     '(width/height, in points), or rename it. Shapes are identified by shape ID or by ' +
     'placeholder/name match.\n\n' +
-    'Use `rebel_office_powerpoint_get_slide_content` to list a slide\'s shapes and their IDs first.',
+    'Use `rebel_office_powerpoint_get_slide_content` to list a slide\'s shapes and their IDs first.\n\n' +
+    'Left and top are in points from the slide\'s top-left corner, and width and height are in points; ' +
+    'the slide\'s own size is `slideSize` in `rebel_office_powerpoint_get_slide_content`. The result ' +
+    'gives the shape\'s final `bounds` and the `slideSize`, and a `warning` if any part of the shape is ' +
+    'outside the slide.',
   inputSchema: {
     "type": "object",
     "properties": {
