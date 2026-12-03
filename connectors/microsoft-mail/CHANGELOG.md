@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.5] - 2026-12-03
+
+### Changed
+
+- Optional host renewal coordination through the shared Microsoft library, so laptop and cloud renew one sign-in without signing each other out.
+
 ### Added
 
 - Optional host renewal coordination through `MICROSOFT_RENEWAL_COORDINATOR_STATE` (requires the coordinated-renewal shared library release).
