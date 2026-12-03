@@ -7,6 +7,26 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- `summarise-spend-by-supplier` totals a period's spending by supplier in one call, from bills, card and bank spend and supplier credits, optionally for chosen accounts. A question like "what are my biggest software subscriptions by cost" now takes a few calls instead of reading every bill.
+- `summarise-sales-by-customer` does the same for sales: invoices, money received and customer credits.
+- `list-bank-transactions` and `list-credit-notes` filter by type and dates; `list-invoices` filters by due date (for overdue invoices) and no longer needs invoice numbers to show line items. All three show line items and take up to 1000 a page.
+- `list-accounts` filters by account class and shows each account's class and bank account type.
+- `list-profit-and-loss` takes a tracking category and option.
+
+### Changed
+
+- Reports (profit and loss, balance sheet, trial balance, bank, budget and executive summaries, aged receivables and payables) come back as plain tables with their titles and column headings, a fraction of the length of Xero's raw rows.
+- `list-payments` and `list-manual-journals` return 100 a page instead of 10, and no list tool tells the AI to ask the person before running it.
+
+### Fixed
+
+- `list-profit-and-loss` named the day it ran as the report's period; it now shows the period the report covers.
+- `list-organisation-details` printed fallback code (`|| "No …"`) after every value; it now shows the value, or the fallback when there is none.
+- `list-items` no longer sends its page number to Xero as the decimal-places setting (FOX-12210).
+- The aged receivables tool's date descriptions spoke of payable invoices.
+
 ## [0.1.4] - 2026-11-24
 
 ### Changed

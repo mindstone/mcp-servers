@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { listXeroExecutiveSummary } from "../../handlers/list-xero-executive-summary.handler.js";
 import { CreateXeroTool } from "../../helpers/create-xero-tool.js";
+import { formatReport } from "../../helpers/format-report.js";
 
 const ListExecutiveSummaryTool = CreateXeroTool(
   "list-executive-summary",
@@ -31,14 +32,7 @@ const ListExecutiveSummaryTool = CreateXeroTool(
 
     return {
       content: [
-        {
-          type: "text" as const,
-          text: `Executive Summary Report: ${report?.reportName ?? "Unnamed"}`,
-        },
-        {
-          type: "text" as const,
-          text: JSON.stringify(report.rows, null, 2),
-        },
+        { type: "text" as const, text: formatReport(report) },
       ],
     };
   },

@@ -4,13 +4,15 @@ import { formatError } from "../helpers/format-error.js";
 import { Account } from "xero-node";
 import { getClientHeaders } from "../helpers/get-client-headers.js";
 
-async function listAccounts(): Promise<Account[]> {
+export type AccountClass = "ASSET" | "EQUITY" | "EXPENSE" | "LIABILITY" | "REVENUE";
+
+async function listAccounts(accountClass?: AccountClass): Promise<Account[]> {
   await xeroClient.authenticate();
 
   const response = await xeroClient.accountingApi.getAccounts(
     xeroClient.tenantId,
     undefined, // ifModifiedSince
-    undefined, // where
+    accountClass ? `Class=="${accountClass}"` : undefined, // where
     undefined, // order
     getClientHeaders(),
   );
@@ -20,13 +22,13 @@ async function listAccounts(): Promise<Account[]> {
 }
 
 /**
- * List all accounts from Xero
+ * List the chart of accounts from Xero, or only one class of it
  */
-export async function listXeroAccounts(): Promise<
+export async function listXeroAccounts(accountClass?: AccountClass): Promise<
   XeroClientResponse<Account[]>
 > {
   try {
-    const accounts = await listAccounts();
+    const accounts = await listAccounts(accountClass);
 
     return {
       result: accounts,

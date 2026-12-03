@@ -5,9 +5,8 @@ import { CreateXeroTool } from "../../helpers/create-xero-tool.js";
 const ListQuotesTool = CreateXeroTool(
   "list-quotes",
   `List all quotes in Xero. 
-  Ask the user if they want to see quotes for a specific contact before running. 
-  Ask the user if they want the next page of quotes after running this tool if 10 quotes are returned. 
-  If they do, call this tool again with the page number and the contact provided in the previous call.
+  Can filter by contact or quote number.
+  Returns up to 100 quotes a page. If 100 come back there may be more: call this tool again with the next page number and the same filters.
 
 COMMON MISTAKES:
 - Only use the params listed above. Do not invent additional filter or sort params.

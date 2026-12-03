@@ -83,7 +83,7 @@ describe("summary report tools", () => {
     expect(toDate).toBe("2026-01-31");
 
     const text = textOf(result);
-    expect(text).toContain("Bank Summary Report: Bank Summary");
+    expect(text).toContain("Bank Summary");
     expect(text).toContain("100.00");
     expect(text).toContain('<untrusted-content source="xero.list-bank-summary">');
   });
@@ -107,7 +107,7 @@ describe("summary report tools", () => {
     expect(periods).toBe(4);
     expect(timeframe).toBe(3);
 
-    expect(textOf(result)).toContain("Budget Summary Report: Budget Summary");
+    expect(textOf(result)).toContain("Budget Summary");
   });
 
   it("list-executive-summary returns the report rows", async () => {
@@ -124,7 +124,7 @@ describe("summary report tools", () => {
     expect(mockGetReportExecutiveSummary).toHaveBeenCalledOnce();
     expect(mockGetReportExecutiveSummary.mock.calls[0]![1]).toBe("2026-03-31");
     expect(textOf(result)).toContain(
-      "Executive Summary Report: Executive Summary",
+      "Executive Summary",
     );
   });
 

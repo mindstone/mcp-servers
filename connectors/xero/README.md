@@ -140,13 +140,15 @@ In Rebel, the `xero_sign_in` tool does all of this: Rebel opens Xero's sign-in p
 
 > **Tool naming:** this connector's tools use unprefixed dash-case names (e.g. `list-invoices`, `create-contact`), inherited from its fork lineage. Sibling connectors use prefixed snake_case names (e.g. `list_quickbooks_invoices`). In multi-server hosts, unprefixed generic names can collide with other servers' tools. Renaming would be a breaking change for existing configurations, so the names are kept as-is; if your host supports namespacing/aliasing, prefer enabling it for this server.
 
-- `list-accounts`: Retrieve a list of accounts
+- `summarise-spend-by-supplier`: Total spending by supplier for a period, from bills, card and bank spend and supplier credits, in one call; optionally for chosen accounts (such as software subscriptions)
+- `summarise-sales-by-customer`: Total sales by customer for a period, from sales invoices, money received and customer credits, in one call
+- `list-accounts`: Retrieve a list of accounts, optionally of one class (such as expense or bank accounts)
 - `list-contacts`: Retrieve a list of contacts from Xero
-- `list-credit-notes`: Retrieve a list of credit notes
-- `list-invoices`: Retrieve a list of invoices
+- `list-credit-notes`: Retrieve a list of credit notes, with line items; filter by type and dates
+- `list-invoices`: Retrieve a list of invoices, with line items; filter by type, status, dates or due date (for overdue invoices)
 - `list-items`: Retrieve a list of items
 - `list-organisation-details`: Retrieve details about an organisation
-- `list-profit-and-loss`: Retrieve a profit and loss report
+- `list-profit-and-loss`: Retrieve a profit and loss report, optionally month by month or for one tracking category
 - `list-bank-summary`: Retrieve the bank summary report (per-account balances and movements)
 - `list-budget-summary`: Retrieve the budget summary report (budget vs actuals)
 - `list-executive-summary`: Retrieve the executive summary report (key financial metrics snapshot)
@@ -154,8 +156,7 @@ In Rebel, the `xero_sign_in` tool does all of this: Rebel opens Xero's sign-in p
 - `list-tax-rates`: Retrieve a list of tax rates
 - `list-payments`: Retrieve a list of payments
 - `list-trial-balance`: Retrieve a trial balance report
-- `list-profit-and-loss`: Retrieve a profit and loss report
-- `list-bank-transactions`: Retrieve a list of bank account transactions
+- `list-bank-transactions`: Retrieve a list of bank account transactions, with line items; filter by type and dates
 - `list-payroll-employees`: Retrieve a list of Payroll Employees
 - `list-report-balance-sheet`: Retrieve a balance sheet report
 - `list-payroll-employee-leave`: Retrieve a Payroll Employee's leave records

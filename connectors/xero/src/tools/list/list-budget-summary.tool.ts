@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { listXeroBudgetSummary } from "../../handlers/list-xero-budget-summary.handler.js";
 import { CreateXeroTool } from "../../helpers/create-xero-tool.js";
+import { formatReport } from "../../helpers/format-report.js";
 
 const ListBudgetSummaryTool = CreateXeroTool(
   "list-budget-summary",
@@ -42,14 +43,7 @@ const ListBudgetSummaryTool = CreateXeroTool(
 
     return {
       content: [
-        {
-          type: "text" as const,
-          text: `Budget Summary Report: ${report?.reportName ?? "Unnamed"}`,
-        },
-        {
-          type: "text" as const,
-          text: JSON.stringify(report.rows, null, 2),
-        },
+        { type: "text" as const, text: formatReport(report) },
       ],
     };
   },

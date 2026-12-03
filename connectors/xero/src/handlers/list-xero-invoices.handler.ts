@@ -3,29 +3,19 @@ import { XeroClientResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
 import { Invoice } from "xero-node";
 import { getClientHeaders } from "../helpers/get-client-headers.js";
+import { joinWhere, xeroDateRangeWhere, xeroDateTime } from "../helpers/xero-date-where.js";
 
 function buildWhereClause(
   type?: string,
   dateFrom?: string,
   dateTo?: string,
+  dueBefore?: string,
 ): string | undefined {
-  const clauses: string[] = [];
-
-  if (type) {
-    clauses.push(`Type=="${type}"`);
-  }
-
-  if (dateFrom) {
-    const [year, month, day] = dateFrom.split("-").map(Number);
-    clauses.push(`Date>=DateTime(${year},${month},${day})`);
-  }
-
-  if (dateTo) {
-    const [year, month, day] = dateTo.split("-").map(Number);
-    clauses.push(`Date<=DateTime(${year},${month},${day})`);
-  }
-
-  return clauses.length > 0 ? clauses.join("&&") : undefined;
+  return joinWhere([
+    type ? `Type=="${type}"` : undefined,
+    ...xeroDateRangeWhere(dateFrom, dateTo),
+    dueBefore ? `DueDate<${xeroDateTime(dueBefore)}` : undefined,
+  ]);
 }
 
 async function getInvoices(
@@ -39,10 +29,11 @@ async function getInvoices(
   dateFrom?: string,
   dateTo?: string,
   pageSize?: number,
+  dueBefore?: string,
 ): Promise<Invoice[]> {
   await xeroClient.authenticate();
 
-  const where = buildWhereClause(type, dateFrom, dateTo);
+  const where = buildWhereClause(type, dateFrom, dateTo, dueBefore);
   const order = `${orderBy ?? "UpdatedDateUTC"} ${orderDirection ?? "DESC"}`;
   const statuses = status ? [status] : undefined;
 
@@ -81,6 +72,7 @@ export async function listXeroInvoices(
   dateFrom?: string,
   dateTo?: string,
   pageSize?: number,
+  dueBefore?: string,
 ): Promise<XeroClientResponse<Invoice[]>> {
   try {
     const invoices = await getInvoices(
@@ -94,6 +86,7 @@ export async function listXeroInvoices(
       dateFrom,
       dateTo,
       pageSize,
+      dueBefore,
     );
 
     return {

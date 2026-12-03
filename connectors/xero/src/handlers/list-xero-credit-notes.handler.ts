@@ -3,21 +3,34 @@ import { XeroClientResponse } from "../types/tool-response.js";
 import { formatError } from "../helpers/format-error.js";
 import { CreditNote } from "xero-node";
 import { getClientHeaders } from "../helpers/get-client-headers.js";
+import { joinWhere, xeroDateRangeWhere } from "../helpers/xero-date-where.js";
 
-async function getCreditNotes(
-  contactId: string | undefined,
-  page: number,
-): Promise<CreditNote[]> {
+export interface CreditNoteFilters {
+  page?: number;
+  pageSize?: number;
+  contactId?: string;
+  type?: string;
+  dateFrom?: string;
+  dateTo?: string;
+}
+
+async function getCreditNotes(filters: CreditNoteFilters): Promise<CreditNote[]> {
   await xeroClient.authenticate();
+
+  const where = joinWhere([
+    filters.contactId ? `Contact.ContactID=guid("${filters.contactId}")` : undefined,
+    filters.type ? `Type=="${filters.type}"` : undefined,
+    ...xeroDateRangeWhere(filters.dateFrom, filters.dateTo),
+  ]);
 
   const response = await xeroClient.accountingApi.getCreditNotes(
     xeroClient.tenantId,
     undefined, // ifModifiedSince
-    contactId ? `Contact.ContactID=guid("${contactId}")` : undefined, // where
-    "UpdatedDateUTC DESC", // order
-    page, // page
+    where, // where
+    "Date DESC", // order
+    filters.page ?? 1, // page
     undefined, // unitdp
-    10, // pageSize
+    filters.pageSize ?? 100, // pageSize
     getClientHeaders(),
   );
 
@@ -25,17 +38,14 @@ async function getCreditNotes(
 }
 
 /**
- * List all credit notes from Xero
+ * List credit notes from Xero
  */
 export async function listXeroCreditNotes(
-  page: number = 1,
-  contactId?: string,
+  filters: CreditNoteFilters,
 ): Promise<XeroClientResponse<CreditNote[]>> {
   try {
-    const creditNotes = await getCreditNotes(contactId, page);
-
     return {
-      result: creditNotes,
+      result: await getCreditNotes(filters),
       isError: false,
       error: null,
     };

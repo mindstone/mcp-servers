@@ -1,12 +1,17 @@
+import { z } from "zod";
 import { listXeroAccounts } from "../../handlers/list-xero-accounts.handler.js";
 import { CreateXeroTool } from "../../helpers/create-xero-tool.js";
 
 const ListAccountsTool = CreateXeroTool(
   "list-accounts",
-  "Lists all accounts in Xero. Use this tool to get the account codes and names to be used when creating invoices in Xero",
-  {},
-  async () => {
-    const response = await listXeroAccounts();
+  `Lists the chart of accounts in Xero: each account's code, name, class and type.
+  Use it to find the account codes for a kind of income or cost (e.g. software, travel) before summarising spend, to see which accounts are bank accounts, or to pick account codes for a new invoice.`,
+  {
+    accountClass: z.enum(["ASSET", "EQUITY", "EXPENSE", "LIABILITY", "REVENUE"]).optional()
+      .describe("Only accounts of this class, e.g. EXPENSE for cost accounts. Leave out for all."),
+  },
+  async ({ accountClass }) => {
+    const response = await listXeroAccounts(accountClass);
     if (response.error !== null) {
       return {
         content: [
@@ -33,7 +38,9 @@ const ListAccountsTool = CreateXeroTool(
             `Account: ${account.name || "Unnamed"}`,
             `Code: ${account.code || "No code"}`,
             `ID: ${account.accountID || "No ID"}`,
+            `Class: ${account._class || "Unknown class"}`,
             `Type: ${account.type || "Unknown type"}`,
+            account.bankAccountType ? `Bank Account Type: ${account.bankAccountType}` : null,
             `Status: ${account.status || "Unknown status"}`,
             account.description ? `Description: ${account.description}` : null,
             account.taxType ? `Tax Type: ${account.taxType}` : null,

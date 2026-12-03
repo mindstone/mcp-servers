@@ -6,11 +6,9 @@ import { z } from "zod";
 const ListManualJournalsTool = CreateXeroTool(
   "list-manual-journals",
   `List all manual journals from Xero.
-Ask the user if they want to see a specific manual journal or all manual journals before running.
 Can optionally pass in manual journal ID to retrieve a specific journal, or a date to filter journals modified after that date.
 The response presents a complete overview of all manual journals currently registered in your Xero account, with their details. 
-Ask the user if they want the next page of manual journals after running this tool if 10 manual journals are returned.
-If they want the next page, call this tool again with the next page number, modified date, and the manual journal ID if one was provided in the previous call.
+Returns up to 100 manual journals a page. If 100 come back there may be more: call this tool again with the next page number and the same filters.
 
 COMMON MISTAKES:
 - Only use the params listed above. Do not invent additional filter or sort params.

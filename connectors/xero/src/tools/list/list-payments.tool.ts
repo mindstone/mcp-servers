@@ -44,8 +44,7 @@ const ListPaymentsTool = CreateXeroTool(
   `List payments in Xero. 
   This tool shows all payments made against invoices, including payment date, amount, and payment method.
   You can filter payments by invoice number, invoice ID, payment ID, or invoice reference.
-  Ask the user if they want to see payments for a specific invoice, contact, payment or reference before running.
-  If many payments are returned, ask the user if they want to see the next page.
+  Returns up to 100 payments a page. If 100 come back there may be more: call this tool again with the next page number and the same filters.
 
 COMMON MISTAKES:
 - Only use the params listed above. Do not invent additional filter or sort params.

@@ -1,17 +1,23 @@
 import { z } from "zod";
 import { listXeroInvoices } from "../../handlers/list-xero-invoices.handler.js";
 import { CreateXeroTool } from "../../helpers/create-xero-tool.js";
-import { formatLineItem } from "../../helpers/format-line-item.js";
+import { formatLineItems } from "../../helpers/format-line-item.js";
+import { pageNote } from "../../helpers/page-note.js";
+import { xeroDateParam } from "../../helpers/xero-date-where.js";
 
 const ListInvoicesTool = CreateXeroTool(
   "list-invoices",
-  `List invoices in Xero. Returns up to pageSize results per page (default 100, max 100).
+  `List invoices in Xero, with their line items (description, amount, account code). Returns up to pageSize results per page (default 100, max 1000).
 
 SORTING: Default sort is UpdatedDateUTC DESC (last-modified first). Use orderBy to sort by DueDate, Date, or InvoiceNumber. Use orderDirection for ASC/DESC.
 
 FILTERING: Use status to filter by invoice status. Use type ACCREC for sales invoices or ACCPAY for bills. Use dateFrom/dateTo for date ranges (YYYY-MM-DD).
 
+OVERDUE: status AUTHORISED (approved, not fully paid) with dueBefore today lists everything overdue; Amount Due is what is still owed. Use type ACCREC for what customers owe, ACCPAY for what we owe. pageSize 1000 gets them in one call.
+
 PAGINATION: If results returned equals pageSize, there may be more pages. Call again with page+1.
+
+TOTALS: For spend by supplier or by account over a period, use summarise-spend-by-supplier instead of paging bills by hand.
 
 AGGREGATE QUERIES: For "latest invoice", "top N by due date", "total outstanding", "how many overdue" — you MUST either use appropriate orderBy/status/dateFrom filters OR paginate ALL pages before answering. Do NOT answer from partial data.
 
@@ -37,7 +43,7 @@ COMMON MISTAKES:
     invoiceNumbers: z
       .array(z.string())
       .optional()
-      .describe("If provided, invoice line items will also be returned"),
+      .describe("Only these invoice numbers"),
     orderBy: z
       .enum(["UpdatedDateUTC", "DueDate", "Date", "InvoiceNumber"])
       .optional()
@@ -56,23 +62,22 @@ COMMON MISTAKES:
       .describe(
         "ACCREC = sales invoices (accounts receivable), ACCPAY = bills (accounts payable)",
       ),
-    dateFrom: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD format")
+    dateFrom: xeroDateParam
       .optional()
       .describe("Only invoices on or after this date (YYYY-MM-DD)"),
-    dateTo: z
-      .string()
-      .regex(/^\d{4}-\d{2}-\d{2}$/, "Must be YYYY-MM-DD format")
+    dateTo: xeroDateParam
       .optional()
       .describe("Only invoices on or before this date (YYYY-MM-DD)"),
     pageSize: z
       .number()
       .int()
       .min(1)
-      .max(100)
+      .max(1000)
       .optional()
-      .describe("Results per page (default 100, max 100)"),
+      .describe("Results per page (default 100, max 1000)"),
+    dueBefore: xeroDateParam
+      .optional()
+      .describe("Only invoices due before this date (YYYY-MM-DD); with status AUTHORISED and today's date, the overdue ones"),
   },
   async ({
     page,
@@ -85,6 +90,7 @@ COMMON MISTAKES:
     dateFrom,
     dateTo,
     pageSize,
+    dueBefore,
   }) => {
     const response = await listXeroInvoices(
       page,
@@ -97,6 +103,7 @@ COMMON MISTAKES:
       dateFrom,
       dateTo,
       pageSize,
+      dueBefore,
     );
     if (response.error !== null) {
       return {
@@ -111,7 +118,6 @@ COMMON MISTAKES:
     }
 
     const invoices = response.result;
-    const returnLineItems = (invoiceNumbers?.length ?? 0) > 0;
     const effectivePageSize = pageSize ?? 100;
     const invoiceCount = invoices?.length ?? 0;
 
@@ -119,10 +125,7 @@ COMMON MISTAKES:
       content: [
         {
           type: "text" as const,
-          text:
-            invoiceCount === effectivePageSize
-              ? `Found ${invoiceCount} invoices. The number of results equals pageSize (${effectivePageSize}), so there may be more pages.`
-              : `Found ${invoiceCount} invoices:`,
+          text: pageNote(invoiceCount, effectivePageSize, "invoices"),
         },
         ...(invoices?.map((invoice) => ({
           type: "text" as const,
@@ -163,9 +166,7 @@ COMMON MISTAKES:
               : null,
             invoice.hasErrors ? "Has Errors: Yes" : null,
             invoice.isDiscounted ? "Is Discounted: Yes" : null,
-            returnLineItems
-              ? `Line Items: ${invoice.lineItems?.map(formatLineItem)}`
-              : null,
+            formatLineItems(invoice.lineItems),
           ]
             .filter(Boolean)
             .join("\n"),

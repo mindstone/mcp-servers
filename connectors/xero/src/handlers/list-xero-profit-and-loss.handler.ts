@@ -15,6 +15,8 @@ async function fetchProfitAndLoss(
   toDate?: string,
   periods?: number,
   timeframe?: TimeframeType,
+  trackingCategoryID?: string,
+  trackingOptionID?: string,
   standardLayout?: boolean,
   paymentsOnly?: boolean,
 ): Promise<ReportWithRow | null> {
@@ -26,9 +28,9 @@ async function fetchProfitAndLoss(
     toDate,
     periods,
     timeframe,
-    undefined, // trackingCategoryID
-    undefined, // trackingOptionID
+    trackingCategoryID,
     undefined, // trackingCategoryID2
+    trackingOptionID,
     undefined, // trackingOptionID2
     standardLayout,
     paymentsOnly,
@@ -44,18 +46,18 @@ async function fetchProfitAndLoss(
  * @param toDate Optional end date for the report (YYYY-MM-DD)
  * @param periods Optional number of periods for the report
  * @param timeframe Optional timeframe for the report (MONTH, QUARTER, YEAR)
- * @param trackingCategoryID Optional tracking category ID
- * @param trackingOptionID Optional tracking option ID
- * @param trackingCategoryID2 Optional second tracking category ID
- * @param trackingOptionID2 Optional second tracking option ID
+ * @param trackingCategoryID Optional tracking category to split the columns by
+ * @param trackingOptionID Optional tracking option to show alone
  * @param standardLayout Optional boolean to use standard layout
- * @param paymentsOnly Optional boolean to include only accounts with payments
+ * @param paymentsOnly Optional boolean for the cash basis
  */
 export async function listXeroProfitAndLoss(
   fromDate?: string,
   toDate?: string,
   periods?: number,
   timeframe?: TimeframeType,
+  trackingCategoryID?: string,
+  trackingOptionID?: string,
   standardLayout?: boolean,
   paymentsOnly?: boolean,
 ): Promise<XeroClientResponse<ReportWithRow>> {
@@ -65,6 +67,8 @@ export async function listXeroProfitAndLoss(
       toDate,
       periods,
       timeframe,
+      trackingCategoryID,
+      trackingOptionID,
       standardLayout,
       paymentsOnly,
     );

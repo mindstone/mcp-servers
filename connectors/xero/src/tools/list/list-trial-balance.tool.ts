@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { listXeroTrialBalance } from "../../handlers/list-xero-trial-balance.handler.js";
 import { CreateXeroTool } from "../../helpers/create-xero-tool.js";
+import { formatReport } from "../../helpers/format-report.js";
 
 const ListTrialBalanceTool = CreateXeroTool(
   "list-trial-balance",
@@ -27,22 +28,7 @@ const ListTrialBalanceTool = CreateXeroTool(
 
     return {
       content: [
-        {
-          type: "text" as const,
-          text: `Trial Balance Report: ${trialBalanceReport?.reportName || "Unnamed"}`,
-        },
-        {
-          type: "text" as const,
-          text: `Date: ${trialBalanceReport?.reportDate || "Not specified"}`,
-        },
-        {
-          type: "text" as const,
-          text: `Updated At: ${trialBalanceReport?.updatedDateUTC ? trialBalanceReport.updatedDateUTC.toISOString() : "Unknown"}`,
-        },
-        {
-          type: "text" as const,
-          text: JSON.stringify(trialBalanceReport.rows, null, 2),
-        },
+        { type: "text" as const, text: formatReport(trialBalanceReport) },
       ],
     };
   },

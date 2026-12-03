@@ -34,6 +34,8 @@ import ListTrialBalanceTool from "./list-trial-balance.tool.js";
 import ListContactGroupsTool from "./list-contact-groups.tool.js";
 import ListInvoiceAttachmentsTool from "./list-invoice-attachments.tool.js";
 import ListExecutiveSummaryTool from "./list-executive-summary.tool.js";
+import SummariseSalesByCustomerTool from "./summarise-sales-by-customer.tool.js";
+import SummariseSpendBySupplierTool from "./summarise-spend-by-supplier.tool.js";
 
 export const ListTools = [
   ListAccountsTool,
@@ -66,5 +68,7 @@ export const ListTools = [
   ListBankSummaryTool,
   ListBudgetSummaryTool,
   ListExecutiveSummaryTool,
-  ListPurchaseOrdersTool
+  ListPurchaseOrdersTool,
+  SummariseSalesByCustomerTool,
+  SummariseSpendBySupplierTool,
 ];
