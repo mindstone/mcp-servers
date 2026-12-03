@@ -11,12 +11,9 @@ export function registerObservationTools(server: McpServer): void {
   server.registerTool(
     'browser_snapshot',
     {
-      description: `Get the page accessibility tree with interactive element references.
+      description: `Read the page as its interactive elements, each with a ref like @e1 that browser_click, browser_fill and the other interaction tools take.
 
-THIS IS YOUR PRIMARY DISCOVERY TOOL. Always call this before clicking, filling, or interacting with the page.
-
-Returns element refs like @e1, @e2 that you use with browser_click, browser_fill, etc.
-Use the -i flag (default) to see only interactive elements, keeping output focused.`,
+Read before clicking or filling, and again after the page changes, since refs from an older read may point at the wrong element. By default only interactive elements are listed.`,
       inputSchema: {
         full: z.boolean().optional().default(false).describe('If true, show all elements (not just interactive). Default: false.'),
       },

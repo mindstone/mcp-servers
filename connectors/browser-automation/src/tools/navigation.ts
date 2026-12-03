@@ -17,7 +17,7 @@ export function registerNavigationTools(server: McpServer): void {
 
 Only http: and https: URLs are accepted (plus the special about:blank). Other URL schemes (file:, chrome:, chrome-extension:, javascript:, data:, view-source:, about:*) are refused.
 
-IMPORTANT: After navigating, call browser_snapshot to see the page content before interacting.`,
+After navigating, read the page with browser_snapshot before acting on it.`,
       inputSchema: {
         url: z.string().describe('URL to navigate to (http://, https://, or about:blank)'),
       },
@@ -36,7 +36,7 @@ IMPORTANT: After navigating, call browser_snapshot to see the page content befor
         ok: true,
         message: 'Navigated',
         title: wrapUntrusted(titleResult.stdout.trim(), 'browser-automation:page-title'),
-        hint: 'Call browser_snapshot to see page elements before interacting.',
+        hint: 'Read the page with browser_snapshot before acting on it.',
       });
     }),
   );

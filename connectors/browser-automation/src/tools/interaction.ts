@@ -8,9 +8,7 @@ export function registerInteractionTools(server: McpServer): void {
   server.registerTool(
     'browser_click',
     {
-      description: `Click an element. Use @ref from browser_snapshot (preferred) or a CSS selector.
-
-WORKFLOW: browser_snapshot → find @ref → browser_click @ref
+      description: `Click an element, named by its @ref from browser_snapshot (or a CSS selector).
 
 A click can submit a form, send a message, delete something or confirm a payment. Before a click that does any of those, check that the user asked for it.`,
       inputSchema: {
@@ -32,9 +30,7 @@ A click can submit a form, send a message, delete something or confirm a payment
   server.registerTool(
     'browser_fill',
     {
-      description: `Clear a field and fill it with text. Use @ref from browser_snapshot.
-
-WORKFLOW: browser_snapshot → find input @ref → browser_fill`,
+      description: 'Clear a field and fill it with text. Name the field by its @ref from browser_snapshot (or a CSS selector).',
       inputSchema: {
         ref: z.string().describe('Element ref (e.g., "@e3") or CSS selector'),
         value: z.string().describe('Text to fill'),

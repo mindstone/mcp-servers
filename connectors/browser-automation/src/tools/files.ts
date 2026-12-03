@@ -9,9 +9,7 @@ export function registerFileTools(server: McpServer): void {
   server.registerTool(
     'browser_upload',
     {
-      description: `Upload one or more files to a file input on the page. Use @ref from browser_snapshot or a CSS selector for the <input type="file">.
-
-WORKFLOW: browser_snapshot → find file input @ref → browser_upload.
+      description: `Upload one or more files to a file input on the page. Name the <input type="file"> by its @ref from browser_snapshot (or a CSS selector).
 
 When connected to a host that authorizes file reads, its path permission decision applies. Standalone clients require files inside the workspace directory (MCP_WORKSPACE_PATH, or the system temp directory when unset). Only regular files (not directories or devices) are accepted. Validated files are copied into a private staging directory before upload, so the upload cannot be redirected after validation.`,
       _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['file_paths', '*'], base: 'workspaceRealpathOrTmp', expandTilde: true }] } },

@@ -59,10 +59,7 @@ export function registerSessionTools(server: McpServer): void {
   server.registerTool(
     'browser_authenticate',
     {
-      description: `Open a visible browser window so the user can log in manually. The session is saved automatically.
-
-WHEN TO USE: "I need to access LinkedIn", "Log me into WhatsApp", etc.
-Tell the user to close the browser when done logging in, or call browser_close.`,
+      description: `Open a page in a visible browser window, so the person can sign in to a site there. The sign-in is kept in this browser's saved session, which is saved when the browser closes (browser_close).`,
       inputSchema: {
         url: z.string().describe('Website URL to open for login (http://, https://, or about:blank)'),
       },
@@ -80,7 +77,7 @@ Tell the user to close the browser when done logging in, or call browser_close.`
         ok: true,
         url: wrapUntrusted(args.url, 'browser-automation:url'),
         message: `Browser opened in visible mode. The user should log in manually. Their session will be saved automatically when the browser is closed.`,
-        next_step: 'Tell the user to log in and close the browser when done, or call browser_close.',
+        next_step: 'Once the person has signed in, read the page again with browser_snapshot. Call browser_close when the task is done, which saves the session.',
       });
     }),
   );
