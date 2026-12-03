@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-03
+
+### Changed
+
+- Answers finance questions in a few calls: totals by supplier and customer, date and status filters, and reports as plain tables.
+
 ### Added
 
 - `summarise-spend-by-supplier` totals a period's spending by supplier in one call, from bills, card and bank spend and supplier credits, optionally for chosen accounts. A question like "what are my biggest software subscriptions by cost" now takes a few calls instead of reading every bill.
