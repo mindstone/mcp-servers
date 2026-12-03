@@ -6,7 +6,40 @@
  */
 
 import { getApiToken } from './auth.js';
-import { MixmaxError, MIXMAX_API_BASE, REQUEST_TIMEOUT_MS } from './types.js';
+import { MAX_RESPONSE_BYTES, MixmaxError, MIXMAX_API_BASE, REQUEST_TIMEOUT_MS } from './types.js';
+
+function responseTooLarge(): MixmaxError {
+  return new MixmaxError(
+    'Mixmax API response too large',
+    'RESPONSE_TOO_LARGE',
+    'The Mixmax API returned more data than the connector reads at once. Ask for fewer results (a smaller limit) and try again.',
+  );
+}
+
+/** Read a body as text, refusing it once it passes MAX_RESPONSE_BYTES. */
+async function readTextCapped(response: Response): Promise<string> {
+  const declared = Number(response.headers.get('content-length'));
+  if (Number.isFinite(declared) && declared > MAX_RESPONSE_BYTES) {
+    response.body?.cancel().catch(() => undefined);
+    throw responseTooLarge();
+  }
+  if (!response.body) return '';
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let total = 0;
+  let text = '';
+  for (;;) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    total += value.byteLength;
+    if (total > MAX_RESPONSE_BYTES) {
+      reader.cancel().catch(() => undefined);
+      throw responseTooLarge();
+    }
+    text += decoder.decode(value, { stream: true });
+  }
+  return text + decoder.decode();
+}
 
 /**
  * Make an authenticated request to the Mixmax API.
@@ -93,7 +126,7 @@ export async function mixmaxFetch<T>(
   }
 
   // Some endpoints (e.g. POST with 204) may return empty body
-  const text = await response.text();
+  const text = await readTextCapped(response);
   if (!text) return {} as T;
   try {
     return JSON.parse(text) as T;

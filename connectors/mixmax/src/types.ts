@@ -1,6 +1,13 @@
 import { z } from 'zod';
 
 export const REQUEST_TIMEOUT_MS = 30_000;
+
+/**
+ * Largest Mixmax reply body read into memory. Real pages are far smaller; the
+ * cap stops an oversized or malformed reply (from the API or anything posing
+ * as it) from exhausting memory during parsing and validation.
+ */
+export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
 export const MIXMAX_API_BASE = 'https://api.mixmax.com/v1';
 
 export interface BridgeState {
