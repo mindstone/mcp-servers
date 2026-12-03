@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.5.1] - 2026-12-03
+
+### Changed
+
+- Delete and other write tools no longer ask for a separate confirm; Rebel's own permission card decides. Also accepts every association label category and redacts tokens from error replies.
+
 ### Changed
 
 - Tool descriptions no longer tell the assistant to ask before deleting notes or workflows; the tools stay marked destructive so the host decides. Workflow deletion no longer needs a confirm argument. A call that still passes `confirm` keeps working: it is ignored.
