@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+### Changed
+
+- Hardened stored-credential and bridge reads, safer error replies, and write tools left to the host's permission settings.
+
 ### Changed
 
 - Sequence comments now describe how destructive annotations let the host decide when to ask.
