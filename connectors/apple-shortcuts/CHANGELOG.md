@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.2.2] - 2026-12-03
+
+### Changed
+
+- Running a shortcut no longer tells the AI to ask first; the host's permission settings decide. Refreshes the MCP SDK and other lockfile dependencies.
+
 ### Changed
 
 - Tool descriptions no longer tell the assistant to ask before running shortcuts; the tools stay marked destructive so the host decides.
