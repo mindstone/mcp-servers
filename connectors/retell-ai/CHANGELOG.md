@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-03
+
+### Changed
+
+- Write tools no longer tell the AI to ask first; the host's permission settings decide. Refreshes cross-spawn in the lockfile.
+
 ### Changed
 
 - The `create_batch_call` description no longer tells the host to get confirmation first; the call tools stay marked destructive so the host decides when to ask.
