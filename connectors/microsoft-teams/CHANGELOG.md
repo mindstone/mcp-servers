@@ -4,6 +4,12 @@ All notable changes to this connector will be documented in this file.
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-03
+
+### Changed
+
+- Removes reply_to_message, which never worked because Teams chats have no threaded replies; adds optional host renewal coordination through the shared Microsoft library.
+
 ### Added
 
 - Optional host renewal coordination through `MICROSOFT_RENEWAL_COORDINATOR_STATE` (requires the coordinated-renewal shared library release).
