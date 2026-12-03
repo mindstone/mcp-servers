@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.3.2] - 2026-12-03
+
+### Changed
+
+- Write tools no longer ask for a separate confirm; Rebel's own permission card decides. Also refuses oversized replies before reading them and drops error replies unread.
+
 ### Changed
 
 - Tool descriptions no longer tell the assistant to ask before sending email or changing sequences; the tools stay marked destructive so the host decides.
