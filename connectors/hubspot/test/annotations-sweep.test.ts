@@ -42,10 +42,18 @@ describe('HubSpot tool annotation sweep', () => {
     for (const tool of allTools) {
       expect.soft(JSON.stringify({ description: tool.description, inputSchema: tool.inputSchema }), tool.name).not.toMatch(askFirst);
     }
-    for (const name of ['delete_hubspot_note', 'delete_hubspot_workflow']) {
+    for (const name of ['delete_hubspot_note', 'delete_hubspot_workflow', 'upload_hubspot_file', 'import_hubspot_file_from_url']) {
       const tool = allTools.find((tool) => tool.name === name);
       expect(tool, name).toBeDefined();
       expect(tool!.annotations?.destructiveHint, name).toBe(true);
+    }
+  });
+
+  it('marks every tool that is not read-only as destructive', () => {
+    for (const tool of allTools) {
+      if (tool.annotations?.readOnlyHint === false) {
+        expect(tool.annotations?.destructiveHint, tool.name).toBe(true);
+      }
     }
   });
 

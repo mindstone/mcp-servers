@@ -3159,7 +3159,7 @@ export const LOCAL_ONLY_TOOL_NAMES = [
 
 export const AUTH_EXEMPT_TOOL_NAMES = [...LOCAL_ONLY_TOOL_NAMES] as const;
 
-export const DESTRUCTIVE_TOOL_NAME_PATTERN = /^(create|update|delete|remove|send|configure|post|patch|put|enrol|activate|deactivate|attach|import)_/;
+export const DESTRUCTIVE_TOOL_NAME_PATTERN = /^(create|update|delete|remove|send|configure|post|patch|put|enrol|activate|deactivate|attach|import|upload)_/;
 
 export const FORCE_DESTRUCTIVE_TOOL_NAMES = [
   'authenticate_hubspot_account',

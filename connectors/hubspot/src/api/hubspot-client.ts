@@ -387,11 +387,12 @@ export class HubSpotClient {
       } catch {
         // Leave as text for non-JSON error bodies
       }
-      const requestId =
+      const rawRequestId =
         response.headers.get('x-hubspot-correlation-id') ||
         response.headers.get('x-hubspot-request-id') ||
         response.headers.get('x-request-id') ||
         undefined;
+      const requestId = rawRequestId === undefined ? undefined : this.redactAccessToken(rawRequestId);
       const retryAfterSeconds =
         response.status === 429
           ? parseRetryAfterSeconds(readRetryAfterHeader(response.headers))

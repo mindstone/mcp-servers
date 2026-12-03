@@ -50,7 +50,8 @@ const BatchCrmObjectSchema = z.object({
 }).passthrough();
 
 const AssociationLabelSchema = z.object({
-  category: z.enum(['HUBSPOT_DEFINED', 'USER_DEFINED']),
+  // HubSpot also returns INTEGRATOR_DEFINED (and newer categories); accept any so a portal with them still lists labels.
+  category: z.string(),
   typeId: z.number(),
   label: z.string().nullable().optional(),
 }).passthrough();
