@@ -16,6 +16,12 @@ to end the label early.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-03
+
+### Changed
+
+- Write tools no longer tell the AI to ask first; the host's permission settings decide. Refreshes cross-spawn in the lockfile.
+
 ### Changed
 
 - Tool descriptions no longer tell the assistant to ask before changing the remote account; the tools stay marked destructive so the host decides.
