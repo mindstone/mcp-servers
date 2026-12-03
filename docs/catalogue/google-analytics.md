@@ -13,7 +13,7 @@ Google Analytics 4 MCP server for Model Context Protocol hosts. Discover account
 
 | Field | Value |
 |-------|-------|
-| Version | 0.2.1 |
+| Version | 0.3.0 |
 | Auth | OAuth (—) |
 | Tools | 91 (accounts, schema, reporting, admin, admin-writes) |
 | Surface | cloud API |

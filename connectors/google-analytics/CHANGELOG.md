@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.3.0] - 2026-12-03
+
+### Changed
+
+- Writes need no extra setting; the host's permission settings decide. Adds funnel, attribution, annotation, calculated-metric and admin write tools.
+
 ### Changed
 
 - Write tools no longer need GA4_ALLOW_WRITES or a confirm argument; they are marked destructive so the host decides when to ask. The connector now requests the readonly and edit scopes together. A setup that still sets `GA4_ALLOW_WRITES` or passes `confirm` keeps working: both are ignored.

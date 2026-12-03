@@ -3,7 +3,7 @@
   "name": "io.github.mindstone/mcp-server-google-analytics",
   "title": "Google Analytics 4",
   "description": "GA4 MCP server: reporting, schema discovery, admin visibility, and admin writes",
-  "version": "0.2.1",
+  "version": "0.3.0",
   "repository": {
     "url": "https://github.com/mindstone/mcp-servers",
     "source": "github",
@@ -14,7 +14,7 @@
       "registryType": "npm",
       "registryBaseUrl": "https://registry.npmjs.org",
       "identifier": "@mindstone/mcp-server-google-analytics",
-      "version": "0.2.1",
+      "version": "0.3.0",
       "runtimeHint": "npx",
       "transport": {
         "type": "stdio"
