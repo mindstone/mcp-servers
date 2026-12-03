@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
-import { MixmaxError } from './types.js';
+import { MAX_RESPONSE_ARRAY_ELEMENTS, MixmaxError } from './types.js';
 
 const coerceEpochMs = (val: unknown): unknown => {
   if (typeof val !== 'string') return val;
@@ -33,6 +33,28 @@ export const epochMsField = () =>
     });
 
 /**
+ * Count array elements across a parsed JSON value, stopping once past `stopAt`.
+ * Iterative, so deeply nested input cannot overflow the stack.
+ */
+function countArrayElements(value: unknown, stopAt: number): number {
+  let count = 0;
+  const stack: unknown[] = [value];
+  while (stack.length > 0) {
+    const item = stack.pop();
+    if (item === null || typeof item !== 'object') continue;
+    const children = Array.isArray(item) ? item : Object.values(item);
+    if (Array.isArray(item)) {
+      count += item.length;
+      if (count > stopAt) return count;
+    }
+    for (const child of children) {
+      if (child !== null && typeof child === 'object') stack.push(child);
+    }
+  }
+  return count;
+}
+
+/**
  * Validate a Mixmax API response body against a Zod schema. Throws a
  * MixmaxError with an actionable resolution instead of leaking a raw ZodError
  * when the vendor changes a response shape.
@@ -42,6 +64,13 @@ export function parseApiResponse<S extends z.ZodType>(
   data: unknown,
   resource: string,
 ): z.infer<S> {
+  if (countArrayElements(data, MAX_RESPONSE_ARRAY_ELEMENTS) > MAX_RESPONSE_ARRAY_ELEMENTS) {
+    throw new MixmaxError(
+      `Mixmax ${resource} response too large`,
+      'RESPONSE_TOO_LARGE',
+      'The Mixmax API returned more items than the connector reads at once. Ask for fewer results (a smaller limit) and try again.',
+    );
+  }
   const result = schema.safeParse(data);
   if (!result.success) {
     throw new MixmaxError(

@@ -113,11 +113,12 @@ export async function mixmaxFetch<T>(
   }
 
   if (!response.ok) {
-    // Drain the body (frees the connection) but NEVER surface it: vendor error
-    // bodies are attacker-influenceable — they can carry prompt-injection
-    // payloads or echo request data (email bodies, recipients, tokens) straight
-    // into model-visible output. Map to a fixed, safe message instead.
-    await response.text().catch(() => '');
+    // Cancel the body unread (frees the connection without buffering an
+    // unbounded reply) and NEVER surface it: vendor error bodies are
+    // attacker-influenceable — they can carry prompt-injection payloads or echo
+    // request data (email bodies, recipients, tokens) straight into
+    // model-visible output. Map to a fixed, safe message instead.
+    response.body?.cancel().catch(() => undefined);
     throw new MixmaxError(
       `Mixmax API error (${response.status})`,
       'API_ERROR',

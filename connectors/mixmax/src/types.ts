@@ -8,6 +8,14 @@ export const REQUEST_TIMEOUT_MS = 30_000;
  * as it) from exhausting memory during parsing and validation.
  */
 export const MAX_RESPONSE_BYTES = 4 * 1024 * 1024;
+
+/**
+ * Most array elements, summed over the whole reply, that a response may hold
+ * before schema validation. Zod collects one issue per failing element, so a
+ * dense malformed reply under the byte cap could still cost hundreds of MB;
+ * this bounds that. The largest real reply (reports, up to 10,000 buckets) fits.
+ */
+export const MAX_RESPONSE_ARRAY_ELEMENTS = 50_000;
 export const MIXMAX_API_BASE = 'https://api.mixmax.com/v1';
 
 export interface BridgeState {
