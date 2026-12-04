@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.5.14] - 2026-12-04
+
+### Changed
+
+- Markdown written into Google Docs now shows as real headings, lists, bold, links and code instead of raw symbols.
+
 ### Fixed
 
 - Documents created, replaced or added to now show their headings, lists, bold, italic, links and code as real formatting, instead of the markdown symbols they were written with ("## Plan", "**Friday**"). New paragraphs also no longer take on the heading, list or bold style of the paragraph before them; text added to the end of a line keeps that line's style.
