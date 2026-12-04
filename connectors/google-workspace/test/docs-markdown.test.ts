@@ -255,6 +255,144 @@ describe('markdownToDocsRequests', () => {
     expect(mono.map((request) => slice(requests, request.updateTextStyle?.range, 1))).toEqual(['const a = **b**;', 'npm *run*']);
   });
 
+  it('counts ranges in UTF-16 units, so characters outside the basic plane keep styles aligned', () => {
+    const requests = markdownToDocsRequests('😀 **𝄞 notes** and [🎵 tune](https://example.com/t)', { index: 7 });
+
+    expect(insertedText(requests)).toBe('😀 𝄞 notes and 🎵 tune');
+    const styled = requests.filter((request) => request.updateTextStyle?.fields && request.updateTextStyle.fields !== ALL_TEXT_KEYS);
+    expect(styled.map((request) => [request.updateTextStyle?.range?.startIndex, slice(requests, request.updateTextStyle?.range, 7)])).toEqual([
+      [10, '𝄞 notes'],
+      [23, '🎵 tune'],
+    ]);
+  });
+
+  it('makes a link clickable only for web and mail addresses', () => {
+    for (const unsafe of [
+      '[run](javascript:alert(1))',
+      '[run](JavaScript:alert(1))',
+      '[file](file:///etc/passwd)',
+      '[page](data:text/html,hi)',
+      '[app](vbscript:msgbox)',
+      '<javascript:alert(1)>',
+      '<file:///etc/passwd>',
+    ]) {
+      expect(parseInline(unsafe).spans.filter((span) => span.style === 'link')).toEqual([]);
+    }
+    expect(parseInline('[a](HTTPS://example.com) [b](mailto:a@example.com) <https://example.com>').spans.map((span) => span.url)).toEqual([
+      'HTTPS://example.com',
+      'mailto:a@example.com',
+      'https://example.com',
+    ]);
+  });
+
+  it('parses hostile text in time that grows with its length, keeping every character', () => {
+    // Markers that never close, or close only at the far end, once made each opener rescan the
+    // rest of the paragraph, so a long paragraph of them stalled every tool on the server.
+    const n = 40_000;
+    const long = 'a'.repeat(180_000);
+    const openers = '*a '.repeat(3_500);
+    const hostile = {
+      'unclosed stars': '*a '.repeat(n),
+      'unclosed underscores': '_a '.repeat(n),
+      'unclosed double stars': '**a '.repeat(n),
+      'unclosed triple stars': '***a '.repeat(n),
+      'unclosed double tildes': '~~a '.repeat(n),
+      'openers closed once at the end': '*a '.repeat(n) + 'b*',
+      'emphasis that closes and reopens': '*a **b* '.repeat(n / 2),
+      'stars between words': '*a*b'.repeat(n),
+      'unclosed brackets': 'a ' + '['.repeat(3 * n),
+      'unclosed link labels': '[a '.repeat(n),
+      'unclosed image labels': '![a '.repeat(n),
+      'angle brackets': 'a ' + '<'.repeat(3 * n),
+      'unmatched closing parentheses': 'https://example.com/' + ')'.repeat(3 * n),
+      'nested emphasis': '*a '.repeat(n / 2) + 'b' + ' c*'.repeat(n / 2),
+      'a long run of stars': 'a ' + '*'.repeat(3 * n),
+      'a long run of underscores': 'a ' + '_'.repeat(3 * n),
+      'a long run of backticks': 'a ' + '`'.repeat(3 * n),
+      'a long run of tildes': 'a ' + '~'.repeat(3 * n),
+      'openers before a long address': openers + 'https://example.com/' + long,
+      'openers before a long link': openers + '[x](https://example.com/' + long + ')',
+      'openers before a long autolink': openers + '<https://example.com/' + long + '>',
+      'openers before an address ending in stars': openers + 'https://a' + '*'.repeat(long.length),
+      'a heading with a long gap': '# a' + ' '.repeat(3 * n) + 'b',
+      'a heading whose gap ends in a line separator': '# ' + ' '.repeat(60_000) + 'a b',
+      'a bullet whose gap ends in a line separator': '- ' + ' '.repeat(60_000) + 'a b',
+      'a numbered item whose gap ends in a line separator': '1. ' + ' '.repeat(60_000) + 'a b',
+      'a link label of nested links': '[a '.repeat(n) + 'b' + '](https://example.com)'.repeat(n),
+      'unclosed code runs': Array.from({ length: 400 }, (_, k) => '`'.repeat(k + 1) + 'a ').join('') + 'x '.repeat(n),
+    };
+    for (const [name, source] of Object.entries(hostile)) {
+      const started = performance.now();
+      const requests = markdownToDocsRequests(source, { index: 1 });
+      const elapsed = performance.now() - started;
+      expect({ name, fast: elapsed < 3000 }).toEqual({ name, fast: true });
+      // Whatever is or isn't formatted, no letter of the text is lost or invented (a formatted link
+      // shows its label, not its address), and every style stays inside the inserted text.
+      const unmarked = (text: string) => text.replace(/https:\/\/example\.com\/?a*/g, '').replace(/[*_~`[\]<>()#\s]/g, '');
+      const inserted = insertedText(requests);
+      expect({ name, kept: unmarked(inserted) === unmarked(source) }).toEqual({ name, kept: true });
+      for (const request of requests) {
+        const range = request.updateTextStyle?.range ?? request.updateParagraphStyle?.range;
+        if (!range) continue;
+        expect({ name, inside: range.startIndex! >= 1 && range.endIndex! <= 1 + inserted.length }).toEqual({ name, inside: true });
+      }
+    }
+  }, 60_000);
+
+  it('keeps markup nested past a sane depth as text, rather than running out of stack', () => {
+    const deep = '['.repeat(4_000) + 'x' + '](https://a)'.repeat(4_000);
+    const stars = '*a '.repeat(4_000) + 'x' + ' a*'.repeat(4_000);
+    for (const source of [deep, stars, `${deep}\n\`\`\`\n${'x'.repeat(100_000)}\n\`\`\``]) {
+      const requests = markdownToDocsRequests(source, { index: 1 });
+      expect(insertedText(requests)).toContain('x');
+    }
+  });
+
+  it('writes the rest of the text exactly as it stands once its formatting work is used up', () => {
+    const source = 'Ship **this** and _that_, then `run` it.';
+    expect(parseInline(source, { steps: 0 })).toEqual({ text: source, spans: [] });
+    const unmarked = (text: string) => text.replace(/[*_`\s]/g, '');
+    for (let steps = 0; steps < 200; steps++) {
+      const { text, spans } = parseInline(source, { steps });
+      // However far formatting got, no character is lost or invented, and each style covers
+      // exactly the words its markers surrounded.
+      expect(unmarked(text)).toBe(unmarked(source));
+      for (const span of spans) {
+        expect({ steps, styled: text.slice(span.start, span.end) }).toEqual({ steps, styled: { bold: 'this', italic: 'that', code: 'run' }[span.style as string] });
+      }
+    }
+    expect(parseInline(source).text).toBe('Ship this and that, then run it.');
+  });
+
+  it('formats up to where the work ran out and writes the rest exactly as written', () => {
+    const source = '😀 **𝄞 bold** see [the brief](https://example.com/b) and _that_.';
+    const bold = { start: 3, end: 10, style: 'bold' };
+    const link = { start: 15, end: 24, style: 'link', url: 'https://example.com/b' };
+    const stages = [
+      { text: source, spans: [] },
+      { text: '😀 𝄞 bold see [the brief](https://example.com/b) and _that_.', spans: [bold] },
+      { text: '😀 𝄞 bold see the brief and _that_.', spans: [bold, link] },
+      { text: '😀 𝄞 bold see the brief and that.', spans: [bold, link, { start: 29, end: 33, style: 'italic' }] },
+    ];
+    const seen = new Set<number>();
+    for (let steps = 0; steps < 400; steps++) {
+      const result = parseInline(source, { steps });
+      const stage = stages.findIndex((expected) => JSON.stringify(expected) === JSON.stringify(result));
+      expect({ steps, stage: stage >= 0 }).toEqual({ steps, stage: true });
+      seen.add(stage);
+    }
+    expect([...seen].sort()).toEqual([0, 1, 2, 3]);
+  });
+
+  it('still formats ordinary text that has a few markers that never close', () => {
+    const prose = 'Set the _id and _rev fields, then *note the result. ';
+    for (const source of [`${prose.repeat(100)}Finally **save** it.`, `${prose.repeat(2_000)}Finally **save** it.`, `${'_id '.repeat(2_000)}Finally **save** it.`]) {
+      const { text, spans } = parseInline(source);
+      const bold = spans.filter((span) => span.style === 'bold');
+      expect(bold.map((span) => text.slice(span.start, span.end))).toEqual(['save']);
+    }
+  });
+
   it('writes nothing for text with nothing to write', () => {
     expect(markdownToDocsRequests('```\n```', { index: 1 })).toEqual([]);
   });

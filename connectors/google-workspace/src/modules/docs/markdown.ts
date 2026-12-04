@@ -12,6 +12,7 @@
  */
 import type { docs_v1 } from 'googleapis';
 import { ALL_TEXT_KEYS, normalizeInsertText } from './tabs.js';
+import logger from '../../utils/logger.js';
 
 const MONOSPACE_FONT = 'Courier New';
 const LINK_COLOR = { color: { rgbColor: { red: 0.0667, green: 0.3333, blue: 0.8 } } };
@@ -55,13 +56,34 @@ export interface MarkdownInsertOptions {
   continuesParagraph?: boolean;
 }
 
-const HEADING_RE = /^ {0,3}(#{1,6})[ \t]+(.*?)(?:[ \t]+#+)?[ \t]*$/;
+// The blanks after a heading or list marker are matched once, never given back: a line whose
+// rest can't match (it holds a line separator) then fails at once rather than after retrying
+// every split of a long run of blanks.
+const HEADING_RE = /^ {0,3}(#{1,6})(?=([ \t]+))\2(.*)$/;
 const EMPTY_HEADING_RE = /^ {0,3}(#{1,6})[ \t]*$/;
 const RULE_RE = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
-const BULLET_RE = /^([ \t]*)[-*+][ \t]+(.*)$/;
-const NUMBER_RE = /^([ \t]*)\d{1,9}[.)][ \t]+(.*)$/;
+const BULLET_RE = /^([ \t]*)[-*+](?=([ \t]+))\2(.*)$/;
+const NUMBER_RE = /^([ \t]*)\d{1,9}[.)](?=([ \t]+))\2(.*)$/;
 const QUOTE_RE = /^ {0,3}>[ \t]?(.*)$/;
 const FENCE_RE = /^ {0,3}(`{3,}|~{3,})/;
+
+/**
+ * A heading's text without its optional closing hashes ("## Plan ##") and trailing blanks. Done
+ * by index rather than a regular expression, which would recheck a long run of blanks from each
+ * of its characters.
+ */
+function headingText(rest: string): string {
+  const isBlank = (k: number) => rest[k] === ' ' || rest[k] === '\t';
+  let end = rest.length;
+  while (end > 0 && isBlank(end - 1)) end -= 1;
+  let hashes = end;
+  while (hashes > 0 && rest[hashes - 1] === '#') hashes -= 1;
+  if (hashes < end && hashes > 0 && isBlank(hashes - 1)) {
+    end = hashes;
+    while (end > 0 && isBlank(end - 1)) end -= 1;
+  }
+  return rest.slice(0, end);
+}
 
 function indentWidth(indent: string): number {
   let width = 0;
@@ -74,7 +96,87 @@ function isWordChar(ch: string | undefined): boolean {
 }
 
 function isSpace(ch: string | undefined): boolean {
-  return ch === undefined || /\s/.test(ch);
+  if (ch === undefined) return true;
+  const code = ch.charCodeAt(0);
+  // Most characters are plain ASCII, checked here without a regex: space, tab and line ends.
+  if (code < 0x80) return code === 0x20 || (code >= 0x09 && code <= 0x0d);
+  return /\s/.test(ch);
+}
+
+/**
+ * The scanning one document may do, shared by every forward search and nested parse in it: a
+ * backstop for text built to defeat what `Line` remembers. Past it, the rest of the text is
+ * written as it stands, markers included, as it was before markdown was formatted.
+ */
+interface Scan {
+  steps: number;
+}
+
+const SCAN_STEPS_PER_CHAR = 64;
+const SCAN_STEPS_BASE = 2_000_000;
+
+/** How deep emphasis and links may nest inside each other; deeper markers stay as text. */
+const MAX_NESTING = 16;
+
+function newScan(length: number): Scan {
+  return { steps: SCAN_STEPS_PER_CHAR * length + SCAN_STEPS_BASE };
+}
+
+/** Spend `cost` steps; false once the document's scanning is used up. */
+function spend(scan: Scan, cost: number): boolean {
+  const before = scan.steps;
+  scan.steps -= cost;
+  if (before >= 0 && scan.steps < 0) {
+    logger.warn('Docs markdown: the text used up its formatting work; the rest is written as plain text');
+  }
+  return scan.steps >= 0;
+}
+
+interface LinkMatch {
+  label: string;
+  url: string;
+  end: number;
+}
+
+/**
+ * One piece of inline text being parsed, and what its searches have learned about it. Finding
+ * where a marker closes means looking ahead, and text full of markers that never close would
+ * otherwise send each of them through the rest of the paragraph again. So a search records what
+ * it found for the ones after it: where each construct ends, which link brackets and emphasis
+ * runs never close, and from where no code span of a given length can close.
+ */
+interface Line {
+  source: string;
+  scan: Scan;
+  depth: number;
+  /** End (exclusive) of the construct starting at each position looked at; -1 for none, 0 not yet looked at. */
+  constructs: Int32Array;
+  /** The link starting at each "[" looked at; null for none. */
+  links: Map<number, LinkMatch | null>;
+  /** 1 at each character of an emphasis run that no closer after it can close. */
+  unclosed: Uint8Array;
+  /** End (exclusive) of the marker run at each position counted so far; 0 where not yet counted. */
+  runEnds: Int32Array;
+  /** For each backtick run length, the position from which no run of that length closes. */
+  codeUnclosedFrom: Map<number, number>;
+  /** The runs a closer search has opened and not yet closed, kept between searches to save allocating. */
+  open: { count: number[]; at: number[]; end: number[]; touched: boolean[] };
+}
+
+/**
+ * End (exclusive) of the run of the character at `i` ("***", "``"). Each position is counted
+ * once, so asking from every character of a long run costs no more than the run itself.
+ */
+function runEnd(line: Line, i: number): number {
+  const { source, runEnds } = line;
+  if (runEnds[i] > i) return runEnds[i];
+  const ch = source[i];
+  let end = i;
+  while (source[end] === ch && !(runEnds[end] > end)) end += 1;
+  if (source[end] === ch) end = runEnds[end];
+  spend(line.scan, end - i);
+  runEnds.fill(end, i, end);
+  return end;
 }
 
 /** An underscore next to one of these is part of a name or path, not emphasis. */
@@ -87,37 +189,69 @@ function bindsUnderscore(ch: string | undefined): boolean {
  * underscores, stars and backslashes are part of the address, not markdown. Closing punctuation
  * and markers at its end belong to the sentence around it ("see https://example.com/a.").
  */
-const LITERAL_TOKEN_RE = /^(?:[a-z][a-z0-9+.-]*:\/\/|www\.|[a-z]:\\|\\\\[^\s\\])[^\s<>"]*/i;
+const LITERAL_TOKEN_RE = /(?:[a-z][a-z0-9+.-]*:\/\/|www\.|[a-z]:\\|\\\\[^\s\\])[^\s<>"]*/iy;
+const TOKEN_TRAILING = new Set("*~.,;:!?'".split(''));
 const TOKEN_BOUNDARY_RE = /[\s("'[<*_~]/;
 
 /** End (exclusive) of the literal token starting at `start`, or -1 when none starts there. */
-function literalTokenEnd(source: string, start: number): number {
+function literalTokenEnd(line: Line, start: number): number {
+  const { source } = line;
   if (start > 0 && !TOKEN_BOUNDARY_RE.test(source[start - 1])) return -1;
-  const match = LITERAL_TOKEN_RE.exec(source.slice(start));
+  LITERAL_TOKEN_RE.lastIndex = start;
+  const match = LITERAL_TOKEN_RE.exec(source);
   if (!match) return -1;
-  let token = match[0].replace(/[*~.,;:!?']+$/, '');
+  spend(line.scan, match[0].length);
+  // Counted once and trimmed by index: a token can be as long as the paragraph.
+  let end = start + match[0].length;
+  while (end > start && TOKEN_TRAILING.has(source[end - 1])) end -= 1;
+  let opens = 0;
+  let closes = 0;
+  for (let k = start; k < end; k++) {
+    if (source[k] === '(') opens += 1;
+    else if (source[k] === ')') closes += 1;
+  }
   // A closing bracket the token never opened closes the sentence's bracket, not the token.
-  while (token.endsWith(')') && token.split('(').length < token.split(')').length) token = token.slice(0, -1);
-  return token.length > 0 ? start + token.length : -1;
+  while (end > start && source[end - 1] === ')' && opens < closes) {
+    end -= 1;
+    closes -= 1;
+  }
+  return end > start ? end : -1;
+}
+
+const AUTOLINK_RE = /<((?:https?|mailto):[^\s<>]+)>/y;
+
+/** The `<address>` autolink starting at `start`, if there is one. */
+function autolinkAt(line: Line, start: number): RegExpExecArray | null {
+  AUTOLINK_RE.lastIndex = start;
+  const match = AUTOLINK_RE.exec(line.source);
+  if (match) spend(line.scan, match[0].length);
+  return match;
 }
 
 /**
  * End (exclusive) of the inline construct starting at `start` whose own characters are not
  * markdown around it (code, links, images, autolinks, addresses), or -1 when none starts there.
  */
-function constructEnd(source: string, start: number): number {
-  const ch = source[start];
-  if (ch === '`') return findCodeClose(source, start);
-  if (ch === '[') return matchLink(source, start)?.end ?? -1;
-  if (ch === '!' && source[start + 1] === '[') return matchLink(source, start + 1)?.end ?? -1;
-  if (ch === '<') {
-    const auto = AUTOLINK_RE.exec(source.slice(start));
-    if (auto) return start + auto[0].length;
-  }
-  return literalTokenEnd(source, start);
+function constructEnd(line: Line, start: number): number {
+  const known = line.constructs[start];
+  if (known !== 0) return known;
+  const end = findConstructEnd(line, start);
+  line.constructs[start] = end;
+  return end;
 }
 
-const AUTOLINK_RE = /^<((?:https?|mailto):[^\s<>]+)>/;
+function findConstructEnd(line: Line, start: number): number {
+  const { source } = line;
+  const ch = source[start];
+  if (ch === '`') return findCodeClose(line, start);
+  if (ch === '[') return matchLink(line, start)?.end ?? -1;
+  if (ch === '!' && source[start + 1] === '[') return matchLink(line, start + 1)?.end ?? -1;
+  if (ch === '<') {
+    const auto = autolinkAt(line, start);
+    if (auto) return start + auto[0].length;
+  }
+  return literalTokenEnd(line, start);
+}
 
 const ESCAPABLE = new Set('\\`*_{}[]()#+-.!|~>'.split(''));
 
@@ -127,18 +261,25 @@ const ESCAPABLE = new Set('\\`*_{}[]()#+-.!|~>'.split(''));
  * a run that closes more than they opened ends ours ("**a *b***"). A closer must follow a
  * non-space character; an underscore run must not touch a letter, digit or path separator on its
  * outer side, so snake_case_names and /tmp/_archive_/ stay as they are.
+ *
+ * When the search reaches the end without closing, a run it opened that nothing ever closed
+ * can't be closed by a search from any of its characters either, so those runs are recorded in
+ * `line.unclosed`.
  */
-function findCloser(source: string, delim: string, from: number): number {
+function findCloser(line: Line, delim: string, from: number): number {
+  const { source, scan } = line;
   const ch = delim[0];
-  const open: number[] = [];
+  const open = line.open;
+  let depth = 0;
   let i = from;
   while (i < source.length) {
+    if (!spend(scan, 1)) return -1;
     const c = source[i];
     if (c === '\\') {
       i += 2;
       continue;
     }
-    const construct = constructEnd(source, i);
+    const construct = constructEnd(line, i);
     if (construct !== -1) {
       i = construct;
       continue;
@@ -147,57 +288,87 @@ function findCloser(source: string, delim: string, from: number): number {
       i += 1;
       continue;
     }
-    let run = 0;
-    while (source[i + run] === ch) run += 1;
+    const end = runEnd(line, i);
+    const run = end - i;
     const before = source[i - 1];
     const after = source[i + run];
     const canClose = i > from && !isSpace(before) && !(ch === '_' && bindsUnderscore(after));
     const canOpen = !isSpace(after) && !(ch === '_' && i > from && bindsUnderscore(before));
     let left = run;
     if (canClose) {
-      while (left > 0 && open.length > 0) {
-        const top = open.pop() as number;
-        if (top > left) {
-          open.push(top - left);
+      while (left > 0 && depth > 0) {
+        const top = depth - 1;
+        open.touched[top] = true;
+        if (open.count[top] > left) {
+          open.count[top] -= left;
           left = 0;
         } else {
-          left -= top;
+          left -= open.count[top];
+          depth -= 1;
         }
       }
       // A run with markers to spare closes ours and leaves the rest as text ("**bold***"),
       // unless it could open emphasis of its own.
-      if (open.length === 0 && (left === delim.length || (left > delim.length && !canOpen))) return i + run - left;
+      if (depth === 0 && (left === delim.length || (left > delim.length && !canOpen))) return i + run - left;
     }
-    if (left > 0 && canOpen) open.push(left);
-    i += run;
+    if (left > 0 && canOpen) {
+      open.count[depth] = left;
+      open.at[depth] = i;
+      open.end[depth] = end;
+      open.touched[depth] = false;
+      depth += 1;
+    }
+    i = end;
+  }
+  // A search from anywhere in such a run would pair off the same runs after it and run out the
+  // same way.
+  for (let k = 0; k < depth; k++) {
+    if (!open.touched[k] && !line.unclosed[open.at[k]]) line.unclosed.fill(1, open.at[k], open.end[k]);
   }
   return -1;
 }
 
 /** End (exclusive) of the inline code span opening at `start`, or -1 when it never closes. */
-function findCodeClose(source: string, start: number): number {
-  let run = 0;
-  while (source[start + run] === '`') run += 1;
+function findCodeClose(line: Line, start: number): number {
+  const { source, scan } = line;
+  const run = runEnd(line, start) - start;
+  // No closing run of this length after an earlier opener means none after this one either.
+  const unclosedFrom = line.codeUnclosedFrom.get(run);
+  if (unclosedFrom !== undefined && start >= unclosedFrom) return -1;
   const fence = '`'.repeat(run);
   let i = start + run;
   while (i < source.length) {
     const at = source.indexOf(fence, i);
-    if (at === -1) return -1;
-    let len = 0;
-    while (source[at + len] === '`') len += 1;
+    if (at === -1) break;
+    if (!spend(scan, at - i + 1)) return -1;
+    const len = runEnd(line, at) - at;
     if (len === run) return at + run;
     i = at + len;
   }
+  spend(scan, source.length - i + 1);
+  line.codeUnclosedFrom.set(run, Math.min(start, unclosedFrom ?? start));
   return -1;
 }
 
 /** Strip inline markdown from one paragraph's text, recording the styles it asked for. */
-export function parseInline(source: string): Inline {
+export function parseInline(source: string, scan: Scan = newScan(source.length), depth = 0): Inline {
+  const line: Line = {
+    source,
+    scan,
+    depth,
+    constructs: new Int32Array(source.length),
+    links: new Map(),
+    unclosed: new Uint8Array(source.length),
+    runEnds: new Int32Array(source.length),
+    codeUnclosedFrom: new Map(),
+    open: { count: [], at: [], end: [], touched: [] },
+  };
   let text = '';
   const spans: Span[] = [];
 
   const appendNested = (inner: Inline, style: InlineStyle, url?: string) => {
     const start = text.length;
+    spend(scan, inner.spans.length);
     for (const span of inner.spans) {
       spans.push({ ...span, start: span.start + start, end: span.end + start });
     }
@@ -205,11 +376,16 @@ export function parseInline(source: string): Inline {
     if (text.length > start) spans.push({ start, end: text.length, style, ...(url ? { url } : {}) });
   };
 
+  const nests = depth < MAX_NESTING;
   let i = 0;
   while (i < source.length) {
+    if (!spend(scan, 1)) {
+      text += source.slice(i);
+      break;
+    }
     const ch = source[i];
 
-    const literal = literalTokenEnd(source, i);
+    const literal = literalTokenEnd(line, i);
     if (literal !== -1) {
       text += source.slice(i, literal);
       i = literal;
@@ -223,10 +399,9 @@ export function parseInline(source: string): Inline {
     }
 
     if (ch === '`') {
-      const close = findCodeClose(source, i);
+      const close = findCodeClose(line, i);
       if (close !== -1) {
-        let run = 0;
-        while (source[i + run] === '`') run += 1;
+        const run = runEnd(line, i) - i;
         let inner = source.slice(i + run, close - run);
         if (inner.length > 2 && inner.startsWith(' ') && inner.endsWith(' ')) inner = inner.slice(1, -1);
         appendNested({ text: inner, spans: [] }, 'code');
@@ -237,7 +412,7 @@ export function parseInline(source: string): Inline {
 
     if (ch === '!' && source[i + 1] === '[') {
       // An image can't be placed from here, so it stays as the markdown it was written as.
-      const image = matchLink(source, i + 1);
+      const image = matchLink(line, i + 1);
       if (image) {
         text += source.slice(i, image.end);
         i = image.end;
@@ -245,19 +420,20 @@ export function parseInline(source: string): Inline {
       }
     }
 
-    if (ch === '[') {
-      const link = matchLink(source, i);
+    if (ch === '[' && nests) {
+      const link = matchLink(line, i);
       // Google refuses a link it can't open, and one refused request fails the whole write, so
       // anything but a web or mail address stays as the text it was written as.
       if (link && /^(?:https?:\/\/|mailto:)/i.test(link.url)) {
-        appendNested(parseInline(link.label), 'link', link.url);
+        spend(scan, link.label.length);
+        appendNested(parseInline(link.label, scan, depth + 1), 'link', link.url);
         i = link.end;
         continue;
       }
     }
 
     if (ch === '<') {
-      const auto = AUTOLINK_RE.exec(source.slice(i));
+      const auto = autolinkAt(line, i);
       if (auto) {
         appendNested({ text: auto[1].replace(/^mailto:/, ''), spans: [] }, 'link', auto[1]);
         i += auto[0].length;
@@ -265,10 +441,18 @@ export function parseInline(source: string): Inline {
       }
     }
 
-    if (ch === '*' || ch === '_' || ch === '~') {
-      const emphasis = matchEmphasis(source, i);
+    if ((ch === '*' || ch === '_' || ch === '~') && line.unclosed[i]) {
+      const end = runEnd(line, i);
+      text += source.slice(i, end);
+      i = end;
+      continue;
+    }
+
+    if ((ch === '*' || ch === '_' || ch === '~') && nests) {
+      const emphasis = matchEmphasis(line, i);
       if (emphasis) {
-        const inner = parseInline(source.slice(emphasis.innerStart, emphasis.innerEnd));
+        spend(scan, emphasis.innerEnd - emphasis.innerStart);
+        const inner = parseInline(source.slice(emphasis.innerStart, emphasis.innerEnd), scan, depth + 1);
         if (emphasis.styles.length === 2) {
           const start = text.length;
           appendNested(inner, emphasis.styles[0]);
@@ -288,33 +472,55 @@ export function parseInline(source: string): Inline {
   return { text, spans };
 }
 
-function matchLink(source: string, start: number): { label: string; url: string; end: number } | null {
-  let depth = 0;
+const LINK_DESTINATION_RE = /\(\s*<?([^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/y;
+
+/**
+ * The link (or image) whose label opens at `start`. A label that reaches the end of the text
+ * without closing leaves every bracket still open inside it unclosed too, so those are recorded
+ * as having no link.
+ */
+function matchLink(line: Line, start: number): LinkMatch | null {
+  const known = line.links.get(start);
+  if (known !== undefined) return known;
+  const { source, scan } = line;
+  const opens: number[] = [];
   let i = start;
   for (; i < source.length; i++) {
+    if (!spend(scan, 1)) return null;
     if (source[i] === '\\') {
       i += 1;
       continue;
     }
-    if (source[i] === '[') depth += 1;
+    if (source[i] === '[') opens.push(i);
     if (source[i] === ']') {
-      depth -= 1;
-      if (depth === 0) break;
+      opens.pop();
+      if (opens.length === 0) break;
     }
   }
-  if (i >= source.length || source[i + 1] !== '(') return null;
-  const rest = /^\(\s*<?([^\s()<>]+(?:\([^\s()]*\)[^\s()<>]*)*)>?(?:\s+"[^"]*")?\s*\)/.exec(source.slice(i + 1));
-  if (!rest) return null;
-  return { label: source.slice(start + 1, i), url: rest[1], end: i + 1 + rest[0].length };
+  if (i >= source.length) {
+    for (const at of opens) line.links.set(at, null);
+    return null;
+  }
+  let link: LinkMatch | null = null;
+  if (source[i + 1] === '(') {
+    LINK_DESTINATION_RE.lastIndex = i + 1;
+    const rest = LINK_DESTINATION_RE.exec(source);
+    if (rest) {
+      spend(scan, rest[0].length);
+      link = { label: source.slice(start + 1, i), url: rest[1], end: i + 1 + rest[0].length };
+    }
+  }
+  line.links.set(start, link);
+  return link;
 }
 
 function matchEmphasis(
-  source: string,
+  line: Line,
   start: number
 ): { innerStart: number; innerEnd: number; end: number; styles: InlineStyle[] } | null {
+  const { source } = line;
   const ch = source[start];
-  let run = 0;
-  while (source[start + run] === ch) run += 1;
+  const run = runEnd(line, start) - start;
 
   if (ch === '_' && bindsUnderscore(source[start - 1])) return null;
 
@@ -331,7 +537,7 @@ function matchEmphasis(
     if (delim.length > run) continue;
     const innerStart = start + delim.length;
     if (isSpace(source[innerStart])) continue;
-    const close = findCloser(source, delim, innerStart);
+    const close = findCloser(line, delim, innerStart);
     if (close === -1) continue;
     return { innerStart, innerEnd: close, end: close + delim.length, styles };
   }
@@ -339,7 +545,7 @@ function matchEmphasis(
 }
 
 /** Split markdown into paragraphs, one per line, with block markers removed. */
-export function parseBlocks(markdown: string): Paragraph[] {
+export function parseBlocks(markdown: string, scan: Scan = newScan(markdown.length)): Paragraph[] {
   const lines = markdown.replace(/\r\n?/g, '\n').split('\n');
   const paragraphs: Paragraph[] = [];
   let fence: string | null = null;
@@ -370,7 +576,7 @@ export function parseBlocks(markdown: string): Paragraph[] {
       while (listIndents.length > 0 && width < listIndents[listIndents.length - 1]) listIndents.pop();
       if (listIndents.length === 0 || width > listIndents[listIndents.length - 1]) listIndents.push(width);
       const kind: ListKind = BULLET_RE.test(line) ? 'bullet' : 'number';
-      paragraphs.push({ ...parseInline(list[2]), list: { kind, level: listIndents.length - 1 } });
+      paragraphs.push({ ...parseInline(list[3], scan), list: { kind, level: listIndents.length - 1 } });
       continue;
     }
     listIndents = [];
@@ -382,7 +588,7 @@ export function parseBlocks(markdown: string): Paragraph[] {
 
     const heading = HEADING_RE.exec(line);
     if (heading) {
-      paragraphs.push({ ...parseInline(heading[2]), heading: heading[1].length });
+      paragraphs.push({ ...parseInline(headingText(heading[3]), scan), heading: heading[1].length });
       continue;
     }
     const emptyHeading = EMPTY_HEADING_RE.exec(line);
@@ -393,11 +599,11 @@ export function parseBlocks(markdown: string): Paragraph[] {
 
     const quote = QUOTE_RE.exec(line);
     if (quote) {
-      paragraphs.push({ ...parseInline(quote[1]), quote: true });
+      paragraphs.push({ ...parseInline(quote[1], scan), quote: true });
       continue;
     }
 
-    paragraphs.push(parseInline(line));
+    paragraphs.push(parseInline(line, scan));
   }
 
   return paragraphs;
