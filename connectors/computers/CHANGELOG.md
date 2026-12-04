@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.3.1] - 2026-12-04
+
+### Changed
+
+- Setup installs or upgrades the pinned browser and keeps sign-ins; browser commands ask for setup when the browser is out of date
+
 ### Changed
 
 - Setup installs agent-browser 0.43.0 from its Linux platform package and replaces a different installed version while preserving browser profiles and sessions.
