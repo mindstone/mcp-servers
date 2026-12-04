@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.1] - 2026-12-04
+
+### Changed
+
+- Pins agent-browser 0.43.0 and keeps snapshot field labels out of command arguments
+
 ### Added
 
 - Page snapshots include field labels, input types and autocomplete hints, so hosts can mask sensitive approval previews without reading field values.
