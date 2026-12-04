@@ -11,6 +11,11 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Added
+
+- Page snapshots include field labels, input types and autocomplete hints, so hosts can mask sensitive approval previews without reading field values.
+  A field whose details can't be looked up (it changed as the page re-rendered) is left out of that list rather than failing the snapshot.
+
 ## [0.4.0] - 2026-11-29
 
 ### Changed

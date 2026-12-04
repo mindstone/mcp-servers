@@ -6,7 +6,7 @@ import { createRequire } from 'node:module';
 import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { Computers, type JobStatus, type Located, quoteArgs } from './computers.js';
+import { BROWSER_VERSION_GUARD, Computers, type JobStatus, type Located, quoteArgs } from './computers.js';
 import { ConnectorError } from './types.js';
 import { wrapUntrusted } from './untrusted-content.js';
 import type { ProviderId } from './provider.js';
@@ -272,7 +272,7 @@ HOW:
 - Keep snapshots small: on big sites always scope them. "-s" "main" (one part of the page), "-d 4" (depth), "-i" (interactive elements only) and "-c" (compact) combine, e.g. ["snapshot", "-i", "-c", "-s", "main"]; ["get", "text", "main"] is often all you need.
 - Cookie or consent banners: snapshot -i and click its accept or reject button. If a click says the element is covered, or the banner's buttons don't appear, the banner is usually inside a frame: ["frame", "iframe[title*='consent' i]"], snapshot -i, click, then ["frame", "main"].
 - Take a fresh snapshot after anything that changes the page; refs change.
-- The browser is installed by setup: if it says agent-browser is missing, call computer_setup.
+- The browser is installed and upgraded by setup: if it says the browser is missing or out of date, call computer_setup.
 - ${JOB_HELP}
 
 RETURNS: the command's output (page text, snapshot, or a result line), or an image for screenshot.`,
@@ -287,7 +287,7 @@ RETURNS: the command's output (page text, snapshot, or a result line), or an ima
       const screenshot = args[0] === 'screenshot';
       const shot = `/tmp/computer-shot-${Date.now()}.png`;
       const where = BROWSER_ACTIONS.has(args[0]) ? ' && echo "Now at: $(agent-browser get url) | $(agent-browser get title)"' : '';
-      const command = `agent-browser ${quoteArgs(screenshot ? ['screenshot', shot, ...args.slice(1)] : args)}${where}`;
+      const command = `${BROWSER_VERSION_GUARD} && agent-browser ${quoteArgs(screenshot ? ['screenshot', shot, ...args.slice(1)] : args)}${where}`;
       const status = await waitCancellable(computers, located, computers.begin(located, command, 300, undefined, 'browser'), extra);
       if (screenshot && status.state === 'finished' && status.exit_code === 0) {
         const image = await located.provider.download(located.computer, shot);

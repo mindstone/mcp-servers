@@ -35,6 +35,7 @@ interface ParsedToolResult {
   error?: string;
   code?: string;
   snapshot?: string;
+  fields?: string;
   url?: string;
   title?: string;
   text?: string;
@@ -98,6 +99,52 @@ describe('Observation tools — untrusted-content envelopes', () => {
     expect(parsed.snapshot).toMatch(ENVELOPE_CLOSE);
     expect(parsed.snapshot).toContain('browser-automation:snapshot');
     expect(parsed.snapshot).toContain('Example Domain');
+  });
+
+  it('browser_snapshot includes fenced field kinds without reading values', async () => {
+    const { execFile } = await import('node:child_process');
+    const exec = execFile as unknown as ReturnType<typeof vi.fn>;
+    exec.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+      if (args[0] === 'snapshot') callback(null, '- textbox "Your word" [ref=e1]\n- textbox "Code" [ref=e2]', '');
+      else callback(null, JSON.stringify(['password', null, 'text', 'one-time-code'].map(value => ({ success: true, result: { value } }))), '');
+    });
+    testClient = await createTestClient();
+    const parsed = parseResult(await testClient.client.callTool({ name: 'browser_snapshot', arguments: {} }));
+    expect(parsed.ok).toBe(true);
+    expect(parsed.fields).toContain('browser-automation:fields');
+    expect(parsed.fields).toContain('password');
+    expect(parsed.fields).toContain('one-time-code');
+    const batch = exec.mock.calls.find(call => call[1][0] === 'batch')?.[1];
+    expect(batch).toContain('get attr @e1 type');
+    expect(batch.join(' ')).not.toContain('get value');
+  });
+
+  it('browser_snapshot keeps the read and leaves out a field whose lookup failed', async () => {
+    const { execFile } = await import('node:child_process');
+    const exec = execFile as unknown as ReturnType<typeof vi.fn>;
+    exec.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+      if (args[0] === 'snapshot') callback(null, '- textbox "Gone" [ref=e1]\n- textbox "Name" [ref=e2]', '');
+      else callback(null, JSON.stringify([
+        { success: false, error: 'Unknown ref: @e1', result: null }, { success: true, result: { value: null } },
+        { success: true, result: { value: 'text' } }, { success: true, result: { value: 'name' } },
+      ]), '');
+    });
+    testClient = await createTestClient();
+    const parsed = parseResult(await testClient.client.callTool({ name: 'browser_snapshot', arguments: {} }));
+    expect(parsed.ok).toBe(true);
+    expect(parsed.fields).toContain('@e2');
+    expect(parsed.fields).not.toContain('@e1');
+  });
+
+  it('browser_snapshot reports unreadable field metadata output', async () => {
+    const { execFile } = await import('node:child_process');
+    const exec = execFile as unknown as ReturnType<typeof vi.fn>;
+    exec.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+      callback(null, args[0] === 'snapshot' ? '- textbox "Word" [ref=e1]' : '[{"success":false,"error":"stale ref"}]', '');
+    });
+    testClient = await createTestClient();
+    const parsed = parseResult(await testClient.client.callTool({ name: 'browser_snapshot', arguments: {} }));
+    expect(parsed.ok).toBe(false);
   });
 
   it('browser_snapshot escapes embedded close-tag breakouts', async () => {

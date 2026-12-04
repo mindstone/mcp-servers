@@ -32,6 +32,7 @@ const OPTION_SHAPED = /^--?[a-zA-Z][\w-]*(=[\s\S]*)?$/;
 // The options this connector itself passes, by command.
 const OWN_OPTIONS: Record<string, string[]> = {
   snapshot: ['-i'],
+  batch: ['--json'],
   screenshot: ['--full', '--annotate'],
 };
 

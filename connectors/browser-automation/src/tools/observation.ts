@@ -7,6 +7,25 @@ import { SNAPSHOT_TIMEOUT_MS, SCREENSHOT_TIMEOUT_MS } from '../types.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { createPdfStagingTarget, discardStagingDir, installStagedFile } from '../path-safety.js';
 
+/** Field types are absent from the accessibility tree, even for password inputs. Never read values. */
+async function snapshotFields(snapshot: string): Promise<string> {
+  const fields = [...snapshot.matchAll(/^\s*- (textbox|searchbox|combobox|spinbutton)(?: "(.*)")? \[ref=(e\d+)\]/gm)]
+    .map((match) => ({ ref: `@${match[3]}`, label: match[2] ?? '', role: match[1] }));
+  if (fields.length === 0) return '[]';
+  const commands = fields.flatMap(({ ref }) => [`get attr ${ref} type`, `get attr ${ref} autocomplete`]);
+  const result = await execAgentBrowser(['batch', '--json', ...commands], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+  const attrs = z.array(z.object({ success: z.boolean(), result: z.object({ value: z.string().nullable() }).nullish() }))
+    .length(commands.length).parse(JSON.parse(result.stdout));
+  const value = (i: number) => (attrs[i].success && attrs[i].result ? { value: attrs[i].result.value } : null);
+  // A field that re-rendered away between the read and this lookup is left out: the app then treats
+  // its ref as unread and masks what is typed into it, and the rest of the read still comes back.
+  return JSON.stringify(fields.flatMap((field, i) => {
+    const kind = value(i * 2);
+    const autocomplete = value(i * 2 + 1);
+    return kind && autocomplete ? [{ ...field, kind: kind.value ?? field.role, autocomplete: autocomplete.value ?? '' }] : [];
+  }));
+}
+
 export function registerObservationTools(server: McpServer): void {
   server.registerTool(
     'browser_snapshot',
@@ -27,7 +46,7 @@ Read before clicking or filling, and again after the page changes, since refs fr
     withErrorHandling(async (args) => {
       const cliArgs = args.full ? ['snapshot'] : ['snapshot', '-i'];
       const result = await execAgentBrowser(cliArgs, { timeoutMs: SNAPSHOT_TIMEOUT_MS });
-      return JSON.stringify({ ok: true, snapshot: wrapUntrusted(result.stdout, 'browser-automation:snapshot') });
+      return JSON.stringify({ ok: true, fields: wrapUntrusted(await snapshotFields(result.stdout), 'browser-automation:fields'), snapshot: wrapUntrusted(result.stdout, 'browser-automation:snapshot') });
     }),
   );
 

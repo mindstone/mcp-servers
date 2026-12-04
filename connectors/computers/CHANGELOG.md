@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- Setup installs agent-browser 0.43.0 from its Linux platform package and replaces a different installed version while preserving browser profiles and sessions.
+
 ## [0.3.0] - 2026-11-29
 
 ### Changed

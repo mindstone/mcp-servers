@@ -1,9 +1,9 @@
-import { describe, it, expect, beforeEach } from 'vitest';
+import { describe, it, expect, beforeEach, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { Computers, TOOLS_LIST_SCRIPT } from '../src/computers.js';
+import { BROWSER_VERSION_GUARD, Computers, TOOLS_LIST_SCRIPT } from '../src/computers.js';
 import { ConnectorError } from '../src/types.js';
 import type { ComputerInfo, ExecResult, Provider } from '../src/provider.js';
 
@@ -188,6 +188,67 @@ describe('the saved-tool listing script, run by python3 as on a computer', () =>
       expect(list(join(home, 'not-a-folder')).status).not.toBe(0);
     } finally {
       rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+
+describe('browser binary setup', () => {
+  it.each([undefined, '0.33.2', '0.43.0', '0.44.0'])('replaces version %s without changing profiles or sessions', async installed => {
+    const home = mkdtempSync(join(tmpdir(), 'computer-browser-'));
+    try {
+      const fake = new FakeProvider();
+      Object.defineProperty(fake, 'home', { value: home });
+      const computers = new Computers([fake]);
+      const start = vi.spyOn(computers, 'startJob').mockResolvedValue({ computer: 'research', job: 'setup-test', state: 'finished', exit_code: 0, output: '', next_offset: 0, more_output: false, elapsed_sec: 0 });
+      await computers.setup({ provider: fake, computer: await fake.create('research') });
+      const script = start.mock.calls[0][1];
+      const installBlock = script.slice(script.indexOf('if [ ! -x'), script.indexOf('\n' + home + '/.mcp-computer/bin/agent-browser install'));
+      expect(script).toContain('echo 3 >');
+      const bin = join(home, '.mcp-computer/bin');
+      mkdirSync(bin, { recursive: true });
+      for (const dir of ['browser-profile', 'sessions']) {
+        mkdirSync(join(home, '.mcp-computer', dir));
+        writeFileSync(join(home, '.mcp-computer', dir, 'kept'), 'signed-in data');
+      }
+      const binary = join(bin, 'agent-browser');
+      if (installed) writeFileSync(binary, '#!/bin/sh\necho "agent-browser ' + installed + '"\n', { mode: 0o755 });
+      const pkg = join(home, 'archive/package/bin');
+      mkdirSync(pkg, { recursive: true });
+      writeFileSync(join(pkg, 'agent-browser'), '#!/bin/sh\necho "agent-browser 0.43.0"\n', { mode: 0o755 });
+      const archive = join(home, 'browser.tgz');
+      execFileSync('tar', ['czf', archive, '-C', join(home, 'archive'), 'package/bin/agent-browser']);
+      // A network stand-in records the URL and copies a tarball with the real package layout.
+      writeFileSync(join(bin, 'curl'), '#!/bin/sh\nprintf "%s" "$2" >> "' + home + '/download-url"\ncp "' + archive + '" "$4"\n', { mode: 0o755 });
+      execFileSync('bash', ['-e', '-c', installBlock], { env: { ...process.env, PATH: bin + ':' + process.env.PATH } });
+      expect(execFileSync(binary, ['--version'], { encoding: 'utf8' }).trim()).toBe('agent-browser 0.43.0');
+      if (installed === '0.43.0') expect(() => readFileSync(join(home, 'download-url'))).toThrow();
+      else expect(readFileSync(join(home, 'download-url'), 'utf8')).toBe('https://registry.npmjs.org/@agent-browser/cli-linux-x64-gnu/-/cli-linux-x64-gnu-0.43.0.tgz');
+      for (const dir of ['browser-profile', 'sessions']) expect(readFileSync(join(home, '.mcp-computer', dir, 'kept'), 'utf8')).toBe('signed-in data');
+    } finally {
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+});
+
+describe('browser version guard', () => {
+  it.each([[undefined, 3], ['0.33.2', 3], ['0.43.0', 0]] as const)('with agent-browser %s it exits %i', (installed, code) => {
+    const bin = mkdtempSync(join(tmpdir(), 'computer-guard-'));
+    try {
+      if (installed) writeFileSync(join(bin, 'agent-browser'), '#!/bin/sh\necho "agent-browser ' + installed + '"\n', { mode: 0o755 });
+      let exit = 0;
+      let stderr = '';
+      try {
+        execFileSync('/bin/sh', ['-c', BROWSER_VERSION_GUARD + ' && echo ran'], { env: { PATH: bin + ':/usr/bin:/bin' }, encoding: 'utf8', stdio: 'pipe' });
+      } catch (err) {
+        const failed = err as { status: number; stderr: string };
+        exit = failed.status;
+        stderr = failed.stderr;
+      }
+      expect(exit).toBe(code);
+      if (code) expect(stderr).toContain('Call computer_setup');
+    } finally {
+      rmSync(bin, { recursive: true, force: true });
     }
   });
 });

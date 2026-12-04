@@ -17,9 +17,14 @@ import { type ComputerInfo, type ExecResult, type Provider, type ProviderId, NAM
 import { shellQuote } from './providers/gcp.js';
 
 const BOX = '/var/lib/mcp-computer/box.py';
-const SETUP_VERSION = '2';
+// Written to the box as a record of the last setup; nothing reads it back. A machine set up before a
+// browser upgrade is sent back to computer_setup by BROWSER_VERSION_GUARD, not by this number.
+const SETUP_VERSION = '3';
 
-const AGENT_BROWSER_VERSION = '0.33.2';
+export const AGENT_BROWSER_VERSION = '0.43.0';
+
+/** Shell guard for a browser command: a missing or different agent-browser stops with what to do, since setup is what installs and upgrades it. */
+export const BROWSER_VERSION_GUARD = `[ "$(agent-browser --version 2>/dev/null)" = "agent-browser ${AGENT_BROWSER_VERSION}" ] || { echo "The browser on this computer is missing or out of date. Call computer_setup: it installs or upgrades it and keeps the browser's saved sign-ins." >&2; exit 3; }`;
 /** Small enough for every provider's exec request (Fly's is about 16 KB). */
 const CHUNK = 6000;
 const DEFAULT_WAIT_SEC = 45;
@@ -206,12 +211,18 @@ export class Computers {
       `export PATH="${home}/.mcp-computer/bin:$PATH"`,
       `if sudo -n env DEBIAN_FRONTEND=noninteractive apt-get update -qq >/dev/null && sudo -n env DEBIAN_FRONTEND=noninteractive apt-get install -y -qq ${TOOLBOX} >/dev/null; then sudo -n touch /var/lib/mcp-computer/tools-ready; TOOLS=ok; else echo "Some basic tools could not be installed; install them with sudo apt-get when needed."; fi`,
       `grep -q 'mcp-computer/bin' ${home}/.profile 2>/dev/null || printf '%s\\n' 'export PATH="$HOME/.mcp-computer/bin:$PATH"' 'export AGENT_BROWSER_PROFILE="$HOME/.mcp-computer/browser-profile"' >> ${home}/.profile`,
-      `if [ ! -x ${home}/.mcp-computer/bin/agent-browser ]; then`,
+      `if [ ! -x ${home}/.mcp-computer/bin/agent-browser ] || [ "$( ${home}/.mcp-computer/bin/agent-browser --version)" != "agent-browser ${AGENT_BROWSER_VERSION}" ]; then`,
       '  command -v curl >/dev/null || (sudo -n apt-get update -qq && sudo -n apt-get install -y -qq curl)',
-      `  curl -fsSL https://registry.npmjs.org/agent-browser/-/agent-browser-${AGENT_BROWSER_VERSION}.tgz | tar xz -C /tmp package/bin/agent-browser-linux-x64`,
-      `  install -m 755 /tmp/package/bin/agent-browser-linux-x64 ${home}/.mcp-computer/bin/agent-browser`,
+      '  echo "Installing the pinned browser binary; saved browser data is kept."',
+      '  browser_install=$(mktemp -d)',
+      `  trap 'rm -rf "$browser_install"' EXIT`,
+      `  curl -fsSL https://registry.npmjs.org/@agent-browser/cli-linux-x64-gnu/-/cli-linux-x64-gnu-${AGENT_BROWSER_VERSION}.tgz -o "$browser_install/browser.tgz"`,
+      '  tar xzf "$browser_install/browser.tgz" -C "$browser_install" package/bin/agent-browser',
+      `  install -m 755 "$browser_install/package/bin/agent-browser" ${home}/.mcp-computer/bin/agent-browser.new`,
+      `  mv ${home}/.mcp-computer/bin/agent-browser.new ${home}/.mcp-computer/bin/agent-browser`,
       'fi',
       `${home}/.mcp-computer/bin/agent-browser install --with-deps >/dev/null 2>&1 || ${home}/.mcp-computer/bin/agent-browser install >/dev/null`,
+      `test "$( ${home}/.mcp-computer/bin/agent-browser --version)" = "agent-browser ${AGENT_BROWSER_VERSION}"`,
       `echo ${SETUP_VERSION} > ${home}/.mcp-computer/setup-version`,
       `${home}/.mcp-computer/bin/agent-browser --version >/dev/null && if [ "$TOOLS" = ok ]; then echo "Setup finished: the browser and basic tools are ready."; else echo "Setup finished: the browser is ready, but some basic tools could not be installed."; fi`,
     ].join('\n');
