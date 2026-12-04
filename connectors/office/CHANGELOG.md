@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-04
+
+### Changed
+
+- A PowerPoint shape placed off the slide now comes back with a warning, and results give the slide size and the shape's final position.
+
 ### Fixed
 
 - A PowerPoint shape placed partly or wholly off the slide now comes back with a warning, and the results give the slide size and the shape's final position, so the AI no longer reports an off-slide shape as placed.
