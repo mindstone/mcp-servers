@@ -51,6 +51,16 @@ function normalizeSlackUserId(userId: string): string {
   return userId.trim().toUpperCase();
 }
 
+/** A message's recipient as a send result shows it; profile names stay enveloped. */
+function recipientJson(person: DmRecipient) {
+  return {
+    user_id: person.user_id,
+    real_name: wrapUntrusted(person.real_name, SLACK_USER_PROFILE_SOURCE),
+    display_name: wrapUntrusted(person.display_name, SLACK_USER_PROFILE_SOURCE),
+    ...(person.email ? { email: person.email } : {}),
+  };
+}
+
 function selfDmRedirectJson(channel: string, recipientUserId: string): string {
   return errorJson({
     error: 'Self-DM message NOT sent.',
@@ -764,13 +774,13 @@ PARAMETER: text. Use text, not message, note, or channel.`,
     {
       description: `Open an inline editable message compose form before sending to Slack. Use this when the user wants to write or send a Slack message so they can review and edit it first. Does NOT send directly — the form posts the message (via post_slack_message) when the user clicks Send.
 
-PARAMETERS: target, text. For a direct message, target is the person: their user ID (U…) or email. The form shows their name and sends to their DM. A DM channel ID (D…) is refused, because it does not say who the message is for.`,
+PARAMETERS: target, text. For a direct message, target is the person: their user ID (U…) or email. The form shows their name and sends to their DM. For one group DM with several people, target lists their user IDs or emails, comma-separated. A DM channel ID (D…) is refused, because it does not say who the message is for.`,
       inputSchema: z
         .object({
           target: z
             .string()
             .min(1)
-            .describe('Where to send — channel ID (e.g., C1234567890), #channel-name (e.g., #general), or for a direct message the person\'s user ID (U…) or email'),
+            .describe(SEND_TARGET_DESCRIPTION),
           text: z.string().min(1).describe('Message text (supports Slack markdown)'),
         })
         .strict(),
@@ -794,7 +804,7 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
       // uses (and the same client), so it is refused here, before the user
       // writes anything, if it could not be sent. The person's name is only a
       // label the form shows; the form sends their user ID.
-      let person: DmRecipient | undefined;
+      let people: DmRecipient[] | undefined;
       if (isPersonTarget(target) || target.startsWith('D')) {
         const refused = (refusal: string): CallToolResult => ({
           content: [{ type: 'text', text: refusal }],
@@ -813,7 +823,7 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
           }
           const resolution = await resolveSendTarget(userClient, target);
           if (!resolution.ok) return refused(resolution.refusal);
-          person = resolution.person;
+          people = resolution.people ?? (resolution.person ? [resolution.person] : undefined);
         } catch (err) {
           const message = err instanceof Error ? err.message : String(err);
           return refused(
@@ -830,15 +840,18 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
       // this result reaches the model, so it stays enveloped everywhere; the
       // form strips the envelope when it renders the name. The summary and the
       // fallback name the person by user ID instead of carrying the name.
-      const recipientLabel = person
-        ? wrapUntrusted(person.real_name || person.display_name, SLACK_USER_PROFILE_SOURCE)
+      const recipientIds = people?.map((p) => p.user_id).join(',');
+      const recipientLabel = people
+        ? wrapUntrusted(people.map((p) => p.real_name || p.display_name).join(', '), SLACK_USER_PROFILE_SOURCE)
         : undefined;
-      const structuredContent = person
-        ? { target: person.user_id, text, recipient_label: recipientLabel }
+      const structuredContent = people
+        ? { target: recipientIds, text, recipient_label: recipientLabel }
         : { target, text };
-      const modelVisibleTarget = person ? `${recipientLabel ?? person.user_id} (${person.user_id})` : target;
+      const modelVisibleTarget = people ? `${recipientLabel ?? recipientIds} (${recipientIds})` : target;
 
-      const shownTarget = person ? `the direct message with ${person.user_id}` : target;
+      const shownTarget = people
+        ? `the ${people.length > 1 ? 'group DM' : 'direct message'} with ${recipientIds}`
+        : target;
       const viewSummaryTarget = truncateText(sanitizeViewSummaryPart(shownTarget), 120);
       const viewSummary = truncateText(`Slack message draft to ${viewSummaryTarget || '(no target)'}.`, 280);
       const fallbackTarget = truncateText(shownTarget, 256);
@@ -913,8 +926,7 @@ Posted as the user — messages are editable in Slack.`,
       }
       const resolution = await resolveSendTarget(userClient, args.channel, args.intended_recipient);
       if (!resolution.ok) return resolution.refusal;
-      const { channelId, person: dmRecipient } = resolution;
-      const isDmChannel = Boolean(dmRecipient);
+      const { channelId, person: dmRecipient, people: groupRecipients } = resolution;
       if (dmRecipient) {
         const authedUserId = await resolveAuthedUserId();
         if (!authedUserId) return unknownAuthedUserJson(channelId);
@@ -933,19 +945,13 @@ Posted as the user — messages are editable in Slack.`,
         ts_slack: result.ts,
         ts_iso: result.ts ? slackTsToDatetime(result.ts) : undefined,
         text: wrapUntrusted(result.message?.text, 'slack:post-message'),
-        ...(dmRecipient
-          ? {
-              recipient: {
-                user_id: dmRecipient.user_id,
-                real_name: wrapUntrusted(dmRecipient.real_name, SLACK_USER_PROFILE_SOURCE),
-                display_name: wrapUntrusted(dmRecipient.display_name, SLACK_USER_PROFILE_SOURCE),
-                ...(dmRecipient.email ? { email: dmRecipient.email } : {}),
-              },
-            }
-          : {}),
-        note: isDmChannel
-          ? `Message sent to ${wrapUntrusted(dmRecipient?.display_name || dmRecipient?.real_name, SLACK_USER_PROFILE_SOURCE) ?? 'DM recipient'}. Posted as you.`
-          : 'Posted as you — you can edit this message in Slack.',
+        ...(dmRecipient ? { recipient: recipientJson(dmRecipient) } : {}),
+        ...(groupRecipients ? { recipients: groupRecipients.map(recipientJson) } : {}),
+        note: dmRecipient
+          ? `Message sent to ${wrapUntrusted(dmRecipient.display_name || dmRecipient.real_name, SLACK_USER_PROFILE_SOURCE) ?? 'DM recipient'}. Posted as you.`
+          : groupRecipients
+            ? `Message sent to one group DM with ${groupRecipients.length} people. Posted as you.`
+            : 'Posted as you — you can edit this message in Slack.',
       });
     }),
   );

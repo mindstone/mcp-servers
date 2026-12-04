@@ -439,10 +439,29 @@ const PERSON_ID_PATTERN = /^[UW][A-Z0-9]+$/;
 const PERSON_MENTION_PATTERN = /^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/;
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
-/** True for a target that names a person: a U…/W… user ID, `<@U…>`, or an email. */
+function isOnePersonTarget(t: string): boolean {
+  return PERSON_ID_PATTERN.test(t) || PERSON_MENTION_PATTERN.test(t) || EMAIL_PATTERN.test(t);
+}
+
+/**
+ * The people a comma-separated target names (`U1,U2`, `<@U1>, b@x.com`), or
+ * undefined when it is not a list of two or more people. Any part that is not
+ * a person makes the whole target not a list, so it is never half-read.
+ */
+function peopleListTarget(target: string): string[] | undefined {
+  if (!target.includes(',')) return undefined;
+  const parts = target.split(',').map((p) => p.trim()).filter((p) => p.length > 0);
+  if (parts.length < 2 || !parts.every(isOnePersonTarget)) return undefined;
+  return parts;
+}
+
+/**
+ * True for a target that names people rather than a channel: a U…/W… user ID,
+ * `<@U…>`, an email, or a comma-separated list of those (a group DM).
+ */
 export function isPersonTarget(target: string): boolean {
   const t = target.trim();
-  return PERSON_ID_PATTERN.test(t) || PERSON_MENTION_PATTERN.test(t) || EMAIL_PATTERN.test(t);
+  return isOnePersonTarget(t) || peopleListTarget(t) !== undefined;
 }
 
 /** Tool-description text shared by every tool that sends through resolveSendTarget. */
@@ -450,10 +469,16 @@ export const DM_SAFETY_GUIDANCE = `DIRECT MESSAGES: name the person, not the DM.
 email as channel; their DM is opened with the account that sends, so it cannot
 reach anyone else. Find a user ID with lookup_user_by_email. A DM channel ID
 (D…) on its own is refused, because it does not say who it is for; if you only
-have one, add intended_recipient and it is used only if it is that person's DM.`;
+have one, add intended_recipient and it is used only if it is that person's DM.
+
+GROUP DMs: to message several people together in ONE conversation (a Slack
+group DM where everyone sees and can reply to everyone), pass all of them as
+channel, comma-separated, e.g. "U111,U222,carol@example.com". Do not send
+separate DMs when the person wants one shared conversation. Slack allows up
+to 8 people besides you; for more, use a channel.`;
 
 export const SEND_TARGET_DESCRIPTION =
-  'Where to send — channel ID (e.g., C1234567890), #channel-name (e.g., #general), or for a direct message the person\'s user ID (U…) or email';
+  'Where to send — channel ID (e.g., C1234567890), #channel-name (e.g., #general), for a direct message the person\'s user ID (U…) or email, or for one group DM several people\'s user IDs or emails, comma-separated';
 
 export const INTENDED_RECIPIENT_SCHEMA = z
   .string()
@@ -464,7 +489,16 @@ export const INTENDED_RECIPIENT_SCHEMA = z
 
 /** Where a send goes, or a ready-to-return refusal saying why nothing was sent. */
 type SendRefusal = { ok: false; refusal: string };
-export type SendTargetResolution = { ok: true; channelId: string; person?: DmRecipient } | SendRefusal;
+export type SendTargetResolution =
+  | {
+      ok: true;
+      channelId: string;
+      /** The one person a direct message goes to. */
+      person?: DmRecipient;
+      /** Everyone a group DM goes to, the sender left out. */
+      people?: DmRecipient[];
+    }
+  | SendRefusal;
 
 function slackErrorCode(error: unknown): string | undefined {
   return (error as { data?: { error?: string } })?.data?.error;
@@ -544,12 +578,120 @@ async function openDmChannel(client: WebClient, userId: string): Promise<string>
   return channelId;
 }
 
+/** Slack's conversations.open takes 1 to 8 users besides the caller. */
+const GROUP_DM_MAX_OTHERS = 8;
+
+function tooManyPeopleRefusal(count: number): SendTargetResolution {
+  return {
+    ok: false,
+    refusal: errorJson({
+      error: `Nothing was sent — a Slack group DM holds at most ${GROUP_DM_MAX_OTHERS} people besides you, and ${count} were named.`,
+      action_required: 'Post in a channel those people are in instead, or split them into smaller group DMs if the person asked for that.',
+      next_step: 'list_slack_channels',
+    }),
+  };
+}
+
+/**
+ * Look up everyone a list names and return their distinct user IDs, leaving
+ * out the sender. Stops at the first person not found.
+ */
+async function lookupPeople(
+  client: WebClient,
+  targets: string[],
+  selfId: string,
+): Promise<{ ok: true; people: DmRecipient[] } | SendRefusal> {
+  const people: DmRecipient[] = [];
+  const seen = new Set<string>([selfId]);
+  for (const target of targets) {
+    const found = await lookupPerson(client, target);
+    if (!found.ok) return found;
+    const id = found.person.user_id.toUpperCase();
+    if (seen.has(id)) continue;
+    seen.add(id);
+    people.push(found.person);
+  }
+  return { ok: true, people };
+}
+
+/**
+ * A group DM: look up every person named, then open one conversation with all
+ * of them using the client that will send, as a single DM is opened. Nothing
+ * is opened unless every person is found. The sender, if listed, is left out
+ * (Slack adds them anyway), and so are repeats; if only one other person is
+ * left it is an ordinary DM. intended_recipient, if given, must name the same
+ * people, compared the same way.
+ */
+async function resolveGroupTarget(
+  client: WebClient,
+  targets: string[],
+  intended: string | undefined,
+): Promise<SendTargetResolution> {
+  // More distinct names than Slack could take even with the sender among
+  // them: refuse before looking anyone up. A mention counts as its user ID;
+  // an email and an ID for one person are only matched after lookup.
+  const distinct = new Set(
+    targets.map((t) => (t.match(/^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/i)?.[1] ?? t).toLowerCase()),
+  ).size;
+  if (distinct > GROUP_DM_MAX_OTHERS + 1) return tooManyPeopleRefusal(distinct);
+
+  const authedUserId = await resolveAuthedUserId();
+  if (!authedUserId) {
+    return {
+      ok: false,
+      refusal: errorJson({
+        error: 'Could not verify your own Slack user, so the group DM was NOT opened and nothing was sent.',
+        action_required:
+          'Reconnect Slack via authenticate_slack_workspace so your Slack user identity can be verified before sending DMs.',
+        next_step: 'authenticate_slack_workspace',
+      }),
+    };
+  }
+  const selfId = authedUserId.toUpperCase();
+
+  const listed = await lookupPeople(client, targets, selfId);
+  if (!listed.ok) return listed;
+  const { people } = listed;
+
+  if (intended) {
+    const named = await lookupPeople(client, peopleListTarget(intended) ?? [intended], selfId);
+    if (!named.ok) return named;
+    const namedIds = new Set(named.people.map((p) => p.user_id.toUpperCase()));
+    const ids = people.map((p) => p.user_id.toUpperCase());
+    if (namedIds.size !== ids.length || !ids.every((id) => namedIds.has(id))) {
+      return recipientMismatchRefusal(targets.join(','));
+    }
+  }
+
+  if (people.length === 0) {
+    // Only the sender was named: the single-person route, with its self-DM handling.
+    return resolveSendTarget(client, authedUserId);
+  }
+  if (people.length === 1) {
+    const [person] = people;
+    return { ok: true, channelId: await openDmChannel(client, person.user_id), person };
+  }
+  if (people.length > GROUP_DM_MAX_OTHERS) return tooManyPeopleRefusal(people.length);
+
+  const result = await client.conversations.open({ users: people.map((p) => p.user_id).join(',') });
+  const channelId = result.channel?.id;
+  if (!channelId) {
+    throw new ConnectorError(
+      'Slack did not return a group direct message for those people.',
+      'DM_OPEN_FAILED',
+      'Try again, or check each person is still active in this Slack workspace.',
+    );
+  }
+  return { ok: true, channelId, people };
+}
+
 /**
  * The one place a send target becomes a Slack channel. A direct message is
  * only ever sent to a person the caller named: their DM is opened with the
  * same client that will send, so the channel cannot belong to anyone else.
  *
  *   - Person (user ID, `<@U…>` or email): open their DM.
+ *   - Several people, comma-separated: open one group DM with all of them.
  *   - DM channel ID with intended_recipient: accepted only if opening the named
  *     person's DM returns that same channel.
  *   - DM channel ID alone: refused; who is in it is never derived.
@@ -563,7 +705,10 @@ export async function resolveSendTarget(
   const t = target.trim();
   const intended = intendedRecipient?.trim() || undefined;
 
-  if (isPersonTarget(t)) {
+  const list = peopleListTarget(t);
+  if (list) return resolveGroupTarget(client, list, intended);
+
+  if (isOnePersonTarget(t)) {
     const found = await lookupPerson(client, t);
     if (!found.ok) return found;
     if (intended) {

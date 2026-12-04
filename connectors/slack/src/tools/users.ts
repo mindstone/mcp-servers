@@ -246,7 +246,9 @@ Returns the DM channel ID (D...) plus verified recipient identity, for reading
 the DM's history. Does NOT send a notification.
 
 To SEND a direct message you do not need this tool: pass the person's User ID
-or email as post_slack_message's channel and their DM is opened for you.`,
+or email as post_slack_message's channel and their DM is opened for you. To
+message several people in one group DM, pass all their IDs or emails there,
+comma-separated.`,
       inputSchema: z.object({
         user: z
           .string()

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Group DMs: `post_slack_message`, `schedule_slack_message`, `upload_slack_file` and `compose_slack_message` send to one group DM when given several people's user IDs or emails, comma-separated.
+
 ## [0.3.11] - 2026-12-02
 
 ### Changed
