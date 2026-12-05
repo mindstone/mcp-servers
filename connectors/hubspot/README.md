@@ -371,3 +371,15 @@ list, stops the read.
 Clients that do not negotiate this extension keep the connector's existing
 standalone file restrictions. This extension changes input-read permissions;
 existing output destinations, upload formats, size limits and file checks apply.
+
+### Host-coordinated sign-in renewal
+
+When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+that host for permission before using a refresh token. Renewed credentials are
+saved before the result is published. If the coordinator cannot be reached,
+no refresh request is sent. Without this host-supplied variable, refreshes run
+locally with the request bounds described below.
+
+Even when this variable is unset, refresh requests now use a 30-second limit
+covering the request and response body and refuse redirects. The existing
+`HUBSPOT_DISABLE_REFRESH` setting also applies when the coordinator answers `legacy`.

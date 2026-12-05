@@ -14,6 +14,7 @@
 
 import { isIP } from 'node:net';
 
+import { ConnectorRenewal, coordinateRefreshGrant } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { WorkdayError, USER_AGENT, REQUEST_TIMEOUT_MS, RECRUITING_API_VERSION_DEFAULT } from './types.js';
@@ -23,6 +24,9 @@ import { bridgeRequest } from './bridge.js';
 
 let workdayHost: string = '';
 let workdayTenant: string = process.env.WORKDAY_TENANT ?? '';
+const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[workday]') : undefined;
+
 let clientId: string = process.env.WORKDAY_CLIENT_ID ?? '';
 let clientSecret: string = process.env.WORKDAY_CLIENT_SECRET ?? '';
 let refreshToken: string = process.env.WORKDAY_REFRESH_TOKEN ?? '';
@@ -427,7 +431,7 @@ export type TokenGrantFailure =
   | { kind: 'timeout' }
   | { kind: 'network'; error: unknown }
   | { kind: 'redirect'; status: number }
-  | { kind: 'http'; status: number }
+  | { kind: 'http'; status: number; code?: string }
   | { kind: 'malformed'; error: WorkdayError };
 
 export type TokenGrantResult =
@@ -446,6 +450,16 @@ export type TokenGrantResult =
  * module state.
  */
 export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+  if (renewal && creds.refreshToken) {
+    return coordinateRefreshGrant(renewal,
+      { catalogId: 'bundled-workday', envKey: 'WORKDAY_REFRESH_TOKEN' }, creds.refreshToken!,
+      (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
+      refreshToken => bridgeRequest('/bundled/workday/update-refresh-token', { refreshToken }));
+  }
+  return requestTokenDirect(creds);
+}
+
+export async function requestTokenDirect(creds: TokenGrantCredentials, dispatched: () => void = () => {}): Promise<TokenGrantResult> {
   try {
     await assertHostResolvesPublic(creds.host);
   } catch (error) {
@@ -458,11 +472,13 @@ export async function requestToken(creds: TokenGrantCredentials): Promise<TokenG
     ? { grant_type: 'refresh_token', refresh_token: creds.refreshToken }
     : { grant_type: 'client_credentials' };
 
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
+    dispatched();
     response = await fetch(`https://${creds.host}/ccx/oauth2/${creds.tenant}/token`, {
       method: 'POST',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
       headers: {
         Authorization: authHeader,
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -486,7 +502,10 @@ export async function requestToken(creds: TokenGrantCredentials): Promise<TokenG
     if (response.status >= 300 && response.status < 400) {
       return { ok: false, failure: { kind: 'redirect', status: response.status } };
     }
-    return { ok: false, failure: { kind: 'http', status: response.status } };
+    const error = z.object({ error: z.string().optional() }).safeParse(await response.json().catch(() => undefined));
+    if (signal.aborted) return { ok: false, failure: { kind: 'timeout' } };
+    return { ok: false, failure: { kind: 'http', status: response.status,
+      code: error.success && error.data.error === 'invalid_grant' ? 'invalid_grant' : undefined } };
   }
 
   let data: unknown;
@@ -569,7 +588,7 @@ export async function getAccessToken(): Promise<string> {
   }
 
   const adopted = adoptTokenResponse(result.token);
-  if (adopted.rotated) {
+  if (adopted.rotated && !renewal) {
     bridgeRequest('/bundled/workday/update-refresh-token', {
       refreshToken: adopted.refreshToken,
     }).then((reply) => {

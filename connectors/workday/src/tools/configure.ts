@@ -2,7 +2,7 @@
  * Workday credential configuration tool.
  *
  * Validates host (SSRF prevention), validates credentials with the
- * connector's one token grant (auth.ts requestToken) + an API probe, persists
+ * connector's one token grant (auth.ts requestTokenDirect) + an API probe, persists
  * the refresh token that grant left in force via the bridge, and updates
  * runtime credentials.
  */
@@ -14,7 +14,7 @@ import { withErrorHandling } from '../utils.js';
 import {
   validateHost,
   assertHostResolvesPublic,
-  requestToken,
+  requestTokenDirect,
   adoptTokenResponse,
   TENANT_NAME_PATTERN,
   setHost,
@@ -81,11 +81,12 @@ COMMON MISTAKES:
       }
       const host = hostValidation.host!;
 
+      // This is a new sign-in, not renewal of the host’s existing grant.
       // Validate credentials with the connector's one grant (it re-resolves
       // the host and refuses non-public records first). Workday may rotate the
       // refresh token on it, so from here on the token in force is the one the
       // grant returned, not the one typed in.
-      const grant = await requestToken({ host, tenant, clientId: cid, clientSecret: csecret, refreshToken: rtoken });
+      const grant = await requestTokenDirect({ host, tenant, clientId: cid, clientSecret: csecret, refreshToken: rtoken });
       if (!grant.ok) {
         const { failure } = grant;
         switch (failure.kind) {

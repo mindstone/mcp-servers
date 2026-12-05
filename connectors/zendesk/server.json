@@ -40,6 +40,13 @@
           "isRequired": false,
           "isSecret": true,
           "format": "string"
+        },
+        {
+          "name": "REBEL_RENEWAL_COORDINATOR_STATE",
+          "description": "Optional host renewal coordinator state file containing its loopback port and bearer token",
+          "isRequired": false,
+          "isSecret": false,
+          "format": "filepath"
         }
       ]
     }

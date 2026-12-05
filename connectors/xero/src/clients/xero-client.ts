@@ -316,7 +316,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
       });
       this.accessToken = token.access_token;
       this.accessExpiresAt = Date.now() + token.expires_in * 1000;
-      if (rotated) persistRotatedRefreshToken(this.currentRefreshToken);
+      if (rotated && !process.env.REBEL_RENEWAL_COORDINATOR_STATE) persistRotatedRefreshToken(this.currentRefreshToken);
     }
 
     // A failed lookup leaves tenantId empty, so the next call looks again

@@ -252,3 +252,11 @@ MIT
 ## Security
 
 Please do not commit your `.env` file or any sensitive credentials to version control (it is included in `.gitignore` as a safe default.)
+
+### Host-coordinated sign-in renewal
+
+When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+that host for permission before using a refresh token. Renewed credentials are
+saved before the result is published. If the coordinator cannot be reached,
+no refresh request is sent. Without this host-supplied variable, standalone
+sign-in renewal keeps its existing behavior.

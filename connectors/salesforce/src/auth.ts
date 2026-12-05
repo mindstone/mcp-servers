@@ -86,7 +86,7 @@ function getAccountsPath(): string {
   return path.join(getConfigDir(), 'accounts.json');
 }
 
-function getTokenPath(accountId: string): string {
+export function getTokenPath(accountId: string): string {
   return path.join(getCredentialsDir(), `${sanitizeFilename(accountId)}.token.json`);
 }
 

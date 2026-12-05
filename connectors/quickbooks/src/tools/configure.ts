@@ -2,7 +2,7 @@
  * QuickBooks credential configuration tool.
  *
  * Validates credentials with the connector's one token grant (auth.ts
- * requestToken), persists the refresh token that grant left in force via the
+ * requestTokenDirect), persists the refresh token that grant left in force via the
  * bridge, and updates runtime credentials.
  */
 
@@ -16,7 +16,7 @@ import {
   setRealmId,
   setEnvironment,
   validateEnvironment,
-  requestToken,
+  requestTokenDirect,
   adoptTokenResponse,
 } from '../auth.js';
 import { bridgeRequest } from '../bridge.js';
@@ -66,10 +66,11 @@ COMMON MISTAKES:
         return JSON.stringify({ ok: false, error: 'environment must be "sandbox" or "production".' });
       }
 
+      // This is a new sign-in, not renewal of the host’s existing grant.
       // Validate credentials with a grant. Intuit may rotate the refresh token
       // on it, so from here on the token in force is the one the grant
       // returned, not the one typed in.
-      const grant = await requestToken({ clientId: cid, clientSecret: csecret, refreshToken: rtoken });
+      const grant = await requestTokenDirect({ clientId: cid, clientSecret: csecret, refreshToken: rtoken });
       if (!grant.ok) {
         const { failure } = grant;
         switch (failure.kind) {

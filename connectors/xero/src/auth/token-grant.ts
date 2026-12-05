@@ -11,8 +11,13 @@
  * redirect points. A redirect fails as a network error instead.
  */
 
+import { ConnectorRenewal, coordinateRefreshGrant } from "../vendor/renewalCoordinatorClient.js";
+import { bridgeRequest } from "./bridge.js";
 import { z } from "zod";
 import { XeroConnectorError } from "../helpers/connector-error.js";
+
+const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[xero]') : undefined;
 
 export const XERO_TOKEN_URL = "https://identity.xero.com/connect/token";
 export const XERO_CONNECTIONS_URL = "https://api.xero.com/connections";
@@ -85,14 +90,27 @@ export async function requestRefreshGrant(
   keys: ClientKeys,
   refreshToken: string,
 ): Promise<TokenGrantResult> {
+  if (renewal) {
+    return coordinateRefreshGrant(renewal,
+      { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refreshToken,
+      (token, dispatched) => requestRefreshGrantDirect(keys, token, dispatched),
+      token => bridgeRequest('/bundled/xero/update-refresh-token', { refreshToken: token }), 1800);
+  }
+  return requestRefreshGrantDirect(keys, refreshToken);
+}
+
+export async function requestRefreshGrantDirect(keys: ClientKeys, refreshToken: string,
+  dispatched: () => void = () => {}): Promise<TokenGrantResult> {
   const authHeader =
     "Basic " + Buffer.from(`${keys.clientId}:${keys.clientSecret}`).toString("base64");
+  const signal = AbortSignal.timeout(XERO_REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
+    dispatched();
     response = await fetch(XERO_TOKEN_URL, {
       method: "POST",
       redirect: "error",
-      signal: AbortSignal.timeout(XERO_REQUEST_TIMEOUT_MS),
+      signal,
       headers: {
         Authorization: authHeader,
         "Content-Type": "application/x-www-form-urlencoded",
@@ -111,9 +129,11 @@ export async function requestRefreshGrant(
   }
 
   if (!response.ok) {
+    const code = await oauthErrorCode(response);
+    if (signal.aborted) return { ok: false, failure: { kind: "timeout" } };
     return {
       ok: false,
-      failure: { kind: "http", status: response.status, code: await oauthErrorCode(response) },
+      failure: { kind: "http", status: response.status, code },
     };
   }
 

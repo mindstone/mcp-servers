@@ -13,10 +13,14 @@
  * - QUICKBOOKS_ENVIRONMENT: "sandbox" or "production" (default: "production")
  */
 
+import { ConnectorRenewal, coordinateRefreshGrant } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { QuickBooksError, TOKEN_URL, USER_AGENT, REQUEST_TIMEOUT_MS } from './types.js';
 import { bridgeRequest } from './bridge.js';
+
+const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[quickbooks]') : undefined;
 
 // ── Runtime credentials ──
 
@@ -171,17 +175,29 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
 
 /** One refresh-token grant. Sets no module state; callers adopt the result. */
 export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+  if (renewal) {
+    return coordinateRefreshGrant(renewal,
+      { catalogId: 'bundled-quickbooks', envKey: 'QUICKBOOKS_REFRESH_TOKEN' }, creds.refreshToken,
+      (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
+      refreshToken => bridgeRequest('/bundled/quickbooks/update-refresh-token', { refreshToken }));
+  }
+  return requestTokenDirect(creds);
+}
+
+export async function requestTokenDirect(creds: TokenGrantCredentials, dispatched: () => void = () => {}): Promise<TokenGrantResult> {
   const authHeader = 'Basic ' + Buffer.from(`${creds.clientId}:${creds.clientSecret}`).toString('base64');
   const body = new URLSearchParams({
     grant_type: 'refresh_token',
     refresh_token: creds.refreshToken,
   });
 
+  const signal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
   let response: Response;
   try {
+    dispatched();
     response = await fetch(TOKEN_URL, {
       method: 'POST',
-      signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal,
       headers: {
         Authorization: authHeader,
         'Content-Type': 'application/x-www-form-urlencoded',
@@ -198,7 +214,9 @@ export async function requestToken(creds: TokenGrantCredentials): Promise<TokenG
   }
 
   if (!response.ok) {
-    return { ok: false, failure: { kind: 'http', status: response.status, code: await oauthErrorCode(response) } };
+    const code = await oauthErrorCode(response);
+    if (signal.aborted) return { ok: false, failure: { kind: 'timeout' } };
+    return { ok: false, failure: { kind: 'http', status: response.status, code } };
   }
 
   // A parse error message embeds a snippet of the (Intuit-controlled) body, so
@@ -274,7 +292,7 @@ export async function getAccessToken(): Promise<string> {
   }
 
   const adopted = adoptTokenResponse(result.token);
-  if (adopted.rotated) {
+  if (adopted.rotated && !renewal) {
     bridgeRequest('/bundled/quickbooks/update-refresh-token', {
       refreshToken: adopted.refreshToken,
     })

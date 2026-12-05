@@ -167,3 +167,17 @@ node dist/index.js
 ## Licence
 
 [FSL-1.1-MIT](./LICENSE) — Functional Source License, Version 1.1, with MIT future licence. The software converts to MIT licence on 2030-04-08.
+
+### Host-coordinated sign-in renewal
+
+When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+that host for permission before using a refresh token. Renewed credentials are
+saved before the result is published. If the coordinator cannot be reached,
+no refresh request is sent. Without this host-supplied variable, refreshes run
+locally with the request bounds described below.
+
+Even when this variable is unset, token requests retain their 30-second limit
+through the response body. Error responses are now read within that limit to
+recognize `invalid_grant`; provider error bodies are never exposed in messages.
+Configure-time validation checks the newly entered credentials directly; the host
+records the replacement sign-in when configuration is saved.

@@ -222,3 +222,16 @@ Then call `salesforce_connect_account` to start the OAuth flow.
 ## Licence
 
 [FSL-1.1-MIT](./LICENSE) — Functional Source License, Version 1.1, with MIT future licence. The software converts to MIT licence on 2030-04-08.
+
+### Host-coordinated sign-in renewal
+
+When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+that host for permission before using a refresh token. Renewed credentials are
+saved before the result is published. If the coordinator cannot be reached,
+no refresh request is sent. Without this host-supplied variable, refreshes run
+locally with the request bounds described below.
+
+Even when this variable is unset, refresh requests now use a 30-second limit
+covering the request and response body, refuse redirects, and validate successful
+responses before saving. Provider error names and descriptions and the `refresh`
+event response payload retain jsforce semantics.

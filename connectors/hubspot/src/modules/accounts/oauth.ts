@@ -1,3 +1,4 @@
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalWaitError } from '../../vendor/renewalCoordinatorClient.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { CredentialLockOptions } from '../../utils/credentialLock.js';
@@ -10,6 +11,9 @@ import {
   type TokenData,
   TokenPersistFailedError,
 } from './manager.js';
+
+const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[hubspot]') : undefined;
 
 const HUBSPOT_TOKEN_URL = 'https://api.hubapi.com/oauth/v1/token';
 const HUBSPOT_TOKEN_INFO_URL = 'https://api.hubapi.com/oauth/v1/access-tokens';
@@ -331,7 +335,7 @@ export class HubSpotOAuthClient {
     return result.token;
   }
 
-  async refreshTokenWithMapping(refreshToken: string): Promise<RefreshHttpResult> {
+  async refreshTokenWithMapping(refreshToken: string, dispatched?: () => void): Promise<RefreshHttpResult> {
     const params = new URLSearchParams({
       grant_type: 'refresh_token',
       client_id: this.clientId,
@@ -341,7 +345,10 @@ export class HubSpotOAuthClient {
 
     let response: Response;
     try {
+      dispatched?.();
       response = await fetch(HUBSPOT_TOKEN_URL, {
+        signal: AbortSignal.timeout(30_000),
+        redirect: 'error',
         method: 'POST',
         headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
         body: params.toString(),
@@ -354,6 +361,7 @@ export class HubSpotOAuthClient {
     }
 
     if (response.status === 429) {
+      if (dispatched) throw new RenewalAttemptError('not_dispatched');
       const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('retry-after'));
       throw new RefreshRateLimitedError(retryAfterSeconds);
     }
@@ -376,6 +384,9 @@ export class HubSpotOAuthClient {
         : undefined;
       if (response.status >= 400 && response.status < 500 && payload?.error === 'invalid_grant') {
         return { status: 'auth_required', reason: 'invalid_grant' };
+      }
+      if (dispatched && response.status >= 400 && response.status < 500 && response.status !== 408) {
+        throw new RenewalAttemptError('not_dispatched');
       }
       if (response.status >= 500) {
         throw new RefreshTransientError(`HubSpot token refresh failed with ${response.status}`);
@@ -403,6 +414,8 @@ export class HubSpotOAuthClient {
   }
 }
 
+class LegacyRefreshDisabledError extends Error {}
+
 let oauthClientInstance: HubSpotOAuthClient | null = null;
 
 export function getOAuthClient(): HubSpotOAuthClient {
@@ -417,7 +430,8 @@ export async function refreshTokenForAccount(
   currentToken: TokenData,
   opts: { lockOptions?: CredentialLockOptions } = {},
 ): Promise<RefreshTokenForAccountResult> {
-  if (shouldDisableRefresh()) {
+  // Older hosts still use this flag to keep their uncoordinated copies from refreshing.
+  if (!renewal && shouldDisableRefresh()) {
     return { status: 'auth_required', reason: 'refresh_disabled' };
   }
 
@@ -442,6 +456,42 @@ export async function refreshTokenForAccount(
 
     const refreshResult = await withHubSpotCredentialLock(accountsPath, async () =>
       withHubSpotCredentialLock(tokenPath, async (assertLockHealthy) => {
+        if (renewal) {
+          try {
+            let nextToken = currentToken;
+            const tokens = await renewal.refresh(
+              { provider: 'hubspot', relativePath: `credentials/${path.basename(tokenPath)}` },
+              { accessToken: currentToken.access_token, refreshToken: currentToken.refresh_token,
+                expiresAt: currentToken.expires_at },
+              async (input, dispatched) => {
+                const result = await oauthClient.refreshTokenWithMapping(input.refreshToken!, dispatched);
+                if (result.status === 'auth_required') throw new RenewalAttemptError('rejected');
+                nextToken = { ...currentToken, ...result.token };
+                return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
+                  expiresAt: nextToken.expires_at };
+              }, async tokens => {
+                assertLockHealthy();
+                nextToken = { ...nextToken, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
+                  expires_at: tokens.expiresAt ?? (currentToken.expires_at && currentToken.expires_at > nowProvider()
+                    ? currentToken.expires_at : nowProvider() + (nextToken.expires_in ?? 1800) * 1000), user: currentToken.user ?? email,
+                  schemaVersion: TOKEN_SCHEMA_VERSION };
+                await accountManager.saveToken(email, nextToken, { lockAlreadyHeld: true });
+              }, async () => {
+                if (shouldDisableRefresh()) throw new LegacyRefreshDisabledError();
+                const result = await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
+                if (result.status === 'auth_required') throw new RenewalRejectedError();
+                nextToken = { ...currentToken, ...result.token };
+                return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
+                  expiresAt: nextToken.expires_at };
+              });
+            return { status: 'ok', token: { ...nextToken, access_token: tokens.accessToken } } as const;
+          } catch (error) {
+            if (error instanceof LegacyRefreshDisabledError) return { status: 'auth_required', reason: 'refresh_disabled' } as const;
+            if (error instanceof RenewalRejectedError) return { status: 'auth_required', reason: 'invalid_grant' } as const;
+            if (error instanceof RenewalWaitError) throw new RefreshTransientError('HubSpot sign-in renewal is temporarily unavailable');
+            throw error;
+          }
+        }
         const tokenResult = await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
         if (tokenResult.status === 'auth_required') {
           return tokenResult;
@@ -472,10 +522,6 @@ export async function refreshTokenForAccount(
     );
 
     clearTransientFailureState(email);
-
-    if (refreshResult.status === 'auth_required') {
-      return { status: 'auth_required', reason: 'invalid_grant' };
-    }
 
     return refreshResult;
   } catch (error) {

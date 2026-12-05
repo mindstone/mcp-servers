@@ -203,3 +203,14 @@ amounts are left untouched so they stay usable as inputs to follow-up calls.
 ## Licence
 
 [FSL-1.1-MIT](./LICENSE) — Functional Source License, Version 1.1, with MIT future licence. The software converts to MIT licence on 2030-04-08.
+
+### Host-coordinated sign-in renewal
+
+When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+that host for permission before using a refresh token. Renewed credentials are
+saved before the result is published. If the coordinator cannot be reached,
+no refresh request is sent. Without this host-supplied variable, standalone
+sign-in renewal keeps its existing behavior.
+
+Configure-time validation checks the newly entered credentials directly; the host
+records the replacement sign-in when configuration is saved.
