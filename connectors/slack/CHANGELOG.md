@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.12] - 2026-12-05
+
+### Changed
+
+- Group DMs: send one message to several people as one Slack group DM by listing their user IDs or emails, comma-separated.
+
 ### Added
 
 - Group DMs: `post_slack_message`, `schedule_slack_message`, `upload_slack_file` and `compose_slack_message` send to one group DM when given several people's user IDs or emails, comma-separated.
