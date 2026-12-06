@@ -302,8 +302,15 @@ If that fails, confirm that:
 
 ### Host-coordinated sign-in renewal
 
-When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the result is still
+published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, standalone
 sign-in renewal keeps its existing behavior.
+
+Renewal replies are limited to 64 KiB; permits must match the pending operation.
+Temporary provider failures do not mark a refresh token as rejected. Without a
+coordinator, or when it replies `legacy`, rejected tokens are remembered locally
+until a different sign-in replaces them. Coordinated refreshes ask the host again,
+so a sign-in installed elsewhere can restore the connection.

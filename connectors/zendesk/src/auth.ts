@@ -39,8 +39,9 @@ let accountsConfig: AccountsConfig = { accounts: [] };
 let accountsFileUnreadable = false;
 let accounts: Map<string, ZendeskAccount> = new Map();
 
-const coordinated = !!process.env.REBEL_RENEWAL_COORDINATOR_STATE;
-const renewal = new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[zendesk]');
+/** Whether a host coordinates renewal; the coordinator then decides each time, so nothing is cached here. */
+export const coordinated = !!process.env.MCP_RENEWAL_COORDINATOR_STATE;
+const renewal = new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[zendesk]');
 
 /**
  * Refresh tokens the server has refused, per subdomain. Kept in memory so a
@@ -476,7 +477,7 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
           const rejected = (response.status === 400 || response.status === 401)
             && code !== undefined && (coordinated ? code === 'invalid_grant' : RECONNECT_ERROR_CODES.has(code));
           if (rejected && !coordinated) deadRefreshTokens.set(subdomain, input.refreshToken!);
-          if (rejected && memory) memory.authIssue = 'reconnect';
+          if (rejected && !coordinated && memory) memory.authIssue = 'reconnect';
           console.error(rejected
             ? `[Zendesk] Token refresh for the Zendesk account was refused (HTTP ${response.status}${loggableCode(code)}); the account needs to sign in again`
             : `[Zendesk] Token refresh failed for the Zendesk account (HTTP ${response.status}${loggableCode(code)})`);
@@ -516,11 +517,7 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
         // Keep client_id, scope, email, subdomain and any other stored fields.
         const outcome = replaceTokenFileAtomic(subdomain, fileData.refresh_token, { ...onDisk, ...renewed });
         const current = accounts.get(subdomain);
-        if (coordinated && outcome.status !== 'written') {
-          if (outcome.status === 'failed') {
-            console.error('[Zendesk] The renewed token for the Zendesk account could not be saved; retaining it for retry');
-            throw new Error('Renewed Zendesk sign-in could not be saved');
-          }
+        if (coordinated && (outcome.status === 'absent' || outcome.status === 'changed')) {
           console.error(outcome.status === 'absent'
             ? '[Zendesk] The sign-in for the Zendesk account was removed during a token refresh; not saving the renewed token'
             : '[Zendesk] The sign-in for the Zendesk account changed during a token refresh; not saving the renewed token');
@@ -560,6 +557,7 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
           current.expiresAt = expiresAt;
           delete current.authIssue;
         }
+        if (coordinated && outcome.status === 'failed') throw new Error('Renewed Zendesk sign-in could not be saved');
         console.error(`[Zendesk] Token refreshed for the Zendesk account${expiresIn !== undefined ? `, expires in ${expiresIn}s` : ''}`);
       });
     return { ok: true, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt ?? NON_EXPIRING_MS };
@@ -648,7 +646,7 @@ export function removeAccount(subdomain: string): void | Promise<void> {
   assertValidSubdomain(subdomain);
   if (coordinated) {
     return postToBridge('/bundled/zendesk/remove-account', { subdomain },
-    { connector: 'Zendesk', timeoutMs: REQUEST_TIMEOUT_MS, statePath: process.env.REBEL_RENEWAL_COORDINATOR_STATE }).then(reply => {
+    { connector: 'Zendesk', timeoutMs: REQUEST_TIMEOUT_MS, statePath: process.env.MCP_RENEWAL_COORDINATOR_STATE }).then(reply => {
       // Older hosts do not coordinate this connector and have no removal adapter.
       const unsupported = reply.error && /\b(not found|unknown (?:op|operation|route)|unsupported (?:identity|op|operation|route))\b/i.test(reply.error);
       if (!reply.success && !unsupported) throw new Error('Could not disconnect the saved sign-in. Please try again.');

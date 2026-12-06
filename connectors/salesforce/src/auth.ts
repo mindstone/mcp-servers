@@ -105,6 +105,7 @@ function atomicWriteFile(filePath: string, data: string): void {
   );
   try {
     try {
+      fs.fchmodSync(fd, 0o600);
       fs.writeSync(fd, data);
       fs.fsyncSync(fd);
     } finally {
@@ -259,6 +260,8 @@ async function runOAuthCallbackServer(
 
   return new Promise((resolve) => {
     const server = http.createServer(async (req, res) => {
+      res.setHeader('Cache-Control', 'no-store');
+      res.setHeader('Referrer-Policy', 'no-referrer');
       if (!req.url?.startsWith('/callback')) {
         res.writeHead(404);
         res.end('Not found');

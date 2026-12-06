@@ -374,12 +374,19 @@ existing output destinations, upload formats, size limits and file checks apply.
 
 ### Host-coordinated sign-in renewal
 
-When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the result is still
+published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, refreshes run
 locally with the request bounds described below.
 
 Even when this variable is unset, refresh requests now use a 30-second limit
 covering the request and response body and refuse redirects. The existing
 `HUBSPOT_DISABLE_REFRESH` setting also applies when the coordinator answers `legacy`.
+
+Renewal replies are limited to 64 KiB; permits must match the pending operation.
+Temporary provider failures do not mark a refresh token as rejected. Without a
+coordinator, or when it replies `legacy`, rejected tokens are remembered locally
+until a different sign-in replaces them. Coordinated refreshes ask the host again,
+so a sign-in installed elsewhere can restore the connection.

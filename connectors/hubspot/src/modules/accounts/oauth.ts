@@ -12,8 +12,8 @@ import {
   TokenPersistFailedError,
 } from './manager.js';
 
-const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
-  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[hubspot]') : undefined;
+const renewal = process.env.MCP_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[hubspot]') : undefined;
 
 const HUBSPOT_TOKEN_URL = 'https://api.hubapi.com/oauth/v1/token';
 const HUBSPOT_TOKEN_INFO_URL = 'https://api.hubapi.com/oauth/v1/access-tokens';
@@ -182,6 +182,8 @@ const FAILURE_WINDOW_MS = 5 * 60 * 1000;
 const FAILURE_THRESHOLD = 3;
 const COOLDOWN_MS = 60 * 1000;
 
+const unsavedRenewals = new Map<string, { baseline: string; token: TokenData }>();
+const rejectedRefreshTokens = new Map<string, string>();
 const refreshCircuitByEmail = new Map<string, RefreshCircuitState>();
 const defaultRefreshMetrics: RefreshMetrics = {
   emit: () => {
@@ -361,7 +363,7 @@ export class HubSpotOAuthClient {
     }
 
     if (response.status === 429) {
-      if (dispatched) throw new RenewalAttemptError('not_dispatched');
+      if (dispatched) throw new RenewalAttemptError('uncertain');
       const retryAfterSeconds = parseRetryAfterSeconds(response.headers.get('retry-after'));
       throw new RefreshRateLimitedError(retryAfterSeconds);
     }
@@ -382,7 +384,8 @@ export class HubSpotOAuthClient {
       const payload = (parsedBody && typeof parsedBody === 'object')
         ? parsedBody as HubSpotTokenErrorResponse
         : undefined;
-      if (response.status >= 400 && response.status < 500 && payload?.error === 'invalid_grant') {
+      if ((dispatched ? response.status === 400 || response.status === 401
+        : response.status >= 400 && response.status < 500 && response.status !== 408) && payload?.error === 'invalid_grant') {
         return { status: 'auth_required', reason: 'invalid_grant' };
       }
       if (dispatched && response.status >= 400 && response.status < 500 && response.status !== 408) {
@@ -456,6 +459,28 @@ export async function refreshTokenForAccount(
 
     const refreshResult = await withHubSpotCredentialLock(accountsPath, async () =>
       withHubSpotCredentialLock(tokenPath, async (assertLockHealthy) => {
+        const exists = await fs.stat(tokenPath).then(() => true, error => {
+          if ((error as NodeJS.ErrnoException).code === 'ENOENT') return false;
+          throw error;
+        });
+        const latest = exists ? await accountManager.getToken(email) : currentToken;
+        const pending = unsavedRenewals.get(email);
+        if (latest.refresh_token !== currentToken.refresh_token
+          && latest.refresh_token !== pending?.token.refresh_token && latest.refresh_token !== pending?.baseline) {
+          unsavedRenewals.delete(email);
+          currentToken = latest;
+          if (latest.expires_at && latest.expires_at > nowProvider()) return { status: 'ok', token: latest } as const;
+        }
+        const saveRenewedToken = async (token: TokenData) => {
+          const stored = await fs.stat(tokenPath).then(() => accountManager.getToken(email), error => {
+            if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !exists) return undefined;
+            throw error;
+          });
+          if (stored && stored.refresh_token !== latest.refresh_token && stored.refresh_token !== token.refresh_token) {
+            throw new RenewalAttemptError('uncertain');
+          }
+          await accountManager.saveToken(email, token, { lockAlreadyHeld: true });
+        };
         if (renewal) {
           try {
             let nextToken = currentToken;
@@ -475,10 +500,10 @@ export async function refreshTokenForAccount(
                   expires_at: tokens.expiresAt ?? (currentToken.expires_at && currentToken.expires_at > nowProvider()
                     ? currentToken.expires_at : nowProvider() + (nextToken.expires_in ?? 1800) * 1000), user: currentToken.user ?? email,
                   schemaVersion: TOKEN_SCHEMA_VERSION };
-                await accountManager.saveToken(email, nextToken, { lockAlreadyHeld: true });
-              }, async () => {
+                await saveRenewedToken(nextToken);
+              }, async input => {
                 if (shouldDisableRefresh()) throw new LegacyRefreshDisabledError();
-                const result = await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
+                const result = await oauthClient.refreshTokenWithMapping(input.refreshToken!);
                 if (result.status === 'auth_required') throw new RenewalRejectedError();
                 nextToken = { ...currentToken, ...result.token };
                 return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
@@ -492,8 +517,16 @@ export async function refreshTokenForAccount(
             throw error;
           }
         }
-        const tokenResult = await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
+        if (rejectedRefreshTokens.get(email) === currentToken.refresh_token) {
+          return { status: 'auth_required', reason: 'invalid_grant' } as const;
+        }
+        const retained = unsavedRenewals.get(email);
+        const tokenResult = retained && (currentToken.refresh_token === retained.baseline
+          || currentToken.refresh_token === retained.token.refresh_token)
+          ? { status: 'ok' as const, token: retained.token }
+          : await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
         if (tokenResult.status === 'auth_required') {
+          rejectedRefreshTokens.set(email, currentToken.refresh_token!);
           return tokenResult;
         }
 
@@ -507,8 +540,9 @@ export async function refreshTokenForAccount(
           schemaVersion: TOKEN_SCHEMA_VERSION,
         };
 
+        unsavedRenewals.set(email, { baseline: currentToken.refresh_token!, token: nextToken });
         try {
-          await accountManager.saveToken(email, nextToken, { lockAlreadyHeld: true });
+          await saveRenewedToken(nextToken);
         } catch (error) {
           if (error instanceof TokenPersistFailedError) {
             throw error;
@@ -516,6 +550,7 @@ export async function refreshTokenForAccount(
           throw new TokenPersistFailedError(email, tokenPath, nextToken, error);
         }
 
+        unsavedRenewals.delete(email);
         return { status: 'ok', token: nextToken } as const;
       }, opts.lockOptions),
       opts.lockOptions,
@@ -557,6 +592,8 @@ export function __getRefreshStateForTests(email: string): {
 
 export function __resetRefreshStateForTests(): void {
   refreshCircuitByEmail.clear();
+  unsavedRenewals.clear();
+  rejectedRefreshTokens.clear();
   refreshMetrics = defaultRefreshMetrics;
   nowProvider = () => Date.now();
   oauthClientInstance = null;

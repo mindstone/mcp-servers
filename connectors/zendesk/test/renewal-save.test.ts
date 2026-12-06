@@ -13,7 +13,7 @@ beforeEach(() => {
   vi.resetModules();
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zendesk-renewal-save-'));
   bridge = new FakeBridge(directory); spends = 0;
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
   vi.stubEnv('ZENDESK_CONFIG_PATH', directory);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   tokenPath = path.join(directory, 'credentials/acme.token.json');
@@ -32,21 +32,23 @@ function provider(beforeResponse = () => {}) {
   });
 }
 
-it('a failed save retains the pending success and retries saving before publishing without another spend', async () => {
+it.each(['permit', 'legacy'])('a failed save retains the pending success and retries saving before publishing without another spend (%s)', async mode => {
+  bridge.admission = mode;
   provider();
   const auth = await import('../src/auth.js');
   const realFs: typeof import('node:fs') = createRequire(import.meta.url)('node:fs');
   const rename = vi.spyOn(realFs, 'renameSync').mockImplementationOnce(() => { throw Object.assign(new Error('Fixture disk unavailable'), { code: 'EIO' }); });
   syncBuiltinESMExports();
   expect(await auth.refreshToken('acme')).toEqual({ ok: false, reason: 'transient' });
-  expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh']);
+  expect(bridge.calls.map(call => call.op)).toEqual(mode === 'permit' ? ['beforeRefresh', 'publishRefresh'] : ['beforeRefresh']);
+  expect(auth.hasUnsavedRenewal('acme')).toBe(true);
   expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).refresh_token).toBe('old-refresh');
   rename.mockRestore(); syncBuiltinESMExports();
   bridge.beforePublish = () => expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).refresh_token).toBe('rotated-refresh');
   expect(await auth.refreshToken('acme')).toMatchObject({ ok: true, accessToken: 'fresh-access' });
   expect(spends).toBe(1);
-  expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh', 'publishRefresh']);
-  expect(bridge.calls.at(-1)?.publication?.outcome.kind).toBe('success');
+  expect(bridge.calls.map(call => call.op)).toEqual(mode === 'permit' ? ['beforeRefresh', 'publishRefresh', 'publishRefresh'] : ['beforeRefresh']);
+  if (mode === 'permit') expect(bridge.calls.at(-1)?.publication?.outcome.kind).toBe('success');
 });
 
 it.each(['absent', 'changed'])('%s saves publish uncertain and never overwrite a replacement sign-in', async state => {
@@ -69,7 +71,7 @@ it.each([
   [503, { error: 'unsafe-code-with-secrets' }, 'Token refresh failed for the Zendesk account (HTTP 503)'],
   [200, {}, 'returned no access token'],
 ])('direct refresh restores branch diagnostics for HTTP %s', async (status, body, line) => {
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', '');
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
   vi.stubGlobal('fetch', async () => json(body, status));
   const auth = await import('../src/auth.js');
   await auth.refreshToken('acme');
@@ -77,4 +79,28 @@ it.each([
   expect(logged).toContain(line);
   expect(logged).not.toContain('unsafe-code-with-secrets');
   expect(logged).not.toContain('no further provider request');
+});
+
+it.each(['', 'permit', 'legacy'])('keeps reconnect guidance across account reloads and defers to the coordinator (%s)', async mode => {
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode ? bridge.statePath : '');
+  bridge.admission = mode;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+    spends++; return json({ error: 'invalid_grant' }, 400);
+  });
+  const auth = await import('../src/auth.js');
+  for (let i = 0; i < 2; i++) {
+    auth.loadAccounts();
+    expect(await auth.refreshToken('acme')).toEqual({ ok: false, reason: 'reconnect' });
+    if (mode === 'permit') bridge.admission = 'needs_re_sign_in';
+  }
+  expect(spends).toBe(1);
+  expect(bridge.calls.filter(call => call.op === 'beforeRefresh')).toHaveLength(mode ? 2 : 0);
+});
+
+it.each([403, 404, 408, 429, 503])('direct HTTP %i with invalid_grant stays transient', async status => {
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  vi.stubGlobal('fetch', async () => json({ error: 'invalid_grant' }, status));
+  const auth = await import('../src/auth.js');
+  expect(await auth.refreshToken('acme')).toEqual({ ok: false, reason: 'transient' });
 });

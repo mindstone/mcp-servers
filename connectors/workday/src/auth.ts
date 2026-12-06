@@ -24,12 +24,13 @@ import { bridgeRequest } from './bridge.js';
 
 let workdayHost: string = '';
 let workdayTenant: string = process.env.WORKDAY_TENANT ?? '';
-const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
-  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[workday]') : undefined;
+const renewal = process.env.MCP_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[workday]') : undefined;
 
 let clientId: string = process.env.WORKDAY_CLIENT_ID ?? '';
 let clientSecret: string = process.env.WORKDAY_CLIENT_SECRET ?? '';
 let refreshToken: string = process.env.WORKDAY_REFRESH_TOKEN ?? '';
+let savedRefreshToken = refreshToken;
 
 // ── Token cache ──
 
@@ -81,6 +82,7 @@ export function getRefreshToken(): string {
 
 export function setRefreshToken(t: string): void {
   refreshToken = t;
+  savedRefreshToken = t;
 }
 
 export function clearTokenCache(): void {
@@ -438,6 +440,18 @@ export type TokenGrantResult =
   | { ok: true; token: TokenResponse }
   | { ok: false; failure: TokenGrantFailure };
 
+async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
+  // Client-credentials grants can return the first refresh token, with no predecessor.
+  const reply = await bridgeRequest('/bundled/workday/update-refresh-token', {
+    refreshToken, ...(baseline || spentRefreshToken ? { replaces: [...new Set([baseline, spentRefreshToken].filter(Boolean))] } : {}),
+  });
+  const superseded = !reply.success && reply.code === 'superseded';
+  if (superseded) console.error('[workday] Renewed sign-in was replaced by a newer sign-in; nothing was saved.');
+  if (reply.success && savedRefreshToken === baseline) savedRefreshToken = refreshToken;
+  return { ...reply, superseded };
+}
+
+let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefined;
 /**
  * The only token grant in this connector: getAccessToken and
  * configure_workday_credentials both go through it, and both apply its result
@@ -446,17 +460,23 @@ export type TokenGrantResult =
  * leaves a dead token behind — which is how setup used to lose it.
  *
  * Re-resolves the host first and refuses non-public records, so no
- * credential-bearing request leaves the process without that check. Sets no
- * module state.
+ * credential-bearing request leaves the process without that check.
  */
 export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+  const replaces = savedRefreshToken;
   if (renewal && creds.refreshToken) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-workday', envKey: 'WORKDAY_REFRESH_TOKEN' }, creds.refreshToken!,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      refreshToken => bridgeRequest('/bundled/workday/update-refresh-token', { refreshToken }));
+      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken));
   }
-  return requestTokenDirect(creds);
+  if (creds.refreshToken && rejectedGrant?.refreshToken === creds.refreshToken) return rejectedGrant.result;
+  const result = await requestTokenDirect(creds);
+  if (creds.refreshToken && !result.ok && result.failure.kind === 'http'
+    && (result.failure.status === 400 || result.failure.status === 401) && result.failure.code === 'invalid_grant') {
+    rejectedGrant = { refreshToken: creds.refreshToken, result };
+  }
+  return result;
 }
 
 export async function requestTokenDirect(creds: TokenGrantCredentials, dispatched: () => void = () => {}): Promise<TokenGrantResult> {
@@ -547,6 +567,9 @@ export async function getAccessToken(): Promise<string> {
     return cachedAccessToken;
   }
 
+  const replaces = savedRefreshToken;
+  const grantRefreshToken = refreshToken;
+  const coordinatedGrant = !!renewal && !!refreshToken;
   const result = await requestToken({
     host: workdayHost,
     tenant: workdayTenant,
@@ -587,12 +610,11 @@ export async function getAccessToken(): Promise<string> {
     }
   }
 
+  if (refreshToken !== grantRefreshToken) return getAccessToken();
   const adopted = adoptTokenResponse(result.token);
-  if (adopted.rotated && !renewal) {
-    bridgeRequest('/bundled/workday/update-refresh-token', {
-      refreshToken: adopted.refreshToken,
-    }).then((reply) => {
-      if (!reply.success) {
+  if (adopted.rotated && !coordinatedGrant) {
+    persistRefreshToken(adopted.refreshToken, replaces, grantRefreshToken).then((reply) => {
+      if (!reply.success && !reply.superseded) {
         // Fixed text only: the reply's own error text is not logged.
         console.error('[Workday] Bridge declined to persist the rotated refresh token.');
       }

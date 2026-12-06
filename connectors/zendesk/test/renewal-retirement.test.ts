@@ -9,7 +9,7 @@ beforeEach(() => {
   vi.resetModules();
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'zendesk-retirement-'));
   const bridge = new FakeBridge(directory);
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
   vi.stubEnv('ZENDESK_CONFIG_PATH', directory);
   vi.spyOn(console, 'error').mockImplementation(() => {});
   tokenPath = path.join(directory, 'credentials/acme.token.json');

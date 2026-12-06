@@ -11,6 +11,16 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- Sign-in refresh requests have a 30-second limit covering the request and its response body, and refuse redirects so credentials stay at the token endpoint.
+- Hosts can optionally coordinate sign-in renewal through `MCP_RENEWAL_COORDINATOR_STATE`, so concurrent connector processes share one renewal. Without it, the connector refreshes its own sign-in.
+
+### Fixed
+
+- A failed save keeps the renewed sign-in for retry, and a refused refresh token is not sent again. A new sign-in takes precedence over a stale refresh.
+- With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
+
 ## [0.5.1] - 2026-12-03
 
 ### Changed

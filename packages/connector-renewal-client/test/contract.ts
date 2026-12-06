@@ -26,7 +26,7 @@ export function renewalContractTests(api: TestApi,
     let provider: (init?: RequestInit) => Promise<Response>;
 
     const start = async (coordinated = true) => {
-      vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', coordinated ? bridge.statePath : '');
+      vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', coordinated ? bridge.statePath : '');
       vi.stubEnv('MCP_HOST_BRIDGE_STATE', bridge.statePath);
       fixture = await prepare(directory, bridge);
     };
@@ -105,7 +105,8 @@ export function renewalContractTests(api: TestApi,
     });
     it.each([
       [400, 'invalid_grant', 'rejected'], [401, 'invalid_grant', 'rejected'], [401, 'invalid_client', 'not_dispatched'],
-      [429, 'rate_limited', 'not_dispatched'], [503, 'server_error', 'uncertain'],
+      [429, 'rate_limited', 'uncertain'], [503, 'server_error', 'uncertain'], [408, 'invalid_grant', 'uncertain'],
+      [429, 'invalid_grant', 'uncertain'], [503, 'invalid_grant', 'uncertain'],
     ])('HTTP %i / %s publishes %s', async (status, error, outcome) => {
       await start();
       provider = async () => json({ error }, status);

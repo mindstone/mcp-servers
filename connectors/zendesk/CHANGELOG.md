@@ -11,6 +11,16 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- Sign-in refresh requests have a 30-second limit covering the request and its response body, and refuse redirects so credentials stay at the token endpoint.
+- Hosts can optionally coordinate sign-in renewal through `MCP_RENEWAL_COORDINATOR_STATE`, so concurrent connector processes share one renewal. Without it, the connector refreshes its own sign-in.
+
+### Fixed
+
+- Renewed sign-ins survive a failed save in memory, including when a coordinating host asks the connector to refresh itself. Rejected tokens are remembered, and other HTTP client errors no longer incorrectly ask for reconnection.
+- With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
+
 ### Added
 
 - OAuth sign-ins refresh as a public (PKCE) client: the refresh uses the token file's `client_id`, else `ZENDESK_CLIENT_ID`, and needs no client secret. Token files may carry optional `client_id` and `scope` fields; the stored scope is kept on refresh.

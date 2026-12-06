@@ -3,6 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { http, HttpResponse, delay } from 'msw';
+import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { FakeBridge } from '../../../packages/connector-renewal-client/test/fake-bridge.js';
 import { mswServer } from './helpers/setup.js';
 
@@ -23,7 +24,7 @@ afterEach(() => {
 
 it('parallel resource 401s invoke refreshFn once, save, publish, and retry with the renewed token', async () => {
   const bridge = new FakeBridge(directory);
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
   const auth = await import('../src/auth.js');
   const accountId = 'jane.example_com';
   auth.saveToken(accountId, { access_token: 'stale-access', refresh_token: 'old-refresh',
@@ -61,4 +62,35 @@ it('parallel resource 401s invoke refreshFn once, save, publish, and retry with 
   expect(spends).toBe(1);
   expect(conn.refreshToken).toBe('rotated-refresh');
   expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh', 'publishRefresh']);
+});
+
+it('two tool calls keep SESSION_EXPIRED reconnect guidance after one rejection without a coordinator', async () => {
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  const auth = await import('../src/auth.js');
+  const accountId = 'jane.example_com';
+  auth.saveToken(accountId, { access_token: 'stale-access', refresh_token: 'old-refresh',
+    instance_url: 'https://acme.salesforce.com', username: 'jane@example.com' });
+  auth.saveAccounts({ accounts: [{ id: accountId, username: 'jane@example.com',
+    instance_url: 'https://acme.salesforce.com', is_sandbox: false, connected_at: new Date().toISOString() }] });
+  let spends = 0;
+  mswServer.use(
+    http.post('https://login.salesforce.com/services/oauth2/token', () => {
+      spends++;
+      return HttpResponse.json({ error: 'invalid_grant', error_description: 'expired access/refresh token' }, { status: 400 });
+    }),
+    http.get('https://acme.salesforce.com/services/data/*/query', () =>
+      HttpResponse.json([{ message: 'Session expired', errorCode: 'INVALID_SESSION_ID' }], { status: 401 })),
+  );
+  const { registerQueryTools } = await import('../src/tools/query.js');
+  let query!: (args: { query: string }) => Promise<{ content: Array<{ text: string }> }>;
+  registerQueryTools({ registerTool: (name: string, _schema: unknown, handler: typeof query) => {
+    if (name === 'salesforce_query') query = handler;
+  } } as unknown as McpServer);
+  for (let call = 0; call < 2; call++) {
+    const result = await query({ query: 'SELECT Id FROM Account' });
+    expect(JSON.parse(result.content[0].text)).toMatchObject({
+      error: 'Session expired', code: 'SESSION_EXPIRED', resolution: 'Call salesforce_connect_account to re-connect.',
+    });
+  }
+  expect(spends).toBe(1);
 });

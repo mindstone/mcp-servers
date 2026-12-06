@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, renewalFailureOutcome } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalSaveError, renewalFailureOutcome } from './vendor/renewalCoordinatorClient.js';
 import jsforce from 'jsforce';
 import {
   ConnectorError,
@@ -20,9 +20,11 @@ import {
 } from './auth.js';
 import { enrichFieldError } from './field-suggestions.js';
 
-const renewal = new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[salesforce]');
+const renewal = new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[salesforce]');
 
 const TOKEN_SAVE_FAILED = 'Failed to save refreshed token';
+const HttpsUrl = z.string().url().refine(value => new URL(value).protocol === 'https:');
+const RefreshMetadata = z.object({ instanceUrl: HttpsUrl.optional(), identityUrl: HttpsUrl.optional() });
 const REFRESH_TOKEN_EXPIRED = 'expired access/refresh token';
 
 // Connection cache per account
@@ -125,43 +127,76 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
           throw providerError;
         }
         const result = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1).optional(),
-          instance_url: z.string().url().optional(), id: z.string().url().optional() })
+          instance_url: HttpsUrl.optional(), id: HttpsUrl.optional() })
           .passthrough().parse(await response.json());
         return { accessToken: result.access_token, refreshToken: result.refresh_token ?? input.refreshToken,
           expiresAt: Date.now() + 2 * 60 * 60 * 1000,
           instanceUrl: result.instance_url ?? connection.instanceUrl, identityUrl: result.id, oauthResponse: result };
       }, async tokens => {
-        saved = { ...saved, instance_url: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : saved.instance_url, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
+        RefreshMetadata.parse(tokens);
+        const baseline = saved.refresh_token;
+        const persist = () => {
+          const latest = loadToken(resolvedId);
+          if (!latest || latest.refresh_token !== baseline && latest.refresh_token !== tokens.refreshToken) {
+            throw new RenewalAttemptError('uncertain');
+          }
+          saveToken(resolvedId, next);
+        };
+        const next = { ...saved, instance_url: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : saved.instance_url, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
           expires_at: tokens.expiresAt ?? (saved.expires_at && saved.expires_at > Date.now()
             ? saved.expires_at : Date.now() + 2 * 60 * 60 * 1000) };
+        const latest = loadToken(resolvedId);
+        if (!latest || latest.refresh_token !== baseline && latest.refresh_token !== tokens.refreshToken) {
+          throw new RenewalAttemptError('uncertain');
+        }
         connection.accessToken = tokens.accessToken;
         connection.refreshToken = tokens.refreshToken;
         try {
-          saveToken(resolvedId, saved);
+          persist();
+          saved = next;
           unsavedTokens.delete(connection);
-        } catch {
-          unsavedTokens.set(connection, () => saveToken(resolvedId, saved));
+        } catch (error) {
+          if (error instanceof RenewalAttemptError) throw error;
+          unsavedTokens.set(connection, persist);
           console.error(`[Salesforce MCP] Failed to save refreshed token for account ${resolvedId}`);
           throw new Error(TOKEN_SAVE_FAILED);
         }
       }).then(tokens => {
-        const identity = typeof tokens.identityUrl === 'string' ? new URL(tokens.identityUrl) : undefined;
-        const parts = identity?.pathname.split('/');
-        connection._establish({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
-          instanceUrl: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : connection.instanceUrl,
-          userInfo: parts && parts.length >= 4 ? { id: parts[3], organizationId: parts[2], url: identity!.href } : undefined });
-        // jsforce types this as the full authorization response, although refresh
-        // responses can omit fields. Preserve the validated provider payload unchanged.
-        const response = tokens.oauthResponse ?? {
-          access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
-          instance_url: connection.instanceUrl, id: tokens.identityUrl,
+        let response: unknown;
+        try {
+          RefreshMetadata.parse(tokens);
+          const identity = typeof tokens.identityUrl === 'string' ? new URL(tokens.identityUrl) : undefined;
+          const parts = identity?.pathname.split('/');
+          connection._establish({ accessToken: tokens.accessToken, refreshToken: tokens.refreshToken,
+            instanceUrl: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : connection.instanceUrl,
+            userInfo: parts && parts.length >= 4 ? { id: parts[3], organizationId: parts[2], url: identity!.href } : undefined });
+          // jsforce types this as the full authorization response, although refresh
+          // responses can omit fields. Preserve the validated provider payload unchanged.
+          response = tokens.oauthResponse ?? {
+            access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
+            instance_url: connection.instanceUrl, id: tokens.identityUrl,
+          };
+          // jsforce emits inside its callback before resolving its refresh promise.
+          // Emit first, so a throwing listener becomes one error callback, never a hung refresh.
+          connection.emit('refresh', tokens.accessToken, response);
+        } catch {
+          callback(new Error('Salesforce sign-in renewal could not be completed'));
+          return;
+        }
+        const emit = connection.emit;
+        connection.emit = function (event, ...args) {
+          return event === 'refresh' ? false : emit.call(this, event, ...args);
         };
-        callback(undefined, tokens.accessToken, response as Awaited<ReturnType<typeof connection.oauth2.refreshToken>>);
+        try {
+          callback(undefined, tokens.accessToken, response as Awaited<ReturnType<typeof connection.oauth2.refreshToken>>);
+        } finally { connection.emit = emit; }
       }, error => {
         const rejected = error instanceof RenewalRejectedError
           || error instanceof RenewalAttemptError && error.outcome === 'rejected';
         if (providerError) { callback(providerError); return; }
-        if (!process.env.REBEL_RENEWAL_COORDINATOR_STATE && error instanceof Error) { callback(error); return; }
+        if (error instanceof RenewalSaveError) { callback(new Error(TOKEN_SAVE_FAILED)); return; }
+        if (rejected) { callback(new Error(REFRESH_TOKEN_EXPIRED)); return; }
+        if (!process.env.MCP_RENEWAL_COORDINATOR_STATE && error instanceof Error) { callback(error); return; }
         callback(new Error(rejected ? REFRESH_TOKEN_EXPIRED
           : error instanceof Error && error.message === TOKEN_SAVE_FAILED ? TOKEN_SAVE_FAILED
           : 'Salesforce sign-in renewal is temporarily unavailable'));

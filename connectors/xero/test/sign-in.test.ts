@@ -1,3 +1,4 @@
+import { RenewalRejectedError } from "../src/vendor/renewalCoordinatorClient.js";
 import * as fs from "node:fs";
 import * as http from "node:http";
 import type { AddressInfo } from "node:net";
@@ -180,6 +181,13 @@ describe("xero_sign_in", () => {
     state.mode = "refresh-token";
     expect(await signInToXero()).toMatchObject({ ok: true, message: "Already signed in to Xero." });
     expect(host.requests).toHaveLength(0);
+  });
+
+  it("opens sign-in after the coordinator remembers a rejection", async () => {
+    state.mode = "refresh-token";
+    state.authenticate.mockRejectedValue(new RenewalRejectedError());
+    expect(await signInToXero()).toMatchObject({ ok: true, status: "authenticated" });
+    expect(host.requests).toHaveLength(1);
   });
 
   it("signs in again when Xero no longer accepts the saved sign-in", async () => {

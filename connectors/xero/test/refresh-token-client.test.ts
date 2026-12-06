@@ -11,11 +11,10 @@ vi.mock("../src/auth/bridge.js", () => ({
   BRIDGE_SIGN_IN_TIMEOUT_MS: 300_000,
 }));
 
-import {
-  RefreshTokenXeroClient,
-  UPDATE_REFRESH_TOKEN_PATH,
-  XeroRefreshError,
-} from "../src/clients/xero-client.js";
+let RefreshTokenXeroClient: typeof import("../src/clients/xero-client.js").RefreshTokenXeroClient;
+let XeroRefreshError: typeof import("../src/clients/xero-client.js").XeroRefreshError;
+type XeroRefreshError = import("../src/clients/xero-client.js").XeroRefreshError;
+let UPDATE_REFRESH_TOKEN_PATH: string;
 import { XERO_CONNECTIONS_URL, XERO_TOKEN_URL } from "../src/auth/token-grant.js";
 
 const keys = { clientId: "test-client-id", clientSecret: "test-client-secret" };
@@ -44,7 +43,9 @@ function grantedToken(refreshToken: string, accessToken = "access-1") {
   });
 }
 
-beforeEach(() => {
+beforeEach(async () => {
+  vi.resetModules();
+  ({ RefreshTokenXeroClient, XeroRefreshError, UPDATE_REFRESH_TOKEN_PATH } = await import("../src/clients/xero-client.js"));
   bridgeRequest.mockReset().mockResolvedValue({ success: true });
   fetchMock = vi.fn();
   vi.stubGlobal("fetch", fetchMock);
@@ -77,6 +78,7 @@ describe("RefreshTokenXeroClient", () => {
     expect(client.tenantId).toBe("tenant-1");
     expect(bridgeRequest).toHaveBeenCalledWith(UPDATE_REFRESH_TOKEN_PATH, {
       refreshToken: "refresh-2",
+      replaces: ["refresh-1"],
     });
   });
 

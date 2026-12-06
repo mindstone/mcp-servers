@@ -16,8 +16,16 @@ import { bridgeRequest } from "./bridge.js";
 import { z } from "zod";
 import { XeroConnectorError } from "../helpers/connector-error.js";
 
-const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
-  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[xero]') : undefined;
+let renewal: ConnectorRenewal | undefined;
+let renewalInitialized = false;
+export function getRenewalCoordinator(): ConnectorRenewal | undefined {
+  if (!renewalInitialized) {
+    renewalInitialized = true;
+    const statePath = process.env.MCP_RENEWAL_COORDINATOR_STATE;
+    renewal = statePath ? new ConnectorRenewal(statePath, '[xero]') : undefined;
+  }
+  return renewal;
+}
 
 export const XERO_TOKEN_URL = "https://identity.xero.com/connect/token";
 export const XERO_CONNECTIONS_URL = "https://api.xero.com/connections";
@@ -85,18 +93,34 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
   return OAUTH_ERROR_CODES.find((code) => code === error);
 }
 
-/** One refresh-token grant. Holds no state; the caller adopts the result. */
+let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefined;
+export async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
+  const result = await bridgeRequest('/bundled/xero/update-refresh-token', { refreshToken, replaces: [...new Set([baseline, spentRefreshToken])] });
+  const superseded = !result.success && result.code === 'superseded';
+  if (superseded) console.error('Xero: renewed sign-in was replaced by a newer sign-in; nothing was saved.');
+  return { ...result, superseded };
+}
+
+/** One refresh-token grant; the caller adopts the result. */
 export async function requestRefreshGrant(
   keys: ClientKeys,
   refreshToken: string,
+  save: (token: string, spentRefreshToken: string) => Promise<{ success: boolean; superseded?: boolean }> = (token, spentRefreshToken) => persistRefreshToken(token, refreshToken, spentRefreshToken),
 ): Promise<TokenGrantResult> {
+  const renewal = getRenewalCoordinator();
   if (renewal) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refreshToken,
       (token, dispatched) => requestRefreshGrantDirect(keys, token, dispatched),
-      token => bridgeRequest('/bundled/xero/update-refresh-token', { refreshToken: token }), 1800);
+      save, 1800);
   }
-  return requestRefreshGrantDirect(keys, refreshToken);
+  if (refreshToken && rejectedGrant?.refreshToken === refreshToken) return rejectedGrant.result;
+  const result = await requestRefreshGrantDirect(keys, refreshToken);
+  if (refreshToken && !result.ok && result.failure.kind === 'http'
+    && (result.failure.status === 400 || result.failure.status === 401) && result.failure.code === 'invalid_grant') {
+    rejectedGrant = { refreshToken: refreshToken, result };
+  }
+  return result;
 }
 
 export async function requestRefreshGrantDirect(keys: ClientKeys, refreshToken: string,

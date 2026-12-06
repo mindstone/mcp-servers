@@ -2,7 +2,7 @@ import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import * as fs from 'fs';
 import * as path from 'path';
-import { createTempConfig } from '@mindstone/mcp-test-harness';
+import { createTempConfig } from '../../../test-harness/src/index.js';
 import { mswServer } from './helpers/setup.js';
 import { createZendeskHandlers } from './helpers/zendesk-mock-server.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';

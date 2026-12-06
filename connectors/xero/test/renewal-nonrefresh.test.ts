@@ -8,7 +8,7 @@ afterEach(() => {
 
 it('Custom Connection client_credentials bypasses the configured coordinator', async () => {
   vi.resetModules();
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', '/fixture-coordinator-must-not-be-read');
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '/fixture-coordinator-must-not-be-read');
   vi.stubEnv('XERO_CLIENT_ID', 'client');
   vi.stubEnv('XERO_CLIENT_SECRET', 'fixture');
   vi.stubEnv('XERO_REFRESH_TOKEN', '');

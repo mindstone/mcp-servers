@@ -8,7 +8,7 @@ import {
   MAX_COMMENTS_PER_TICKET,
   assertValidSubdomain,
 } from './types.js';
-import { getAuthHeader, refreshToken } from './auth.js';
+import { coordinated, getAuthHeader, refreshToken } from './auth.js';
 
 function parseRetryAfterMs(header: string | null): number {
   if (!header) return 1000;
@@ -156,7 +156,7 @@ export async function zendeskFetch<T>(
       console.error(`[Zendesk API] 401 Unauthorized for ${logTarget}, attempting token refresh`);
       const result = await refreshToken(account.subdomain);
       if (!result.ok) {
-        if (result.reason !== 'transient') account.authIssue = result.reason;
+        if (result.reason !== 'transient' && !coordinated) account.authIssue = result.reason;
         throw authIssueError(result.reason);
       }
       // The caller's object may not be the one in the accounts map

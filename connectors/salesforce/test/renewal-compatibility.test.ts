@@ -26,7 +26,7 @@ async function connection() {
 
 it.each([false, true])('refresh emits the complete provider response payload (coordinated %s)', async coordinated => {
   const bridge = new FakeBridge(directory);
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', coordinated ? bridge.statePath : '');
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', coordinated ? bridge.statePath : '');
   const response = { access_token: 'fresh-access', refresh_token: 'rotated-refresh', instance_url: 'https://acme.salesforce.com',
     id: 'https://login.salesforce.com/id/org/user', issued_at: '1800000000000', signature: 'fixture-signature', token_type: 'Bearer', scope: 'api refresh_token' };
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.startsWith('http://127.0.0.1:') ? bridge.fetch(url, init) : Promise.resolve(json(response)));
@@ -44,7 +44,7 @@ it.each([
   [true, 'invalid_client', 'client credentials are invalid'],
 ])('refresh retains provider error name and description (coordinated %s, %s)', async (coordinated, code, description) => {
   const bridge = new FakeBridge(directory);
-  vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', coordinated ? bridge.statePath : '');
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', coordinated ? bridge.statePath : '');
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.startsWith('http://127.0.0.1:') ? bridge.fetch(url, init)
     : Promise.resolve(json({ error: code, error_description: description }, 400)));
   const { conn } = await connection();
@@ -55,4 +55,45 @@ it.each([
     expect(initiated).rejects.toThrow(`Unable to refresh session due to: ${description}`),
     expect(waiting).rejects.toMatchObject({ name: code, message: description }),
   ]);
+});
+
+it.each(['', 'permit', 'legacy'])('an in-flight refresh preserves a replacement sign-in (%s)', async mode => {
+  const bridge = new FakeBridge(directory); bridge.admission = mode;
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode ? bridge.statePath : '');
+  const { conn, auth, accountId } = await connection();
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+    auth.saveToken(accountId, { access_token: 'replacement-access', refresh_token: 'replacement-refresh',
+      instance_url: 'https://acme.salesforce.com', username: 'jane@example.com' });
+    return json({ access_token: 'stale-access', refresh_token: 'stale-refresh' });
+  });
+  await expect(conn._refreshDelegate!.refresh(0)).rejects.toThrow();
+  expect(auth.loadToken(accountId)?.refresh_token).toBe('replacement-refresh');
+  expect(conn.accessToken).not.toBe('stale-access');
+});
+
+it.each([
+  { identityUrl: 'malformed' },
+  { identityUrl: 'http://login.salesforce.com/id/org/user' },
+  { instanceUrl: 'http://acme.salesforce.com' },
+])('refuses invalid coordinator URL metadata before saving (%j)', async metadata => {
+  const bridge = new FakeBridge(directory); bridge.admission = 'current';
+  Object.assign(bridge.current, metadata);
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+  vi.stubGlobal('fetch', (url: string, init?: RequestInit) => bridge.fetch(url, init));
+  const { conn, auth, accountId } = await connection();
+  await expect(conn._refreshDelegate!.refresh(0)).rejects.toThrow();
+  expect(conn._refreshDelegate!.isRefreshing()).toBe(false);
+  expect(auth.loadToken(accountId)?.refresh_token).toBe('old-refresh');
+});
+
+it('a throwing refresh listener rejects promptly and leaves no pending refresh', async () => {
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  vi.stubGlobal('fetch', async () => json({ access_token: 'fresh-access', refresh_token: 'rotated-refresh' }));
+  const { conn } = await connection();
+  const listener = vi.fn(() => { throw new Error('fixture listener failure'); });
+  conn.on('refresh', listener);
+  await expect(conn._refreshDelegate!.refresh(0)).rejects.toThrow('could not be completed');
+  expect(listener).toHaveBeenCalledTimes(1);
+  expect(conn._refreshDelegate!.isRefreshing()).toBe(false);
 });

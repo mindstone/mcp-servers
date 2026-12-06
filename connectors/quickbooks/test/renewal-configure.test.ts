@@ -13,7 +13,7 @@ it.each(['current', 'needs_re_sign_in', 'wait'])('configure validates and saves 
   try {
     const bridge = new FakeBridge(directory);
     bridge.admission = admission;
-    vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
     vi.stubEnv('MCP_HOST_BRIDGE_STATE', bridge.statePath);
     const providerCalls: RequestInit[] = [];
     const configured: unknown[] = [];

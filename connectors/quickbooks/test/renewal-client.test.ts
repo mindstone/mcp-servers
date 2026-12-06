@@ -3,7 +3,7 @@ import os from 'node:os';
 import path from 'node:path';
 import { beforeEach, afterEach, expect, it, vi } from 'vitest';
 import { FakeBridge } from '../../../packages/connector-renewal-client/test/fake-bridge.js';
-import { ConnectorRenewal, RenewalWaitError } from '../src/vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, RenewalWaitError } from '../../../packages/connector-renewal-client/src/client.js';
 
 let directory: string;
 let bridge: FakeBridge;
@@ -56,8 +56,8 @@ it('a failed save retains the success for retry and never spends again', async (
   const renewal = new ConnectorRenewal(bridge.statePath, '[test]');
   const request = vi.fn(async () => output);
   const save = vi.fn().mockRejectedValueOnce(new Error('Fixture disk unavailable')).mockResolvedValue(undefined);
-  await expect(renewal.refresh(identity, input, request, save)).rejects.toThrow('Fixture disk unavailable');
-  expect(bridge.calls.some(call => call.op === 'publishRefresh')).toBe(false);
+  await expect(renewal.refresh(identity, input, request, save)).rejects.toThrow('Renewed sign-in could not be saved');
+  expect(bridge.calls.at(-1)?.publication?.outcome.kind).toBe('success');
   await expect(renewal.refresh(identity, input, request, save)).resolves.toMatchObject(output);
   expect(request).toHaveBeenCalledTimes(1);
   expect(save).toHaveBeenCalledTimes(2);

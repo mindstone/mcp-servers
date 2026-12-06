@@ -1,3 +1,4 @@
+import { RenewalRejectedError } from "../vendor/renewalCoordinatorClient.js";
 import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 
 import {
@@ -86,7 +87,7 @@ export async function signInToXero(): Promise<SignInResult> {
     // A Web app's keys cannot use a Custom Connection's grant; an expired or
     // revoked sign-in cannot be renewed. Both mean: sign in again. A rate
     // limit or Xero outage gets its own "try again" words instead.
-    if (error instanceof XeroClientCredentialsRefusedError) return signInInBrowser();
+    if (error instanceof XeroClientCredentialsRefusedError || error instanceof RenewalRejectedError) return signInInBrowser();
     if (error instanceof XeroRefreshError && needsNewSignIn(error.failure)) {
       return signInInBrowser();
     }

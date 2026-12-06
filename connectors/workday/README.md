@@ -170,9 +170,10 @@ node dist/index.js
 
 ### Host-coordinated sign-in renewal
 
-When the host supplies `REBEL_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
+When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the result is still
+published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, refreshes run
 locally with the request bounds described below.
 
@@ -181,3 +182,9 @@ through the response body. Error responses are now read within that limit to
 recognize `invalid_grant`; provider error bodies are never exposed in messages.
 Configure-time validation checks the newly entered credentials directly; the host
 records the replacement sign-in when configuration is saved.
+
+Renewal replies are limited to 64 KiB; permits must match the pending operation.
+Temporary provider failures do not mark a refresh token as rejected. Without a
+coordinator, or when it replies `legacy`, rejected tokens are remembered locally
+until a different sign-in replaces them. Coordinated refreshes ask the host again,
+so a sign-in installed elsewhere can restore the connection.

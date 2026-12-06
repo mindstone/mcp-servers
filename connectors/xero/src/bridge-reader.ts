@@ -50,6 +50,7 @@ const bridgeResponseSchema = z.object({
   username: z.string().optional(),
   warning: z.string().optional(),
   error: z.string().optional(),
+  code: z.literal('superseded').optional().catch(undefined),
 });
 
 export type BridgeResponse = z.infer<typeof bridgeResponseSchema>;
@@ -137,9 +138,10 @@ export async function postToBridge(
   if (!parsed.success) {
     return { success: false, error: 'Bridge returned an unexpected response shape' };
   }
-  const { success, username, warning, error } = parsed.data;
+  const { success, username, warning, error, code } = parsed.data;
   return {
     success,
+    ...(response.status === 409 && !success && code === 'superseded' ? { code } : {}),
     ...(username ? { username: wrapUntrusted(username, `${connector}:bridge.username`) } : {}),
     ...(warning ? { warning: wrapUntrusted(warning, `${connector}:bridge.warning`) } : {}),
     ...(error ? { error: wrapUntrusted(error, `${connector}:bridge.error`) } : {}),

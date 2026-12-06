@@ -19,14 +19,15 @@ import { z } from 'zod';
 import { QuickBooksError, TOKEN_URL, USER_AGENT, REQUEST_TIMEOUT_MS } from './types.js';
 import { bridgeRequest } from './bridge.js';
 
-const renewal = process.env.REBEL_RENEWAL_COORDINATOR_STATE
-  ? new ConnectorRenewal(process.env.REBEL_RENEWAL_COORDINATOR_STATE, '[quickbooks]') : undefined;
+const renewal = process.env.MCP_RENEWAL_COORDINATOR_STATE
+  ? new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[quickbooks]') : undefined;
 
 // ── Runtime credentials ──
 
 let clientId: string = process.env.QUICKBOOKS_CLIENT_ID ?? '';
 let clientSecret: string = process.env.QUICKBOOKS_CLIENT_SECRET ?? '';
 let refreshToken: string = process.env.QUICKBOOKS_REFRESH_TOKEN ?? '';
+let savedRefreshToken = refreshToken;
 let realmId: string = process.env.QUICKBOOKS_REALM_ID ?? '';
 let environment: string = (() => {
   const envVal = process.env.QUICKBOOKS_ENVIRONMENT ?? 'production';
@@ -69,6 +70,7 @@ export function getRefreshToken(): string {
 
 export function setRefreshToken(t: string): void {
   refreshToken = t;
+  savedRefreshToken = t;
 }
 
 export function getRealmId(): string {
@@ -173,15 +175,33 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
   return OAUTH_ERROR_CODES.find((code) => code === error);
 }
 
-/** One refresh-token grant. Sets no module state; callers adopt the result. */
+async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
+  const reply = await bridgeRequest('/bundled/quickbooks/update-refresh-token', {
+    refreshToken, replaces: [...new Set([baseline, spentRefreshToken])],
+  });
+  const superseded = !reply.success && reply.code === 'superseded';
+  if (superseded) console.error('[quickbooks] Renewed sign-in was replaced by a newer sign-in; nothing was saved.');
+  if (reply.success && savedRefreshToken === baseline) savedRefreshToken = refreshToken;
+  return { ...reply, superseded };
+}
+
+let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefined;
+/** One refresh-token grant; callers adopt the result. */
 export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+  const replaces = savedRefreshToken;
   if (renewal) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-quickbooks', envKey: 'QUICKBOOKS_REFRESH_TOKEN' }, creds.refreshToken,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      refreshToken => bridgeRequest('/bundled/quickbooks/update-refresh-token', { refreshToken }));
+      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken));
   }
-  return requestTokenDirect(creds);
+  if (creds.refreshToken && rejectedGrant?.refreshToken === creds.refreshToken) return rejectedGrant.result;
+  const result = await requestTokenDirect(creds);
+  if (creds.refreshToken && !result.ok && result.failure.kind === 'http'
+    && (result.failure.status === 400 || result.failure.status === 401) && result.failure.code === 'invalid_grant') {
+    rejectedGrant = { refreshToken: creds.refreshToken, result };
+  }
+  return result;
 }
 
 export async function requestTokenDirect(creds: TokenGrantCredentials, dispatched: () => void = () => {}): Promise<TokenGrantResult> {
@@ -197,6 +217,7 @@ export async function requestTokenDirect(creds: TokenGrantCredentials, dispatche
     dispatched();
     response = await fetch(TOKEN_URL, {
       method: 'POST',
+      redirect: 'error',
       signal,
       headers: {
         Authorization: authHeader,
@@ -260,6 +281,8 @@ export async function getAccessToken(): Promise<string> {
     return cachedAccessToken;
   }
 
+  const replaces = savedRefreshToken;
+  const grantRefreshToken = refreshToken;
   const result = await requestToken({ clientId, clientSecret, refreshToken });
   if (!result.ok) {
     const { failure } = result;
@@ -291,15 +314,14 @@ export async function getAccessToken(): Promise<string> {
     }
   }
 
+  if (refreshToken !== grantRefreshToken) return getAccessToken();
   const adopted = adoptTokenResponse(result.token);
   if (adopted.rotated && !renewal) {
-    bridgeRequest('/bundled/quickbooks/update-refresh-token', {
-      refreshToken: adopted.refreshToken,
-    })
+    persistRefreshToken(adopted.refreshToken, replaces, grantRefreshToken)
       .then((result) => {
         // A refused save leaves the old token on disk, so a restart would fail
         // to authenticate: say so rather than drop it silently.
-        if (!result.success) {
+        if (!result.success && !result.superseded) {
           console.error('Failed to persist rotated refresh token: the host app did not save it. Re-configure QuickBooks if it stops connecting after a restart.');
         }
       })

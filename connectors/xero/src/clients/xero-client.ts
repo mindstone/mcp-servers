@@ -1,4 +1,5 @@
 import axios from "axios";
+import { getRenewalCoordinator } from "../auth/token-grant.js";
 import dotenv from "dotenv";
 import {
   IXeroClientConfig,
@@ -17,7 +18,7 @@ import {
   formatTokenRequestError,
 } from "../helpers/format-token-error.js";
 import { XERO_CUSTOM_CONNECTION_SCOPE } from "./xero-scopes.js";
-import { bridgeRequest } from "../auth/bridge.js";
+
 import {
   ClientKeys,
   TokenGrantFailure,
@@ -25,6 +26,7 @@ import {
   describeRefreshFailure,
   fetchFirstTenantId,
   requestRefreshGrant,
+  persistRefreshToken,
 } from "../auth/token-grant.js";
 import { XeroConnectorError } from "../helpers/connector-error.js";
 import { configureSdkAxios, loadSdkAxios } from "./sdk-axios.js";
@@ -247,22 +249,6 @@ export class XeroRefreshError extends XeroConnectorError {
 /** Where the host saves a rotated refresh token, so a restart keeps the sign-in. */
 export const UPDATE_REFRESH_TOKEN_PATH = "/bundled/xero/update-refresh-token";
 
-function persistRotatedRefreshToken(refreshToken: string): void {
-  bridgeRequest(UPDATE_REFRESH_TOKEN_PATH, { refreshToken })
-    .then((result) => {
-      if (!result.success) {
-        console.error(
-          `Xero: the renewed sign-in was not saved (${result.error ?? "no reason given"}); it lasts until this connector restarts.`,
-        );
-      }
-    })
-    .catch((error: unknown) => {
-      console.error(
-        `Xero: the renewed sign-in was not saved (${error instanceof Error ? error.name : "unknown error"}); it lasts until this connector restarts.`,
-      );
-    });
-}
-
 /**
  * A Xero Web app the person signed in to. Xero access tokens last 30 minutes
  * and every refresh hands back a new refresh token, so refreshes run one at
@@ -273,6 +259,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
 
   private readonly keys: ClientKeys;
   private currentRefreshToken: string;
+  private savedRefreshToken: string;
   private accessToken = "";
   private accessExpiresAt = 0;
   private inflight: Promise<void> | null = null;
@@ -281,6 +268,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
     super();
     this.keys = keys;
     this.currentRefreshToken = refreshToken;
+    this.savedRefreshToken = refreshToken;
   }
 
   /**
@@ -302,7 +290,14 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
 
   private async refresh(): Promise<void> {
     if (this.accessTokenNeedsRefresh()) {
-      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken);
+      const replaces = this.savedRefreshToken;
+      const grantRefreshToken = this.currentRefreshToken;
+      const save = async (token: string, spentRefreshToken: string) => {
+        const result = await persistRefreshToken(token, replaces, spentRefreshToken);
+        if (result.success) this.savedRefreshToken = token;
+        return result;
+      };
+      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken, save);
       if (!result.ok) throw new XeroRefreshError(result.failure);
 
       const { token } = result;
@@ -316,7 +311,13 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
       });
       this.accessToken = token.access_token;
       this.accessExpiresAt = Date.now() + token.expires_in * 1000;
-      if (rotated && !process.env.REBEL_RENEWAL_COORDINATOR_STATE) persistRotatedRefreshToken(this.currentRefreshToken);
+      if (rotated && !getRenewalCoordinator()) {
+        void save(this.currentRefreshToken, grantRefreshToken).then(result => {
+          if (!result.success && !result.superseded) console.error('Xero: the renewed sign-in was not saved; it lasts until this connector restarts.');
+        }, () => {
+          console.error('Xero: the renewed sign-in could not be saved; it lasts until this connector restarts.');
+        });
+      }
     }
 
     // A failed lookup leaves tenantId empty, so the next call looks again

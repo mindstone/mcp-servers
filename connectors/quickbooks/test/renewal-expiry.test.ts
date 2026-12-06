@@ -12,7 +12,7 @@ it.each([undefined, 7200])('current with null expiresAt uses token lifetime %s o
     const bridge = new FakeBridge(directory);
     bridge.admission = 'current'; bridge.current.expiresAt = null;
     bridge.current.expires_in = lifetime;
-    vi.stubEnv('REBEL_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
     vi.stubEnv('MCP_HOST_BRIDGE_STATE', bridge.statePath);
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       expect(url.startsWith('http://127.0.0.1:')).toBe(true);
