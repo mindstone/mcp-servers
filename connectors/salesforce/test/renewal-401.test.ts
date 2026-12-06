@@ -132,3 +132,43 @@ it('two tool calls keep SESSION_EXPIRED reconnect guidance after one rejection w
   }
   expect(spends).toBe(1);
 });
+
+it('saves a refused renewal and spends its rotated refresh token before the next request', async () => {
+  const bridge = new FakeBridge(directory);
+  bridge.strictRenewals = true;
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+  const auth = await import('../src/auth.js');
+  const accountId = 'jane.example_com';
+  auth.saveToken(accountId, { access_token: 'stale-access', refresh_token: 'old-refresh',
+    instance_url: 'https://acme.salesforce.com' });
+  const spent: string[] = [];
+  const sent: Array<string | null> = [];
+  mswServer.use(
+    http.post('http://127.0.0.1:12345/credentials/renewal', async ({ request }) =>
+      bridge.fetch(request.url, { body: await request.text() })),
+    http.post('https://login.salesforce.com/services/oauth2/token', async ({ request }) => {
+      const refresh = new URLSearchParams(await request.text()).get('refresh_token')!;
+      spent.push(refresh);
+      if (spent.length === 1 && refresh === 'old-refresh') {
+        return HttpResponse.json({ access_token: 'stale-access', refresh_token: 'rotated-refresh' });
+      }
+      if (refresh === 'rotated-refresh') {
+        return HttpResponse.json({ access_token: 'fresh-access', refresh_token: 'next-refresh' });
+      }
+      return HttpResponse.json({ error: 'invalid_grant' }, { status: 400 });
+    }),
+    http.get('https://acme.salesforce.com/services/data/*/sobjects', ({ request }) => {
+      const bearer = request.headers.get('authorization');
+      sent.push(bearer);
+      return bearer === 'Bearer fresh-access' ? HttpResponse.json({ sobjects: [] })
+        : HttpResponse.json([{ message: 'Session expired', errorCode: 'INVALID_SESSION_ID' }], { status: 401 });
+    }),
+  );
+  const { withConnection } = await import('../src/client.js');
+  const call = () => withConnection(accountId, conn => conn.describeGlobal());
+  await expect(call()).rejects.toMatchObject({ code: 'TEMPORARY_AUTH_ERROR' });
+  expect(auth.loadToken(accountId)).toMatchObject({ refresh_token: 'rotated-refresh', expires_at: 0 });
+  await expect(call()).resolves.toEqual({ sobjects: [] });
+  expect(sent).toEqual(['Bearer stale-access', 'Bearer fresh-access']);
+  expect(spent).toEqual(['old-refresh', 'rotated-refresh']);
+});

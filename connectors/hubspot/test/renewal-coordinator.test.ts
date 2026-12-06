@@ -286,11 +286,12 @@ testing.it.skipIf(process.platform === 'win32')('tightens the credential folder 
   }
 });
 
-testing.it.each(['permit', 'standalone'])('leaves the token file untouched when rejection arrives during save preparation (%s)', async mode => {
+testing.it.each(['permit', 'standalone'])('saves the rotated sign-in as expired when rejection arrives during save preparation (%s)', async mode => {
   testing.vi.resetModules();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-save-rejection-'));
   try {
     const bridge = new FakeBridge(directory);
+    bridge.strictRenewals = true;
     testing.vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode === 'permit' ? bridge.statePath : '');
     const fixture = await prepare(directory);
     const { getAccountManager } = await import('../src/modules/accounts/manager.js');
@@ -303,30 +304,98 @@ testing.it.each(['permit', 'standalone'])('leaves the token file untouched when 
       if (grants === 1) rejected = 'rejected-access';
       return current;
     });
-    const save = testing.vi.spyOn(manager, 'saveToken');
+    const writes: { access: string; expiry?: number }[] = [];
+    const persist = manager.saveToken.bind(manager);
+    testing.vi.spyOn(manager, 'saveToken').mockImplementation(async (email, token, options) => {
+      writes.push({ access: token.access_token, expiry: token.expires_at });
+      await persist(email, token, options);
+    });
     testing.vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
       if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+      const expected = grants === 0 ? 'old-refresh' : 'first-rotation';
+      if (fixture.requestRefreshToken(init) !== expected) return json({ error: 'invalid_grant' }, 400);
       grants++;
       return json({ access_token: grants === 1 ? 'rejected-access' : 'fresh-access',
-        refresh_token: 'same-refresh', expires_in: 3600, token_type: 'bearer' });
+        refresh_token: grants === 1 ? 'first-rotation' : 'second-rotation', expires_in: 3600, token_type: 'bearer' });
     });
 
-    const result = await fixture.refresh(() => rejected);
     if (mode === 'permit') {
-      testing.expect(result.status).toBe('ok');
+      await testing.expect(fixture.refresh(() => rejected)).resolves.toMatchObject({ status: 'ok' });
       testing.expect(bridge.calls.filter(call => call.op === 'publishRefresh').map(call => call.publication?.outcome.kind))
-        .toEqual(['uncertain', 'success']);
+        .toEqual(['success', 'success']);
     } else {
-      testing.expect(result.status).toBe('auth_required');
-      testing.expect(fixture.saved().accessToken).toBe('old-access');
+      await testing.expect(fixture.refresh(() => rejected)).rejects.toMatchObject({ name: 'RefreshTransientError' });
+      testing.expect(fixture.saved()).toEqual({ accessToken: 'rejected-access', refreshToken: 'first-rotation' });
       await testing.expect(fixture.refresh(() => rejected)).resolves.toMatchObject({ status: 'ok' });
     }
-    testing.expect(save.mock.calls.map(([, token]) => token.access_token)).toEqual(['fresh-access']);
+    testing.expect(writes.map(write => write.access)).toEqual(['rejected-access', 'fresh-access']);
+    testing.expect(writes[0].expiry).toBeLessThan(Date.now());
     testing.expect(fixture.saved().accessToken).toBe('fresh-access');
   } finally {
     testing.vi.restoreAllMocks();
     testing.vi.unstubAllGlobals();
     testing.vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+testing.it('does not return a bearer rejected during the standalone write', async () => {
+  const { expect, vi } = testing;
+  vi.resetModules();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-post-write-'));
+  try {
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+    const fixture = await prepare(directory);
+    const { getAccountManager } = await import('../src/modules/accounts/manager.js');
+    const manager = getAccountManager();
+    const persist = manager.saveToken.bind(manager);
+    let rejected: string | undefined;
+    vi.spyOn(manager, 'saveToken').mockImplementationOnce(async (...args) => {
+      await persist(...args);
+      rejected = 'fresh-access';
+    });
+    vi.stubGlobal('fetch', async () => json({
+      access_token: 'fresh-access', refresh_token: 'new-refresh', expires_in: 3600, token_type: 'bearer',
+    }));
+    await expect(fixture.refresh(() => rejected)).rejects.toMatchObject({ name: 'RefreshTransientError' });
+    expect(fixture.saved().refreshToken).toBe('new-refresh');
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+testing.it.each([false, true])('does not return a bearer refused during renewal (replacement client: %s)', async replaceClient => {
+  const { expect, vi } = testing;
+  vi.resetModules();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-client-rejection-'));
+  try {
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+    const email = 'jane@example.com';
+    vi.stubEnv('HUBSPOT_ACCOUNT_EMAIL', email);
+    await prepare(directory, Date.now() + 3600000);
+    const { getHubSpotClientAsync } = await import('../src/api/hubspot-client.js');
+    const { getAccountManager } = await import('../src/modules/accounts/manager.js');
+    const oauth = await import('../src/modules/accounts/oauth.js');
+    const client = await getHubSpotClientAsync(email);
+    const manager = getAccountManager();
+    const token = await manager.loadToken(email);
+    await manager.saveToken(email, { ...token, expires_at: 1 });
+    vi.stubGlobal('fetch', async () => json({}, 401));
+    vi.spyOn(oauth, 'refreshTokenForAccount').mockImplementationOnce(async () => {
+      const renewed = replaceClient ? { ...token, access_token: 'replacement-access' } : token;
+      if (replaceClient) await manager.saveToken(email, renewed);
+      const liveClient = replaceClient ? await getHubSpotClientAsync(email) : client;
+      await expect(liveClient.listObjects('contacts')).rejects.toMatchObject({ statusCode: 401 });
+      return { status: 'ok', token: renewed };
+    });
+    await expect(getHubSpotClientAsync(email)).rejects.toMatchObject({ name: 'RefreshTransientError' });
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });

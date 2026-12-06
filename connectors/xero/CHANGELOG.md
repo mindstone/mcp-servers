@@ -22,7 +22,7 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - Renewal coordination now sees settings loaded from `.env`, and a rejected coordinated sign-in opens the browser sign-in flow again. Rejected refresh tokens are not sent repeatedly.
 - Timeouts, rate limits and service failures prompt a retry, with or without a coordinating host. Coordinator replies are limited to 64 KiB and checked against the requested operation.
 - Every request within a tool call uses the company and sign-in it started with. A different sign-in takes effect on the next call.
-- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
+- If Xero refuses a renewed access token, the connector keeps the renewed sign-in and asks you to try again.
 
 ## [0.2.0] - 2026-12-03
 

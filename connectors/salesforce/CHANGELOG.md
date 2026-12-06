@@ -26,7 +26,7 @@ are maintained manually as part of the PR review checklist.
 - A slow refresh no longer replaces a newer sign-in with a different refresh token, and rejected refresh tokens are remembered. Invalid renewal URLs and failing refresh listeners return an error instead of leaving calls waiting.
 - Browser sign-in pages prevent caching and referrer sharing; saved sign-ins explicitly retain owner-only permissions.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
-- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
+- If the service has already refused the access token when the connector saves a renewed sign-in, it saves the token as expired so the sign-in can renew again. If renewal is temporarily unavailable, try again.
 
 ## [0.4.0] - 2026-12-02
 

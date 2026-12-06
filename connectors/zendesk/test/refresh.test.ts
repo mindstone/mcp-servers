@@ -234,7 +234,7 @@ describe('OAuth refresh with a public client', () => {
     expect(tokenCalls[0].body).not.toHaveProperty('client_secret');
 
     // A legacy confidential client: env id plus env secret.
-    writeTokenFile({ client_id: undefined });
+    writeTokenFile({ client_id: undefined, refresh_token: 'legacy-client-refresh' });
     vi.stubEnv('ZENDESK_CLIENT_SECRET', 'env-secret');
     auth.loadAccounts();
     await auth.refreshToken(SUB);
@@ -442,7 +442,7 @@ describe('OAuth refresh with a public client', () => {
     expect(apiBearers).toEqual([`Bearer ${OLD_ACCESS}`, `Bearer ${NEW_ACCESS}`]);
   });
 
-  it('l: a token file deleted during the refresh is not recreated', async () => {
+  it('l: an account removed during refresh cannot be saved or used', async () => {
     writeTokenFile();
     useTokenEndpoint(() => {
       fs.unlinkSync(tokenPath);
@@ -451,7 +451,7 @@ describe('OAuth refresh with a public client', () => {
 
     const auth = await import('../src/auth.js');
     const result = await auth.refreshToken(SUB);
-    expect(result.ok).toBe(true);
+    expect(result).toEqual({ ok: false, reason: 'transient' });
     expect(fs.existsSync(tokenPath)).toBe(false);
     const leftovers = fs.readdirSync(path.dirname(tokenPath));
     expect(leftovers).toEqual([]);
@@ -465,7 +465,7 @@ describe('OAuth refresh with a public client', () => {
     const auth = await import('../src/auth.js');
     expect((await auth.refreshToken(SUB)).ok).toBe(true);
 
-    writeTokenFile();
+    writeTokenFile({ refresh_token: 'rejected-fixture-refresh' });
     auth.loadAccounts();
     reply = () => HttpResponse.json({ error: 'invalid_grant' }, { status: 400 });
     expect(await auth.refreshToken(SUB)).toEqual({ ok: false, reason: 'reconnect' });
@@ -477,6 +477,7 @@ describe('OAuth refresh with a public client', () => {
 
     expect(tokenCalls).toHaveLength(3);
     expect(loggedText()).not.toContain('other-refresh');
+    expect(loggedText()).not.toContain('rejected-fixture-refresh');
     expectNoTokensLogged();
   });
 

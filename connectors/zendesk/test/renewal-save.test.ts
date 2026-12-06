@@ -107,3 +107,93 @@ it.each([403, 404, 408, 429, 503])('direct HTTP %i with invalid_grant stays tran
   const auth = await import('../src/auth.js');
   expect(await auth.refreshToken('acme')).toEqual({ ok: false, reason: 'transient' });
 });
+
+it('passes an older caller’s explicit rejection alongside the disk bearer rejection', async () => {
+  bridge.currentUntilRejected = true;
+  bridge.current.accessToken = 'host-access';
+  provider();
+  const auth = await import('../src/auth.js');
+  const admission = bridge.pauseNextAdmission();
+  const first = auth.refreshToken('acme', 'old-access');
+  await admission.started;
+  const second = auth.refreshToken('acme', 'host-access');
+  admission.release();
+  await expect(Promise.all([first, second])).resolves.toMatchObject([
+    { ok: true, accessToken: 'fresh-access' }, { ok: true, accessToken: 'fresh-access' },
+  ]);
+  expect(bridge.calls.filter(call => call.op === 'beforeRefresh').map(call => call.rejectedAccessToken))
+    .toEqual(['old-access', 'host-access']);
+});
+
+it.each(['legacy', 'standalone'])('legacy-style rotation saves the rejected bearer and preserves the next grant (%s)', async mode => {
+  bridge.admission = 'legacy';
+  if (mode === 'standalone') vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  const auth = await import('../src/auth.js');
+  let joining: ReturnType<typeof auth.refreshToken> | undefined;
+  const spent: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+    const token = JSON.parse(String(init?.body)).refresh_token;
+    spent.push(token);
+    if (spent.length === 1 && token === 'old-refresh') {
+      joining = auth.refreshToken('acme', 'first-access');
+      return json({ access_token: 'first-access', refresh_token: 'first-refresh', expires_in: 3600 });
+    }
+    const stored = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
+    expect(stored.refresh_token).toBe('first-refresh');
+    expect(stored.expires_at).toBeLessThan(Date.now());
+    if (token !== 'first-refresh') return json({ error: 'invalid_grant' }, 400);
+    return json({ access_token: 'second-access', refresh_token: 'second-refresh', expires_in: 3600 });
+  });
+  await expect(auth.refreshToken('acme')).resolves.toMatchObject({ ok: true, accessToken: 'second-access' });
+  await expect(joining).resolves.toMatchObject({ ok: true, accessToken: 'second-access' });
+  expect(spent).toEqual(['old-refresh', 'first-refresh']);
+});
+
+it.each(['legacy', 'standalone'])('remembers refusal of the refresh token actually spent by the retry (%s)', async mode => {
+  bridge.admission = 'legacy';
+  if (mode === 'standalone') vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  const auth = await import('../src/auth.js');
+  let joining: ReturnType<typeof auth.refreshToken> | undefined;
+  const spent: string[] = [];
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+    spent.push(JSON.parse(String(init?.body)).refresh_token);
+    if (spent.length !== 1) return json({ error: 'invalid_grant' }, 400);
+    joining = auth.refreshToken('acme', 'first-access');
+    return json({ access_token: 'first-access', refresh_token: 'first-refresh', expires_in: 3600 });
+  });
+  await expect(auth.refreshToken('acme')).resolves.toEqual({ ok: false, reason: 'reconnect' });
+  await expect(joining).resolves.toEqual({ ok: false, reason: 'reconnect' });
+  await expect(auth.refreshToken('acme')).resolves.toEqual({ ok: false, reason: 'reconnect' });
+  expect(spent).toEqual(['old-refresh', 'first-refresh']);
+});
+
+it('retains the second rotation if its standalone save fails after a successful first save', async () => {
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  const auth = await import('../src/auth.js');
+  let joining: ReturnType<typeof auth.refreshToken> | undefined;
+  const realFs: typeof import('node:fs') = createRequire(import.meta.url)('node:fs');
+  let rename: ReturnType<typeof vi.spyOn> | undefined;
+  const spent: string[] = [];
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    spent.push(JSON.parse(String(init?.body)).refresh_token);
+    if (spent.length === 1) {
+      joining = auth.refreshToken('acme', 'first-access');
+      return json({ access_token: 'first-access', refresh_token: 'first-refresh', expires_in: 3600 });
+    }
+    if (spent.length === 2) {
+      rename = vi.spyOn(realFs, 'renameSync').mockImplementationOnce(() => { throw Object.assign(new Error('Fixture disk unavailable'), { code: 'EIO' }); });
+      syncBuiltinESMExports();
+      return json({ access_token: 'second-access', refresh_token: 'second-refresh', expires_in: 3600 });
+    }
+    return json({ error: 'invalid_grant' }, 400);
+  });
+  const first = auth.refreshToken('acme');
+  await expect(first).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
+  await expect(joining).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
+  rename?.mockRestore();
+  syncBuiltinESMExports();
+  await expect(auth.getAccount('acme')).resolves.toMatchObject({ accessToken: 'second-access', refreshToken: 'second-refresh' });
+  expect(spent).toEqual(['old-refresh', 'first-refresh']);
+});

@@ -462,8 +462,8 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
   if (envSecret) body.client_secret = envSecret;
   const scope = nonEmptyString(onDisk.scope);
   if (scope) body.scope = scope;
-  const grantKey = refreshGrantKey(subdomain, { client_id: onDisk.client_id, scope, refresh_token: refreshTokenToSpend });
-  if (!coordinated && deadRefreshTokens.get(subdomain) === grantKey) return reconnect;
+  const grantKey = (refreshToken: string) => refreshGrantKey(subdomain, { client_id: onDisk.client_id, scope, refresh_token: refreshToken });
+  if (!coordinated && deadRefreshTokens.get(subdomain) === grantKey(refreshTokenToSpend)) return reconnect;
 
   try {
     let storedRefreshToken = fileData.refresh_token;
@@ -490,7 +490,7 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
           if (signal.aborted) throw new RenewalAttemptError('uncertain');
           const rejected = (response.status === 400 || response.status === 401)
             && code !== undefined && (coordinated ? code === 'invalid_grant' : RECONNECT_ERROR_CODES.has(code));
-          if (rejected && !coordinated) deadRefreshTokens.set(subdomain, grantKey);
+          if (rejected && !coordinated) deadRefreshTokens.set(subdomain, grantKey(input.refreshToken!));
           if (rejected && !coordinated && memory) memory.authIssue = 'reconnect';
           console.error(rejected
             ? `[Zendesk] Token refresh for the Zendesk account was refused (HTTP ${response.status}${loggableCode(code)}); the account needs to sign in again`
@@ -514,10 +514,10 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
         return { accessToken, refreshToken: nonEmptyString(tokenResponse.refresh_token) ?? input.refreshToken,
           expiresAt: expiresIn !== undefined ? Date.now() + expiresIn * 1000 : NON_EXPIRING_MS,
           expiresIn, tokenType: nonEmptyString(tokenResponse.token_type) ?? nonEmptyString(onDisk.token_type) ?? 'bearer' };
-      }, async (tokens, _input, assertUsable) => {
+      }, async (tokens, _input, expiryForSave) => {
         const accessToken = tokens.accessToken;
         const newRefreshToken = tokens.refreshToken!;
-        const expiresAt = tokens.expiresAt ?? NON_EXPIRING_MS;
+        const expiresAt = expiryForSave() ?? NON_EXPIRING_MS;
         const expiresIn = typeof tokens.expiresIn === 'number' ? tokens.expiresIn
           : expiresAt === NON_EXPIRING_MS ? undefined : Math.max(0, (expiresAt - Date.now()) / 1000);
         const tokenType = nonEmptyString(tokens.tokenType) ?? nonEmptyString(onDisk.token_type) ?? 'bearer';
@@ -529,25 +529,22 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
           token_type: tokenType,
         };
         // Keep client_id, scope, email, subdomain and any other stored fields.
-        assertUsable();
         const outcome = replaceTokenFileAtomic(subdomain, storedRefreshToken, { ...onDisk, ...renewed });
         if (outcome.status === 'written') storedRefreshToken = newRefreshToken;
         const current = accounts.get(subdomain);
-        if (coordinated && (outcome.status === 'absent' || outcome.status === 'changed')) {
+        if (outcome.status === 'absent' || coordinated && outcome.status === 'changed') {
           console.error(outcome.status === 'absent'
             ? '[Zendesk] The sign-in for the Zendesk account was removed during a token refresh; not saving the renewed token'
             : '[Zendesk] The sign-in for the Zendesk account changed during a token refresh; not saving the renewed token');
           throw new RenewalAttemptError('uncertain');
         }
         if (outcome.status === 'failed') {
-          unsavedRenewals.set(subdomain, { diskRefreshToken: fileData.refresh_token, fields: renewed });
+          unsavedRenewals.set(subdomain, { diskRefreshToken: storedRefreshToken, fields: renewed });
           console.error('[Zendesk] The renewed token for the Zendesk account works for now, but you may need to reconnect after a restart');
         } else {
           unsavedRenewals.delete(subdomain);
         }
-        if (outcome.status === 'absent') {
-          console.error('[Zendesk] The sign-in for the Zendesk account was removed during a token refresh; not saving the renewed token');
-        } else if (outcome.status === 'changed') {
+        if (outcome.status === 'changed') {
           // A new sign-in (or another writer) replaced the file while this refresh
           // ran. Its tokens are newer than the ones just received: use them.
           console.error('[Zendesk] The sign-in for the Zendesk account changed during a token refresh; using the new one');
@@ -575,8 +572,8 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
         }
         if (coordinated && outcome.status === 'failed') throw new Error('Renewed Zendesk sign-in could not be saved');
         console.error(`[Zendesk] Token refreshed for the Zendesk account${expiresIn !== undefined ? `, expires in ${expiresIn}s` : ''}`);
-      }, undefined, { grantKey, getRejectedAccessToken });
-    if (tokens.accessToken === getRejectedAccessToken()) return reconnect;
+      }, undefined, { grantKey, rejectedAccessToken, getRejectedAccessToken });
+    if (tokens.accessToken === rejectedAccessToken || tokens.accessToken === getRejectedAccessToken()) return transient;
     rejectedAccessTokens.delete(subdomain);
     // Report the failed save to every caller sharing this renewal, after retaining the renewed token.
     if (!coordinated && hasUnsavedRenewal(subdomain)) throw new RenewalSaveError();

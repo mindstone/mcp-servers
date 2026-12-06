@@ -61,14 +61,15 @@ export function renewalSecurityTests(api: Pick<typeof Vitest, 'describe' | 'it' 
       }
       if (mode === 'pending-publication') {
         await expect(coordinateRefreshGrant(renewal, identity, 'rotation-1', request, save))
-          .resolves.toEqual({ ok: false, failure: { kind: 'timeout' } });
+          .resolves.toEqual({ ok: false, failure: { kind: 'retry' } });
         expect(save).toHaveBeenCalledTimes(1);
       }
       bridge.publication = 'published';
+      bridge.permitRefreshToken = 'rotation-1';
       const second = await coordinateRefreshGrant(renewal, identity, 'rotation-1', request, save);
       expect(second.token.access_token).toBe('access-2');
-      expect(save.mock.calls).toEqual([['rotation-1', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'old-refresh', expect.any(Function)],
-        ['rotation-2', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'rotation-1', expect.any(Function)]]);
+      expect(save.mock.calls).toEqual([['rotation-1', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'old-refresh'],
+        ['rotation-2', 'rotation-1']]);
       expect(request).toHaveBeenCalledTimes(2);
     });
 

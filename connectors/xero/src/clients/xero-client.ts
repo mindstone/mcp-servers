@@ -30,7 +30,7 @@ import {
   persistRefreshToken,
 } from "../auth/token-grant.js";
 import { XeroConnectorError } from "../helpers/connector-error.js";
-import { rejectedRefreshGrant } from "../vendor/renewalCoordinatorClient.js";
+import { refusedAccessToken } from "../vendor/renewalCoordinatorClient.js";
 import { configureSdkAxios, loadSdkAxios } from "./sdk-axios.js";
 
 dotenv.config();
@@ -323,16 +323,22 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
     if (this.accessTokenNeedsRefresh()) {
       const replaces = this.savedRefreshToken;
       const grantRefreshToken = this.currentRefreshToken;
-      const save = async (token: string, spentRefreshToken: string, assertUsable?: () => void) => {
-        const result = await persistRefreshToken(token, replaces, spentRefreshToken, assertUsable);
-        if (result.success) this.savedRefreshToken = token;
+      const save = async (token: string, spentRefreshToken: string) => {
+        const result = await persistRefreshToken(token, replaces, spentRefreshToken);
+        if (result.success) {
+          this.savedRefreshToken = token;
+          if (this.currentRefreshToken === spentRefreshToken) {
+            this.currentRefreshToken = token;
+          }
+        }
         return result;
       };
-      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken, save, () => this.rejectedAccessToken);
+      const coordinated = !!getRenewalCoordinator();
+      const result = await requestRefreshGrant(this.keys, grantRefreshToken, save, () => this.rejectedAccessToken);
       if (!result.ok) throw new XeroRefreshError(result.failure);
 
       const { token } = result;
-      if (token.access_token === this.rejectedAccessToken) throw new XeroRefreshError(rejectedRefreshGrant.failure);
+      const refused = token.access_token === this.rejectedAccessToken;
       if (this.accessToken && result.adoptedHostSignIn && (token.access_token !== this.accessToken
         || token.refresh_token !== this.currentRefreshToken)) {
         this.clearCompany();
@@ -349,12 +355,16 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
       this.accessToken = token.access_token;
       this.rejectedAccessToken = undefined;
       this.accessExpiresAt = Date.now() + token.expires_in * 1000;
-      if (rotated && !getRenewalCoordinator()) {
+      if (rotated && !coordinated) {
         void save(this.currentRefreshToken, grantRefreshToken).then(result => {
           if (!result.success && !result.superseded) console.error('Xero: the renewed sign-in was not saved; it lasts until this connector restarts.');
         }, () => {
           console.error('Xero: the renewed sign-in could not be saved; it lasts until this connector restarts.');
         });
+      }
+      if (refused) {
+        this.rejectAccessToken(token.access_token);
+        throw new XeroRefreshError(refusedAccessToken.failure);
       }
     }
 

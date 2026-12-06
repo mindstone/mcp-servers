@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import logger from '../utils/logger.js';
-import { hasPendingRenewalSave, refreshTokenForAccount } from '../modules/accounts/oauth.js';
+import { hasPendingRenewalSave, refreshTokenForAccount, RefreshTransientError } from '../modules/accounts/oauth.js';
 import { deriveHubSpotAccountHash } from '../utils/accountHash.js';
 import { summariseHubSpotApiError } from '../utils/error-parser.js';
 import { readHubSpotResponse, type HubSpotResponseSpec } from './response-parsing.js';
@@ -1095,8 +1095,8 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
     throw new HubSpotAuthRequiredError('token_missing');
   }
   
-  const currentClient = currentEmail === targetEmail ? clientInstance : undefined;
-  const getRejectedAccessToken = () => currentClient?.rejectedAccessToken;
+  const getCurrentClient = () => currentEmail === targetEmail ? clientInstance : undefined;
+  const getRejectedAccessToken = () => getCurrentClient()?.rejectedAccessToken;
   if (token.access_token === getRejectedAccessToken() || isTokenExpired(token.expires_at) || hasPendingRenewalSave(targetEmail)) {
     const refreshResult = await refreshTokenForAccount(targetEmail, token, { getRejectedAccessToken });
     if (refreshResult.status === 'auth_required') {
@@ -1112,15 +1112,18 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
     token = refreshResult.token;
     logger.info({ account: deriveHubSpotAccountHash(targetEmail) }, 'token_refreshed');
   }
-  if (token.access_token === getRejectedAccessToken()) throw new HubSpotAuthRequiredError('invalid_grant');
+  if (token.access_token === getRejectedAccessToken()) {
+    throw new RefreshTransientError('HubSpot sign-in renewal is temporarily unavailable');
+  }
   
   // Reuse client only if same account AND the same access token. A
   // same-account token file replacement (reconnect that doesn't go through the
   // expiry-refresh branch above) must build a new client — otherwise API calls
   // keep using the stale token and per-token memoisation (tokenCacheKey, e.g.
   // the sales-email-read scope check) describes the wrong credential.
-  if (clientInstance && currentEmail === targetEmail && clientInstance.tokenCacheKey === token.access_token) {
-    return clientInstance;
+  const currentClient = getCurrentClient();
+  if (currentClient?.tokenCacheKey === token.access_token) {
+    return currentClient;
   }
   
   clientInstance = new HubSpotClient(token.access_token);

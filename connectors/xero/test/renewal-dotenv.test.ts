@@ -22,7 +22,7 @@ it('resolves coordination after dotenv loads and keeps that resolved mode', asyn
     const provider = vi.fn(); vi.stubGlobal('fetch', provider);
     vi.spyOn(console, 'error').mockImplementation(() => {});
     const { xeroClient } = await import('../src/clients/xero-client.js');
-    await expect(xeroClient.authenticate()).rejects.toThrow('Xero did not answer in time. Please try again.');
+    await expect(xeroClient.authenticate()).rejects.toThrow('Xero sign-in renewal is temporarily unavailable. Please try again.');
     const coordinator = grant.getRenewalCoordinator();
     expect(coordinator).toBeDefined();
     vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');

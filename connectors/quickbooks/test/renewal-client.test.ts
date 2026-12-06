@@ -105,7 +105,7 @@ it.each([
 
 it.each([
   ['needs_re_sign_in', { kind: 'http', status: 400, code: 'invalid_grant' }],
-  ['conflict', { kind: 'timeout' }],
+  ['conflict', { kind: 'retry' }],
 ] as const)('both callers follow the publication decision when it returns %s', async (status, failure) => {
   bridge.publication = status;
   const renewal = new ConnectorRenewal(bridge.statePath, '[test]');

@@ -14,7 +14,7 @@
 
 import { isIP } from 'node:net';
 
-import { ConnectorRenewal, coordinateRefreshGrant, rejectedRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, coordinateRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { WorkdayError, USER_AGENT, REQUEST_TIMEOUT_MS, RECRUITING_API_VERSION_DEFAULT } from './types.js';
@@ -31,6 +31,8 @@ let clientId: string = process.env.WORKDAY_CLIENT_ID ?? '';
 let clientSecret: string = process.env.WORKDAY_CLIENT_SECRET ?? '';
 let refreshToken: string = process.env.WORKDAY_REFRESH_TOKEN ?? '';
 let savedRefreshToken = refreshToken;
+// A safe next grant can be available before its access token is adopted or after a superseded save.
+let refreshTokenForRenewal = refreshToken;
 
 // ── Token cache ──
 
@@ -84,6 +86,7 @@ export function getRefreshToken(): string {
 export function setRefreshToken(t: string): void {
   refreshToken = t;
   savedRefreshToken = t;
+  refreshTokenForRenewal = t;
 }
 
 export function clearTokenCache(rejectedToken?: string): void {
@@ -432,6 +435,7 @@ export interface TokenGrantCredentials {
  * vendor/proxy-controlled and may reflect the credentials just sent.
  */
 export type TokenGrantFailure =
+  | { kind: 'retry' }
   | { kind: 'host'; error: WorkdayError }
   | { kind: 'timeout' }
   | { kind: 'network'; error: unknown }
@@ -439,19 +443,21 @@ export type TokenGrantFailure =
   | { kind: 'http'; status: number; code?: string }
   | { kind: 'malformed'; error: WorkdayError };
 
-export type TokenGrantResult =
+export type TokenGrantResult<Failure = TokenGrantFailure> =
   | { ok: true; token: TokenResponse }
-  | { ok: false; failure: TokenGrantFailure };
+  | { ok: false; failure: Failure };
 
-async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string, assertUsable?: () => void) {
+async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
   // Client-credentials grants can return the first refresh token, with no predecessor.
-  assertUsable?.();
   const reply = await bridgeRequest('/bundled/workday/update-refresh-token', {
     refreshToken, ...(baseline || spentRefreshToken ? { replaces: [...new Set([baseline, spentRefreshToken].filter(Boolean))] } : {}),
   });
   const superseded = !reply.success && reply.code === 'superseded';
   if (superseded) console.error('[workday] Renewed sign-in was replaced by a newer sign-in; nothing was saved.');
-  if (reply.success && savedRefreshToken === baseline) savedRefreshToken = refreshToken;
+  if (reply.success && (savedRefreshToken === baseline || savedRefreshToken === spentRefreshToken)) {
+    savedRefreshToken = refreshToken;
+    refreshTokenForRenewal = refreshToken;
+  }
   return { ...reply, superseded };
 }
 
@@ -469,15 +475,16 @@ let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
 export async function requestToken(
   creds: TokenGrantCredentials, getRejectedAccessToken?: () => string | undefined,
 ): Promise<TokenGrantResult> {
-  const grantKey = renewalGrantKey(creds.host, creds.tenant, creds.clientId, creds.clientSecret, creds.refreshToken ?? '');
+  const keyForGrant = (token: string) => renewalGrantKey(creds.host, creds.tenant, creds.clientId, creds.clientSecret, token);
   const replaces = savedRefreshToken;
   if (renewal && creds.refreshToken) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-workday', envKey: 'WORKDAY_REFRESH_TOKEN' }, creds.refreshToken!,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      (refreshToken, spentRefreshToken, assertUsable) => persistRefreshToken(refreshToken, replaces, spentRefreshToken, assertUsable),
-      3600, { grantKey, getRejectedAccessToken });
+      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken),
+      3600, { grantKey: keyForGrant, getRejectedAccessToken });
   }
+  const grantKey = keyForGrant(creds.refreshToken ?? '');
   if (creds.refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestTokenDirect(creds);
   if (creds.refreshToken && !result.ok && result.failure.kind === 'http'
@@ -487,7 +494,8 @@ export async function requestToken(
   return result;
 }
 
-export async function requestTokenDirect(creds: TokenGrantCredentials, dispatched: () => void = () => {}): Promise<TokenGrantResult> {
+export async function requestTokenDirect(creds: TokenGrantCredentials, dispatched: () => void = () => {}):
+  Promise<TokenGrantResult<Exclude<TokenGrantFailure, { kind: 'retry' }>>> {
   try {
     await assertHostResolvesPublic(creds.host);
   } catch (error) {
@@ -540,6 +548,7 @@ export async function requestTokenDirect(creds: TokenGrantCredentials, dispatche
   try {
     data = await response.json();
   } catch {
+    if (signal.aborted) return { ok: false, failure: { kind: 'timeout' } };
     data = undefined;
   }
   try {
@@ -559,7 +568,10 @@ export function adoptTokenResponse(token: TokenResponse): { refreshToken: string
   cachedAccessToken = token.access_token;
   tokenExpiresAt = Date.now() + (token.expires_in - 60) * 1000;
   const rotated = !!token.refresh_token && token.refresh_token !== refreshToken;
-  if (token.refresh_token) refreshToken = token.refresh_token;
+  if (token.refresh_token) {
+    refreshToken = token.refresh_token;
+    refreshTokenForRenewal = token.refresh_token;
+  }
   return { refreshToken, rotated };
 }
 
@@ -579,17 +591,18 @@ export async function getAccessToken(): Promise<string> {
   const replaces = savedRefreshToken;
   const grantRefreshToken = refreshToken;
   const coordinatedGrant = !!renewal && !!refreshToken;
-  const grant = await requestToken({
+  const result = await requestToken({
     host: workdayHost,
     tenant: workdayTenant,
     clientId,
     clientSecret,
-    refreshToken,
+    refreshToken: coordinatedGrant ? refreshTokenForRenewal : refreshToken,
   }, () => rejectedAccessToken);
-  const result = grant.ok && grant.token.access_token === rejectedAccessToken ? rejectedRefreshGrant : grant;
   if (!result.ok) {
     const { failure } = result;
     switch (failure.kind) {
+      case 'retry':
+        throw new WorkdayError('Sign-in renewal is temporarily unavailable.', 'TEMPORARY_AUTH_ERROR', 'Try again in a moment.');
       case 'host':
       case 'malformed':
         throw failure.error;
@@ -597,7 +610,7 @@ export async function getAccessToken(): Promise<string> {
         throw new WorkdayError(
           'OAuth token request timed out',
           'TIMEOUT',
-          'The request took too long. Check your Workday host and network connectivity.',
+          'Try again in a moment.',
         );
       case 'network':
         throw failure.error;
@@ -628,6 +641,7 @@ export async function getAccessToken(): Promise<string> {
   }
 
   if (refreshToken !== grantRefreshToken) return getAccessToken();
+  const refused = result.token.access_token === rejectedAccessToken;
   const adopted = adoptTokenResponse(result.token);
   if (adopted.rotated && !coordinatedGrant) {
     persistRefreshToken(adopted.refreshToken, replaces, grantRefreshToken).then((reply) => {
@@ -643,5 +657,12 @@ export async function getAccessToken(): Promise<string> {
     });
   }
 
+  if (refused) {
+    tokenExpiresAt = 0;
+    rejectedAccessToken = result.token.access_token;
+    throw new WorkdayError(
+      'Sign-in renewal is temporarily unavailable.', 'TEMPORARY_AUTH_ERROR', 'Try again in a moment.',
+    );
+  }
   return result.token.access_token;
 }

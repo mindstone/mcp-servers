@@ -38,7 +38,7 @@ async function guidance(mode: string, failure: 'rejected' | 'timeout' | 'outage'
     catch (error) { return parseHubSpotError(error, { operation: 'test' }); }
   };
   const first = await tool(); const second = await tool();
-  if (failure === 'rejected') expect(provider).toHaveBeenCalledTimes(mode === 'rejected' ? 0 : mode === 'permit' ? 2 : 1);
+  if (failure === 'rejected') expect(provider).toHaveBeenCalledTimes(mode === 'rejected' ? 0 : 1);
   return { first, second };
 }
 

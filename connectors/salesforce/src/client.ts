@@ -34,6 +34,7 @@ const connections = new Map<string, jsforce.Connection>();
 const unsavedTokens = new WeakMap<jsforce.Connection, () => void>();
 // jsforce wraps callback errors using only their message. Keep the safe classification.
 const renewalFailures = new WeakMap<jsforce.Connection, 'rejected' | 'temporary'>();
+const expiredRenewals = new WeakSet<jsforce.Connection>();
 
 function getLoginUrl(tokenData: SalesforceTokenData): string {
   if (tokenData.login_url) return tokenData.login_url;
@@ -113,8 +114,8 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
       renewalFailures.delete(connection);
       renewal.refresh({ provider: 'salesforce',
         relativePath: `credentials/${path.basename(getTokenPath(resolvedId))}` },
-      { accessToken: connection.accessToken ?? saved.access_token,
-        refreshToken: connection.refreshToken ?? saved.refresh_token, expiresAt: 0 },
+      { accessToken: saved.access_token,
+        refreshToken: saved.refresh_token, expiresAt: 0 },
       async (input, dispatched) => {
         const signal = AbortSignal.timeout(30_000);
         dispatched();
@@ -141,7 +142,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         return { accessToken: result.access_token, refreshToken: result.refresh_token ?? input.refreshToken,
           expiresAt: Date.now() + 2 * 60 * 60 * 1000,
           instanceUrl: result.instance_url ?? connection.instanceUrl, identityUrl: result.id, oauthResponse: result };
-      }, async (tokens, _input, assertUsable) => {
+      }, async (tokens, _input, expiryForSave) => {
         RefreshMetadata.parse(tokens);
         const baseline = saved.refresh_token;
         const checkStoredSignIn = () => {
@@ -156,17 +157,19 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         };
         const persist = () => {
           checkStoredSignIn();
-          assertUsable();
+          next.expires_at = expiryForSave() ?? defaultExpiry;
           saveToken(resolvedId, next);
+          if (next.expires_at === 0) expiredRenewals.add(connection);
           saved = next;
         };
+        const defaultExpiry = saved.expires_at && saved.expires_at > Date.now()
+          ? saved.expires_at : Date.now() + 2 * 60 * 60 * 1000;
         const next = { ...saved, instance_url: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : saved.instance_url, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
-          expires_at: tokens.expiresAt ?? (saved.expires_at && saved.expires_at > Date.now()
-            ? saved.expires_at : Date.now() + 2 * 60 * 60 * 1000) };
+          expires_at: tokens.expiresAt ?? defaultExpiry };
         checkStoredSignIn();
         if (!coordinatorStatePath) {
-          connection.accessToken = tokens.accessToken;
           connection.refreshToken = tokens.refreshToken;
+          if (expiryForSave() !== 0) connection.accessToken = tokens.accessToken;
         }
         try {
           persist();
@@ -178,7 +181,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
           throw new Error(TOKEN_SAVE_FAILED);
         }
       }, undefined, {
-        grantKey: renewalGrantKey(connection.oauth2.tokenServiceUrl, clientId!, clientSecret!, connection.refreshToken ?? ''),
+        grantKey: token => renewalGrantKey(connection.oauth2.tokenServiceUrl, clientId!, clientSecret!, token),
         rejectedAccessToken,
       }).then(tokens => {
         let response: unknown;
@@ -198,6 +201,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
           // jsforce emits inside its callback before resolving its refresh promise.
           // Emit first, so a throwing listener becomes one error callback, never a hung refresh.
           connection.emit('refresh', tokens.accessToken, response);
+          expiredRenewals.delete(connection);
         } catch {
           callback(new Error('Salesforce sign-in renewal could not be completed'));
           return;
@@ -226,6 +230,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
     };
   }
   const conn = new jsforce.Connection(connectionConfig);
+  if (connectionConfig.refreshToken && tokenData.expires_at === 0) expiredRenewals.add(conn);
 
   connections.set(resolvedId, conn);
   return conn;
@@ -285,6 +290,7 @@ export async function withConnection<T>(
         }
       }
     }
+    if (expiredRenewals.has(conn)) await conn._refreshDelegate!.refresh(Infinity);
     return await operation(conn);
   } catch (error: unknown) {
     if (isRefreshFailure(error, TOKEN_SAVE_FAILED)) {

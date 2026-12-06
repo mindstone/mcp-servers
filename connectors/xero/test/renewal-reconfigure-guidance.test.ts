@@ -52,7 +52,7 @@ async function guidance(mode: string, failure: 'rejected' | 'rejected401' | 'tim
     catch (error) { return formatError(error); }
   };
   const [first, second] = concurrent ? await Promise.all([tool(), tool()]) : [await tool(), await tool()];
-  if (failure.startsWith('rejected')) expect(provider).toHaveBeenCalledTimes(mode === 'rejected' ? 0 : mode === 'permit' ? 2 : 1);
+  if (failure.startsWith('rejected')) expect(provider).toHaveBeenCalledTimes(mode === 'rejected' ? 0 : 1);
   return { first, second };
 }
 
@@ -69,8 +69,10 @@ it.each(['legacy', 'permit'])('%s preserves timeout and transient tool guidance'
   }
 });
 
-it('an unavailable coordinator keeps the direct timeout retry guidance', async () => {
-  expect(await guidance('wait', 'timeout')).toEqual(await guidance('', 'timeout'));
+it('an unavailable coordinator asks the person to try again', async () => {
+  const reply = JSON.stringify(await guidance('wait', 'timeout'));
+  expect(reply).toMatch(/temporarily unavailable/i);
+  expect(reply).toMatch(/try again/i);
 });
 
 it.each(['legacy', 'permit'])('%s keeps the classified HTTP 401 failure on repeated calls', async mode => {

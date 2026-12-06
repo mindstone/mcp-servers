@@ -5,7 +5,7 @@ renewalContractTests(testing, async (_directory, bridge) => {
   const auth = await import('../src/auth/token-grant.js');
   return { identity: { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refresh: async () => {
       const result = await auth.requestRefreshGrant({ clientId: 'client', clientSecret: 'fixture' }, 'old-refresh');
-      if (!result.ok && result.failure.kind === 'timeout') throw new RenewalWaitError();
+      if (!result.ok && result.failure.kind === 'retry') throw new RenewalWaitError();
       return result;
     },
     directRefresh: () => auth.requestRefreshGrantDirect({ clientId: 'client', clientSecret: 'fixture' }, 'old-refresh'),

@@ -21,10 +21,11 @@ are maintained manually as part of the PR review checklist.
 - After QuickBooks rejects an access token, the next call requests a fresh one in both standalone and host-coordinated mode.
 - Correcting sign-in settings retries a previously rejected renewal without restarting.
 - Failed sign-in renewals keep reconnect and retry guidance when the host manages renewal.
+- If the coordinating host is temporarily unavailable, try again.
 - A renewal already in progress no longer saves over a newer sign-in that has its own refresh token.
 - Rejected refresh tokens are not sent repeatedly. Failed coordinated saves retain the renewed sign-in for retry and return a plain error without exposing storage details.
-- Timeouts, rate limits and service failures prompt a retry, with or without a coordinating host. Coordinator replies are limited to 64 KiB and checked against the requested operation.
-- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
+- If the service times out, is busy or is temporarily unavailable, try again. If the connector times out waiting for a response, check your connection.
+- If a renewed access token is refused, the connector keeps the renewed sign-in so it can get a fresh access token on a later request.
 
 ## [0.5.0] - 2026-11-24
 

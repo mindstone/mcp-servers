@@ -23,8 +23,8 @@ are maintained manually as part of the PR review checklist.
 - Failed sign-in renewals keep reconnect and retry guidance when the host manages renewal.
 - A renewal already in progress no longer saves over a newer sign-in that has its own refresh token.
 - Rejected refresh tokens are not sent repeatedly. A refresh token returned by a client-credentials grant is saved even when a renewal coordinator is configured.
-- Timeouts, rate limits and service failures prompt a retry, with or without a coordinating host. Coordinator replies are limited to 64 KiB and checked against the requested operation.
-- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
+- If Workday or the coordinating host is temporarily unavailable, or a token request times out, try again.
+- If a renewed access token is refused, the connector keeps the renewed sign-in so it can get a fresh access token on a later request.
 
 ### Security
 

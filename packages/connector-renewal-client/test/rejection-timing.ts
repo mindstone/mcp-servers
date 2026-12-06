@@ -3,21 +3,23 @@ import stateFs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import type * as Vitest from 'vitest';
-import type { ConnectorRenewal } from '../src/client.js';
+import type { ConnectorRenewal, coordinateRefreshGrant, RenewalTokens } from '../src/client.js';
 import { FakeBridge } from './fake-bridge.js';
 
-type RenewalClient = new (statePath: string, logPrefix: string) => Pick<ConnectorRenewal, 'refresh'>;
+type Tail<T extends readonly unknown[]> = T extends readonly [unknown, ...infer Rest] ? Rest : never;
+type RenewalClient<Client> = new (statePath: string | undefined, logPrefix: string) => Client;
 
-export function testRejectionTiming(api: Pick<typeof Vitest, 'afterEach' | 'beforeEach' | 'expect' | 'it' | 'vi'>,
-  Renewal: RenewalClient) {
+export function testRejectionTiming<Client extends Pick<ConnectorRenewal, 'refresh'>>(api: Pick<typeof Vitest, 'afterEach' | 'beforeEach' | 'expect' | 'it' | 'vi'>,
+  Renewal: RenewalClient<Client>, coordinate: (renewal: Client, ...args: Tail<Parameters<typeof coordinateRefreshGrant>>) => Promise<unknown>,
+  InvalidGrant: new (outcome: 'rejected') => Error) {
   const { afterEach, beforeEach, expect, it, vi } = api;
   const identity = { provider: 'fixture', relativePath: 'credentials/fixture.json' };
-  const input = { accessToken: 'original', refreshToken: 'initial' };
+  const input = { accessToken: 'original', refreshToken: 'initial', expiresAt: 0 };
   const rejected = { accessToken: 'rejected-fixture', refreshToken: 'rotated' };
   const fresh = { accessToken: 'fresh-fixture', refreshToken: 'fresh-refresh' };
   let directory: string;
   let bridge: FakeBridge;
-  let renewal: InstanceType<RenewalClient>;
+  let renewal: Client;
   let rejection: string | undefined;
 
   const publications = () => bridge.calls.filter(call => call.op === 'publishRefresh')
@@ -27,6 +29,7 @@ export function testRejectionTiming(api: Pick<typeof Vitest, 'afterEach' | 'befo
   beforeEach(() => {
     directory = fs.mkdtempSync(path.join(os.tmpdir(), 'renewal-timing-'));
     bridge = new FakeBridge(directory);
+    bridge.strictRenewals = true;
     renewal = new Renewal(bridge.statePath, '[fixture]');
     rejection = undefined;
     vi.stubGlobal('fetch', (url: string, init?: RequestInit) => bridge.fetch(url, init));
@@ -37,36 +40,43 @@ export function testRejectionTiming(api: Pick<typeof Vitest, 'afterEach' | 'befo
     fs.rmSync(directory, { recursive: true, force: true });
   });
 
-  it('uses the joined caller rejection before saving or reporting success', async () => {
-    let release!: () => void;
-    const pending = new Promise<void>(resolve => { release = resolve; });
-    const grant = vi.fn().mockImplementationOnce(async () => { await pending; return rejected; })
-      .mockResolvedValue(fresh);
+
+  const last = { accessToken: 'last-fixture', refreshToken: 'last-refresh' };
+  const rotations = (beforeResult: () => void = () => {}) => {
+    let next = input.refreshToken;
+    const issued = [rejected, fresh, last].values();
+    return vi.fn(async (tokens: { refreshToken?: string }) => {
+      if (tokens.refreshToken !== next) throw new InvalidGrant('rejected');
+      const result = issued.next().value;
+      if (!result) throw new Error('Unexpected fixture renewal');
+      next = result.refreshToken;
+      beforeResult();
+      return result;
+    });
+  };
+  const requestTokens = (grant: ReturnType<typeof rotations>) => grant.mock.calls.map(([tokens]) => tokens.refreshToken);
+  const admit = () => bridge.calls.filter(call => call.op === 'beforeRefresh');
+  const reports = () => bridge.calls.filter(call => call.op === 'publishRefresh').map(call => call.publication!);
+
+  it.each(['permit', 'legacy', 'standalone'])('saves an expired bearer and renews with the rotated grant (%s)', async mode => {
+    bridge.admission = mode;
+    if (mode === 'standalone') renewal = new Renewal(undefined, '[fixture]');
+    const grant = rotations(() => { rejection = rejected.accessToken; });
     const save = vi.fn();
     const leader = renewal.refresh(identity, input, grant, save);
-    await vi.waitFor(() => expect(grant).toHaveBeenCalledTimes(1));
-    const joiner = renewal.refresh(identity, input, grant, save, undefined, { rejectedAccessToken: rejected.accessToken });
-    release();
-    expect(await Promise.all([leader, joiner])).toEqual([fresh, fresh]);
-    expect(save.mock.calls.map(([tokens]) => tokens)).toEqual([fresh]);
-    expect(publications()).toEqual([{ kind: 'uncertain' }, { kind: 'success', tokens: fresh }]);
+    const joined = renewal.refresh(identity, input, grant, save, undefined, options);
+    await expect(Promise.all([leader, joined])).resolves.toEqual([fresh, fresh]);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, rejected.refreshToken]);
+    expect(save.mock.calls[0]?.[0]).toMatchObject(rejected);
+    expect(save.mock.calls[0]?.[0].expiresAt).toBeLessThan(Date.now());
+    if (mode === 'permit') {
+      expect(publications()).toEqual([{ kind: 'success', tokens: save.mock.calls[0][0] }, { kind: 'success', tokens: fresh }]);
+    } else {
+      expect(publications()).toEqual([]);
+    }
   });
 
-  it('checks rejection after save preparation and before starting the write', async () => {
-    const written: string[] = [];
-    const grant = vi.fn().mockResolvedValueOnce(rejected).mockResolvedValue(fresh);
-    const save = async (tokens: typeof fresh, _input: unknown, assertUsable?: () => void) => {
-      await Promise.resolve();
-      if (tokens.accessToken === rejected.accessToken) rejection = tokens.accessToken;
-      assertUsable?.();
-      written.push(tokens.accessToken);
-    };
-    await expect(renewal.refresh(identity, input, grant, save, undefined, options)).resolves.toEqual(fresh);
-    expect(written).toEqual([fresh.accessToken]);
-    expect(publications()).toEqual([{ kind: 'uncertain' }, { kind: 'success', tokens: fresh }]);
-  });
-
-  it('chooses the report outcome after the coordinator state read', async () => {
+  it('expires the first report if rejection arrives while reading coordinator state', async () => {
     const open = stateFs.open.bind(stateFs);
     let publicationRead = false;
     vi.spyOn(stateFs, 'open').mockImplementation(async (...args) => {
@@ -81,21 +91,192 @@ export function testRejectionTiming(api: Pick<typeof Vitest, 'afterEach' | 'befo
       }
       return file;
     });
-    const grant = vi.fn().mockResolvedValueOnce(rejected).mockResolvedValue(fresh);
-    const save = async (tokens: typeof fresh) => { publicationRead = tokens.accessToken === rejected.accessToken; };
+    const grant = rotations();
+    const save = async (tokens: RenewalTokens) => { publicationRead = tokens.accessToken === rejected.accessToken; };
     await expect(renewal.refresh(identity, input, grant, save, undefined, options)).resolves.toEqual(fresh);
-    expect(publications()).toEqual([{ kind: 'uncertain' }, { kind: 'success', tokens: fresh }]);
+    expect(publications()[0]).toMatchObject({ kind: 'success', tokens: rejected });
+    expect((publications()[0]?.tokens as RenewalTokens).expiresAt).toBeLessThan(Date.now());
   });
 
-  it('reports uncertainty if the report was already sent when rejection arrived', async () => {
-    bridge.currentUntilRejected = true;
-    bridge.current.accessToken = input.accessToken;
-    rejection = input.accessToken;
+  it('names a rejection learned after the report and publishes once per opId', async () => {
     bridge.beforePublish = () => { rejection = rejected.accessToken; };
-    const grant = vi.fn().mockResolvedValueOnce(rejected).mockResolvedValue(fresh);
+    const grant = rotations();
     await expect(renewal.refresh(identity, input, grant, vi.fn(), undefined, options)).resolves.toEqual(fresh);
-    expect(publications()).toEqual([
-      { kind: 'success', tokens: rejected }, { kind: 'uncertain' }, { kind: 'success', tokens: fresh },
+    expect(requestTokens(grant)).toEqual([input.refreshToken, rejected.refreshToken]);
+    expect(admit().map(call => call.rejectedAccessToken)).toEqual([undefined, rejected.accessToken]);
+    expect(publications()).toEqual([{ kind: 'success', tokens: rejected }, { kind: 'success', tokens: fresh }]);
+    expect(new Set(reports().map(report => report.opId)).size).toBe(2);
+  });
+
+  it.each(['not received', 'receipt recorded'])('resends the original report after lost acknowledgement (%s)', async mode => {
+    bridge.publication = mode === 'not received' ? 'wait' : 'published';
+    bridge.loseNextAcknowledgement = true;
+    bridge.beforePublish = () => { rejection = rejected.accessToken; };
+    const grant = rotations();
+    const save = vi.fn();
+    await expect(renewal.refresh(identity, input, grant, save, undefined, options))
+      .rejects.toMatchObject({ code: 'TEMPORARY_AUTH_ERROR' });
+    expect(admit()).toHaveLength(1);
+    bridge.publication = 'published';
+    await expect(renewal.refresh(identity, rejected, grant, save, undefined, options)).resolves.toEqual(fresh);
+    expect(reports()).toHaveLength(3);
+    expect(reports()[1]).toEqual(reports()[0]);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, rejected.refreshToken]);
+  });
+
+  it.each([false, true])('shares the settling flight with a late caller (reports rejection: %s)', async rejects => {
+    renewal = new Renewal(undefined, '[fixture]');
+    const grant = rotations();
+    let joiner: Promise<RenewalTokens> | undefined;
+    const join = async () => {
+      // Join after the old flight deleted itself, before its public promise settled.
+      for (let turn = 0; turn < 6; turn++) await Promise.resolve();
+      joiner = renewal.refresh(identity, input, grant, save, undefined,
+        { rejectedAccessToken: rejects ? rejected.accessToken : undefined });
+    };
+    const save = async () => { void join(); };
+    const leader = renewal.refresh(identity, input, grant, save);
+    const [result] = await Promise.allSettled([leader]);
+    await Promise.allSettled([joiner!]);
+    expect(joiner).toBe(leader);
+    expect(grant).toHaveBeenCalledTimes(1);
+    if (rejects) expect(result).toMatchObject({ status: 'rejected', reason: { code: 'TEMPORARY_AUTH_ERROR' } });
+    else expect(result).toEqual({ status: 'fulfilled', value: rejected });
+  });
+
+  it('does not spend the same refresh token at the public settlement boundary', async () => {
+    renewal = new Renewal(undefined, '[fixture]');
+    const grant = rotations();
+    let joiner!: Promise<PromiseSettledResult<RenewalTokens>[]>;
+    const arrive = async () => {
+      for (let turn = 0; turn < 9; turn++) await Promise.resolve();
+      return Promise.allSettled([renewal.refresh(identity, input, grant, save)]);
+    };
+    const save = async () => { joiner = arrive(); };
+    const leader = renewal.refresh(identity, input, grant, save);
+    const results = [...await Promise.allSettled([leader]), ...await joiner];
+    expect(requestTokens(grant)).toEqual([input.refreshToken]);
+    expect(results).toEqual([
+      { status: 'fulfilled', value: rejected }, { status: 'fulfilled', value: rejected },
     ]);
+  });
+
+  it.each([false, true])('remembers a refused rotation after a lost acknowledgement (getter: %s)', async withGetter => {
+    bridge.loseNextAcknowledgement = true;
+    const grant = rotations();
+    const first = { ...rejected, expiresAt: Date.now() + 3600000 };
+    grant.mockResolvedValueOnce(first).mockResolvedValueOnce(fresh);
+    let saving!: () => void;
+    let resume!: () => void;
+    const enteredSave = new Promise<void>(resolve => { saving = resolve; });
+    const pauseSave = new Promise<void>(resolve => { resume = resolve; });
+    const saved: RenewalTokens[] = [];
+    const save = vi.fn(async (tokens: RenewalTokens, _input, expiryForSave: () => RenewalTokens['expiresAt']) => {
+      if (tokens.accessToken === first.accessToken) {
+        saving();
+        await pauseSave;
+      }
+      saved.push({ ...tokens, expiresAt: expiryForSave() });
+    });
+    const firstCall = expect(renewal.refresh(identity, input, grant, save, undefined, options))
+      .rejects.toMatchObject({ code: 'TEMPORARY_AUTH_ERROR' });
+    await enteredSave;
+    rejection = rejected.accessToken;
+    resume();
+    await firstCall;
+    rejection = undefined;
+    await expect(renewal.refresh(identity, first, grant, save, undefined, withGetter ? options : undefined))
+      .resolves.toEqual(fresh);
+    expect(publications()).toEqual([
+      { kind: 'success', tokens: saved[0] },
+      { kind: 'success', tokens: saved[0] },
+      { kind: 'success', tokens: fresh },
+    ]);
+    expect(saved[0].expiresAt).toBe(0);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, rejected.refreshToken]);
+  });
+
+  it('resends identical report bytes after the caller mutates its tokens', async () => {
+    bridge.loseNextAcknowledgement = true;
+    const result = { ...fresh, expiresAt: Date.now() + 3600000, extra: { scope: 'fixture' } };
+    const grant = vi.fn(async () => structuredClone(result));
+    const save = vi.fn();
+    const received = await renewal.refresh(identity, input, grant, save);
+    received.expiresAt = 0;
+    (received.extra as typeof result.extra).scope = 'changed';
+    const replay = await Promise.allSettled([renewal.refresh(identity, result, grant, save)]);
+    expect(bridge.publicationBodies).toHaveLength(2);
+    expect(bridge.publicationBodies[1]).toBe(bridge.publicationBodies[0]);
+    expect(replay).toEqual([{ status: 'fulfilled', value: result }]);
+    expect(grant).toHaveBeenCalledOnce();
+  });
+
+  it('lets a replacement sign-in renew when the old report would wait forever', async () => {
+    bridge.loseNextAcknowledgement = true;
+    const replacement = { accessToken: 'replacement-access', refreshToken: 'replacement-refresh', expiresAt: 0 };
+    const grant = vi.fn(async (tokens: { refreshToken?: string }) => tokens.refreshToken === input.refreshToken ? fresh : last);
+    const save = vi.fn(async (tokens: RenewalTokens) => { bridge.persistedRefreshToken = tokens.refreshToken; });
+    await expect(renewal.refresh(identity, input, grant, save)).resolves.toEqual(fresh);
+    bridge.replaceSignIn(identity, replacement);
+    await expect(renewal.refresh(identity, replacement, grant, save)).resolves.toEqual(last);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, replacement.refreshToken]);
+    expect(publications()).toEqual([{ kind: 'success', tokens: fresh }, { kind: 'success', tokens: last }]);
+  });
+
+  it('does not save a stale current reply over a rotation with a lost acknowledgement', async () => {
+    bridge.loseNextAcknowledgement = true;
+    bridge.publication = 'wait';
+    const grant = vi.fn(async () => ({ ...rejected, expiresAt: Date.now() + 3600000 }));
+    const saved: RenewalTokens[] = [];
+    const save = vi.fn(async (tokens: RenewalTokens, _input, expiryForSave: () => RenewalTokens['expiresAt']) => {
+      saved.push({ ...tokens, expiresAt: expiryForSave() });
+    });
+    await expect(renewal.refresh(identity, input, grant, save)).resolves.toMatchObject(rejected);
+    bridge.publication = 'published';
+    bridge.admission = 'current';
+    Object.assign(bridge.current, { ...input, expiresAt: Date.now() + 3600000 });
+    const replay = await Promise.allSettled([renewal.refresh(identity, saved[0], grant, save, undefined,
+      { rejectedAccessToken: rejected.accessToken })]);
+    expect(saved).toEqual([expect.objectContaining(rejected)]);
+    expect(replay).toEqual([{ status: 'rejected', reason: expect.objectContaining({ code: 'TEMPORARY_AUTH_ERROR' }) }]);
+    expect(admit()).toHaveLength(2);
+    expect(grant).toHaveBeenCalledOnce();
+  });
+
+  it('remembers a refused refresh token when only its access token changes in legacy mode', async () => {
+    bridge.admission = 'legacy';
+    const grant = vi.fn(async () => { throw new InvalidGrant('rejected'); });
+    const save = vi.fn();
+    await expect(renewal.refresh(identity, input, grant, save)).rejects.toThrow();
+    await expect(renewal.refresh(identity, { ...input, accessToken: 'changed-access' }, grant, save))
+      .rejects.toThrow('invalid_grant');
+    expect(requestTokens(grant)).toEqual([input.refreshToken]);
+  });
+
+  it('refuses a host current bearer already rejected in an earlier flight', async () => {
+    bridge.admission = 'legacy';
+    const grant = vi.fn(async () => { throw new InvalidGrant('rejected'); });
+    const save = vi.fn();
+    await expect(renewal.refresh(identity, input, grant, save, undefined,
+      { rejectedAccessToken: bridge.current.accessToken })).rejects.toThrow();
+    bridge.admission = 'current';
+    await expect(renewal.refresh(identity, input, grant, save))
+      .rejects.toMatchObject({ code: 'TEMPORARY_AUTH_ERROR' });
+    expect(save).toHaveBeenCalledWith({ ...bridge.current, expiresAt: 0 }, input, expect.any(Function));
+    expect(grant).toHaveBeenCalledOnce();
+  });
+
+  it('returns a temporary failure when both access tokens are refused', async () => {
+    const grant = rotations();
+    const request = async (refreshToken: string) => {
+      const tokens = await grant({ refreshToken });
+      rejection = tokens.accessToken;
+      return { ok: true as const, token: { access_token: tokens.accessToken, refresh_token: tokens.refreshToken, expires_in: 3600 } };
+    };
+    const save = vi.fn(async () => ({ success: true }));
+    await expect(coordinate(renewal, identity, input.refreshToken, request, save, 3600, options))
+      .resolves.toEqual({ ok: false, failure: { kind: 'retry' } });
+    expect(save.mock.calls).toHaveLength(2);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, rejected.refreshToken]);
   });
 }

@@ -111,6 +111,29 @@ describe.each(['direct', 'permit', 'legacy'])('%s conditional saves', mode => {
       { refreshToken: 'rotation-2', replaces: ['rotation-1'] },
     ]);
   });
+
+  if (mode === 'legacy') it('renews from the in-memory rotation after a superseded legacy save', async () => {
+    const { auth, bridge } = await setup();
+    const spent: Array<string | null> = [];
+    bridge.stored = 'new-sign-in';
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+      const token = new URLSearchParams(String(init?.body)).get('refresh_token');
+      spent.push(token);
+      if (token === 'initial-refresh' && spent.length === 1) {
+        return json({ access_token: 'first-access', refresh_token: 'first-rotation', expires_in: 3600, token_type: 'bearer' });
+      }
+      if (token === 'first-rotation') {
+        return json({ access_token: 'second-access', refresh_token: 'second-rotation', expires_in: 3600, token_type: 'bearer' });
+      }
+      return json({ error: 'invalid_grant' }, 400);
+    });
+    expect(await auth.getAccessToken()).toBe('first-access');
+    auth.clearTokenCache();
+    await expect(auth.getAccessToken()).resolves.toBe('second-access');
+    expect(spent).toEqual(['initial-refresh', 'first-rotation']);
+    expect(bridge.stored).toBe('new-sign-in');
+  });
   it('leaves the saved predecessor unchanged when a save fails', async () => {
     const { auth, bridge, logs } = await setup();
     let rotation = 0;

@@ -481,10 +481,9 @@ export async function refreshTokenForAccount(
         const rejectedAccessToken = opts.getRejectedAccessToken?.();
         const replacedGrant = latest.refresh_token !== currentToken.refresh_token
           && latest.refresh_token !== pending?.token.refresh_token && latest.refresh_token !== pending?.baseline;
-        // HubSpot can renew the bearer without rotating the refresh token.
-        const renewedRejectedToken = !pending && currentToken.access_token === rejectedAccessToken
-          && latest.access_token !== currentToken.access_token;
-        if (replacedGrant || renewedRejectedToken) {
+        // Another caller may have already renewed the bearer without rotating the refresh token.
+        const renewedAccessToken = !pending && latest.access_token !== currentToken.access_token;
+        if (replacedGrant || renewedAccessToken) {
           unsavedRenewals.delete(email);
           currentToken = latest;
           if (latest.access_token !== rejectedAccessToken && latest.expires_at && latest.expires_at > nowProvider()) {
@@ -492,7 +491,7 @@ export async function refreshTokenForAccount(
           }
         }
         let storedRefreshToken = latest.refresh_token;
-        const saveRenewedToken = async (token: TokenData, assertUsable: () => void) => {
+        const saveRenewedToken = async (token: TokenData, expiryForSave: () => TokenData['expires_at']) => {
           const stored = await fs.stat(tokenPath).then(() => accountManager.getToken(email), error => {
             if ((error as NodeJS.ErrnoException).code === 'ENOENT' && !exists) return undefined;
             throw error;
@@ -500,7 +499,7 @@ export async function refreshTokenForAccount(
           if (stored && stored.refresh_token !== storedRefreshToken && stored.refresh_token !== token.refresh_token) {
             throw new RenewalAttemptError('uncertain');
           }
-          assertUsable();
+          token.expires_at = expiryForSave();
           await accountManager.saveToken(email, token, { lockAlreadyHeld: true });
           storedRefreshToken = token.refresh_token;
         };
@@ -517,13 +516,13 @@ export async function refreshTokenForAccount(
                 nextToken = { ...currentToken, ...result.token };
                 return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
                   expiresAt: nextToken.expires_at };
-              }, async (tokens, _input, assertUsable) => {
+              }, async (tokens, _input, expiryForSave) => {
                 assertLockHealthy();
                 nextToken = { ...nextToken, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
                   expires_at: tokens.expiresAt ?? (currentToken.expires_at && currentToken.expires_at > nowProvider()
                     ? currentToken.expires_at : nowProvider() + (nextToken.expires_in ?? 1800) * 1000), user: currentToken.user ?? email,
                   schemaVersion: TOKEN_SCHEMA_VERSION };
-                await saveRenewedToken(nextToken, assertUsable);
+                await saveRenewedToken(nextToken, () => expiryForSave() ?? nextToken.expires_at);
               }, async input => {
                 if (shouldDisableRefresh()) throw new LegacyRefreshDisabledError();
                 const result = await oauthClient.refreshTokenWithMapping(input.refreshToken!);
@@ -532,7 +531,7 @@ export async function refreshTokenForAccount(
                 return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
                   expiresAt: nextToken.expires_at };
               }, {
-                grantKey: oauthClient.grantKey(currentToken.refresh_token!),
+                grantKey: token => oauthClient.grantKey(token),
                 getRejectedAccessToken: opts.getRejectedAccessToken,
               });
             return { status: 'ok', token: { ...nextToken, access_token: tokens.accessToken } } as const;
@@ -547,8 +546,7 @@ export async function refreshTokenForAccount(
           return { status: 'auth_required', reason: 'invalid_grant' } as const;
         }
         const retained = unsavedRenewals.get(email);
-        const tokenResult = retained && retained.token.access_token !== opts.getRejectedAccessToken?.()
-          && (currentToken.refresh_token === retained.baseline
+        const tokenResult = retained && (currentToken.refresh_token === retained.baseline
           || currentToken.refresh_token === retained.token.refresh_token)
           ? { status: 'ok' as const, token: retained.token }
           : await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
@@ -570,13 +568,9 @@ export async function refreshTokenForAccount(
         unsavedRenewals.set(email, { baseline: currentToken.refresh_token!, token: nextToken });
         try {
           await saveRenewedToken(nextToken, () => {
-            if (nextToken.access_token === opts.getRejectedAccessToken?.()) throw new RenewalRejectedError();
+            return nextToken.access_token === opts.getRejectedAccessToken?.() ? 0 : nextToken.expires_at;
           });
         } catch (error) {
-          if (error instanceof RenewalRejectedError) {
-            unsavedRenewals.delete(email);
-            return { status: 'auth_required', reason: 'invalid_grant' } as const;
-          }
           if (error instanceof TokenPersistFailedError) {
             throw error;
           }
@@ -585,7 +579,7 @@ export async function refreshTokenForAccount(
 
         unsavedRenewals.delete(email);
         if (nextToken.access_token === opts.getRejectedAccessToken?.()) {
-          return { status: 'auth_required', reason: 'invalid_grant' } as const;
+          throw new RefreshTransientError('HubSpot sign-in renewal is temporarily unavailable');
         }
         return { status: 'ok', token: nextToken } as const;
       }, opts.lockOptions),

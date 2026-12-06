@@ -53,6 +53,7 @@ export interface TokenResponse {
 }
 
 export type TokenGrantFailure =
+  | { kind: "retry" }
   | { kind: "timeout" }
   | { kind: "network" }
   | { kind: "http"; status: number; code?: OAuthErrorCode }
@@ -94,8 +95,7 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
 }
 
 let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
-export async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string, assertUsable?: () => void) {
-  assertUsable?.();
+export async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
   const result = await bridgeRequest('/bundled/xero/update-refresh-token', { refreshToken, replaces: [...new Set([baseline, spentRefreshToken])] });
   const superseded = !result.success && result.code === 'superseded';
   if (superseded) console.error('Xero: renewed sign-in was replaced by a newer sign-in; nothing was saved.');
@@ -106,18 +106,19 @@ export async function persistRefreshToken(refreshToken: string, baseline: string
 export async function requestRefreshGrant(
   keys: ClientKeys,
   refreshToken: string,
-  save: (token: string, spentRefreshToken: string, assertUsable: () => void) => Promise<{ success: boolean; superseded?: boolean }> =
-    (token, spentRefreshToken, assertUsable) => persistRefreshToken(token, refreshToken, spentRefreshToken, assertUsable),
+  save: (token: string, spentRefreshToken: string) => Promise<{ success: boolean; superseded?: boolean }> =
+    (token, spentRefreshToken) => persistRefreshToken(token, refreshToken, spentRefreshToken),
   getRejectedAccessToken?: () => string | undefined,
 ): Promise<TokenGrantResult> {
-  const grantKey = renewalGrantKey(keys.clientId, keys.clientSecret, refreshToken);
+  const keyForGrant = (token: string) => renewalGrantKey(keys.clientId, keys.clientSecret, token);
   const renewal = getRenewalCoordinator();
   if (renewal) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refreshToken,
       (token, dispatched) => requestRefreshGrantDirect(keys, token, dispatched),
-      save, 1800, { grantKey, getRejectedAccessToken });
+      save, 1800, { grantKey: keyForGrant, getRejectedAccessToken });
   }
+  const grantKey = keyForGrant(refreshToken);
   if (refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestRefreshGrantDirect(keys, refreshToken);
   if (refreshToken && !result.ok && result.failure.kind === 'http'
@@ -205,6 +206,8 @@ export function needsNewSignIn(failure: TokenGrantFailure): boolean {
 /** The words a person sees when a refresh-token grant fails. */
 export function describeRefreshFailure(failure: TokenGrantFailure): string {
   switch (failure.kind) {
+    case "retry":
+      return "Xero sign-in renewal is temporarily unavailable. Please try again.";
     case "timeout":
       return "Xero did not answer in time. Please try again.";
     case "network":

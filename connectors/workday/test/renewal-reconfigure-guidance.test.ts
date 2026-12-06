@@ -52,7 +52,7 @@ async function guidance(mode: string, failure: 'rejected' | 'rejected401' | 'tim
   const handler = withErrorHandling(async () => { await auth.getAccessToken(); return ''; });
   const tool = async () => (await handler({}, undefined)).content;
   const [first, second] = concurrent ? await Promise.all([tool(), tool()]) : [await tool(), await tool()];
-  if (failure.startsWith('rejected')) expect(provider).toHaveBeenCalledTimes(mode === 'rejected' ? 0 : mode === 'permit' ? 2 : 1);
+  if (failure.startsWith('rejected')) expect(provider).toHaveBeenCalledTimes(mode === 'rejected' ? 0 : 1);
   return { first, second };
 }
 
@@ -73,8 +73,30 @@ it.each(['legacy', 'permit'])('%s preserves timeout and transient tool guidance'
   }
 });
 
-it('an unavailable coordinator keeps the direct timeout retry guidance', async () => {
-  expect(await guidance('wait', 'timeout')).toEqual(await guidance('', 'timeout'));
+it('an unavailable coordinator asks the person to try again', async () => {
+  const reply = JSON.stringify(await guidance('wait', 'timeout'));
+  expect(reply).toMatch(/temporarily unavailable/i);
+  expect(reply).toMatch(/try again/i);
+});
+
+it('asks the person to try again when a successful token reply times out while being read', async () => {
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+  const { getAccessToken, setDnsLookupForTesting, setHost, setTenant, setClientId, setClientSecret, setRefreshToken } =
+    await import('../src/auth.js');
+  setHost('wd5-services1.workday.com'); setTenant('acme');
+  setClientId('client'); setClientSecret('fixture'); setRefreshToken('same-refresh');
+  setDnsLookupForTesting(async () => [{ address: '93.184.216.34', family: 4 }]);
+  const timeout = AbortSignal.timeout.bind(AbortSignal);
+  vi.spyOn(AbortSignal, 'timeout').mockImplementation(() => timeout(15));
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    const response = json({});
+    const signal = init!.signal!;
+    response.json = () => new Promise((_resolve, reject) => {
+      signal.addEventListener('abort', () => reject(signal.reason), { once: true });
+    });
+    return response;
+  });
+  await expect(getAccessToken()).rejects.toMatchObject({ code: 'TIMEOUT', resolution: 'Try again in a moment.' });
 });
 
 it.each(['legacy', 'permit'])('%s keeps the classified HTTP 401 failure on repeated calls', async mode => {
