@@ -30,7 +30,11 @@ it.each(['', 'permit', 'legacy'])('a retained save uses the replacement sign-in 
   await checkNewerSignIn(mode, true);
 });
 
-async function checkNewerSignIn(mode: string, retainedSave: boolean) {
+it.each(['', 'permit'])('a temporary refresh failure drops the superseded connection (%s)', async mode => {
+  await checkNewerSignIn(mode, false, true);
+});
+
+async function checkNewerSignIn(mode: string, retainedSave: boolean, temporary = false) {
   const bridge = new FakeBridge(directory);
   bridge.admission = mode;
   vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode ? bridge.statePath : '');
@@ -69,6 +73,7 @@ async function checkNewerSignIn(mode: string, retainedSave: boolean) {
       // The first old-token refresh still succeeds, as it can at the provider
       // during a reconnect. Only the replacement can refresh after that.
       if (refreshRequests.length === 1 && presented === 'old-refresh') {
+        if (temporary) return HttpResponse.json({}, { status: 503 });
         return HttpResponse.json({ access_token: 'superseded-access', refresh_token: 'superseded-refresh' });
       }
       if (presented === 'replacement-refresh') {

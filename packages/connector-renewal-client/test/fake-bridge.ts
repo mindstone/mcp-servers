@@ -4,6 +4,7 @@ import path from 'node:path';
 export type BridgeCall = {
   op: string;
   identity?: unknown;
+  rejectedAccessToken?: string;
   grant?: { identity: unknown; opId: string; tokens: unknown };
   publication?: { opId: string; outcome: { kind: string; tokens?: unknown } };
 };
@@ -16,6 +17,7 @@ export class FakeBridge {
   readonly saves: string[] = [];
   private readonly heads = new Map<string, unknown>();
   admission = 'permit';
+  currentUntilRejected = false;
   publication = 'published';
   saveSucceeds = true;
   beforePublish = () => {};
@@ -43,7 +45,9 @@ export class FakeBridge {
     }
     if (this.admission === 'unreachable') throw new Error('Fixture bridge unavailable');
     const head = this.heads.get(JSON.stringify(call.grant!.identity));
-    const result = this.admission === 'permit' && head ? { kind: 'current', tokens: head } : this.admission === 'permit' ? {
+    const current = this.currentUntilRejected ? head ?? this.current : head;
+    const rejectedCurrent = this.currentUntilRejected && (current as typeof this.current).accessToken === call.rejectedAccessToken;
+    const result = this.admission === 'permit' && current && !rejectedCurrent ? { kind: 'current', tokens: current } : this.admission === 'permit' ? {
       kind: 'permit', permit: { grantId: 'fixture-grant', epoch: 'fixture-epoch', revision: 1, opId: call.grant!.opId },
       tokens: { refreshToken: 'permitted-refresh' },
     } : this.admission === 'current' ? { kind: 'current', tokens: this.current } : { kind: this.admission };

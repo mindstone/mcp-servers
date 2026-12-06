@@ -169,8 +169,10 @@ describe('connector logs never name the tenant', () => {
     syncBuiltinESMExports();
     try {
       const auth = await freshAuth();
-      expect((await auth.refreshToken(SUB)).ok).toBe(true);
-      auth.saveToken(SUB, { access_token: 'a', refresh_token: 'r', expires_in: 1, expires_at: 1, token_type: 'bearer', subdomain: SUB });
+      await expect(auth.refreshToken(SUB)).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
+      expect(() => auth.saveToken(SUB, {
+        access_token: 'a', refresh_token: 'r', expires_in: 1, expires_at: 1, token_type: 'bearer', subdomain: SUB,
+      })).toThrow('Your Zendesk sign-in could not be saved.');
     } finally {
       realFs.renameSync = original;
       syncBuiltinESMExports();
@@ -243,7 +245,7 @@ describe('connector logs never name the tenant', () => {
     try {
       const auth = await freshAuth();
       auth.loadAccounts();
-      auth.removeAccount(SUB);
+      expect(() => auth.removeAccount(SUB)).toThrow(expect.objectContaining({ code: 'EACCES' }));
     } finally {
       realFs.renameSync = original;
       syncBuiltinESMExports();

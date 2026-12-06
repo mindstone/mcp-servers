@@ -3,7 +3,9 @@ import { http, HttpResponse } from 'msw';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
 import { mswServer } from './helpers/setup.js';
+import { createTestClient } from './helpers/mcp-test-client.js';
 
 const isWindows = process.platform === 'win32';
 
@@ -90,6 +92,7 @@ describe('Auth — accounts.json and token files on disk', () => {
     fs.mkdirSync(credentialsDir, { recursive: true });
     accountsPath = path.join(configDir, 'accounts.json');
     vi.stubEnv('ZENDESK_CONFIG_PATH', configDir);
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
     vi.stubEnv('MCP_HOST_BRIDGE_STATE', '');
     vi.stubEnv('MINDSTONE_REBEL_BRIDGE_STATE', '');
     vi.resetModules();
@@ -101,12 +104,17 @@ describe('Auth — accounts.json and token files on disk', () => {
     fs.rmSync(tempDir, { recursive: true, force: true });
   });
 
-  it.skipIf(isWindows)('saves accounts.json atomically with owner-only permissions on remove', async () => {
+  it.skipIf(isWindows)('saves accounts.json with mode 0600 even under a restrictive umask', async () => {
     fs.writeFileSync(accountsPath, JSON.stringify(accountsJson), { mode: 0o644 });
     fs.chmodSync(accountsPath, 0o644);
 
     const auth = await import('../src/auth.js');
-    auth.removeAccount('globex');
+    const previousUmask = process.umask(0o200);
+    try {
+      auth.removeAccount('globex');
+    } finally {
+      process.umask(previousUmask);
+    }
 
     expect(fs.statSync(accountsPath).mode & 0o777).toBe(0o600);
     const saved = JSON.parse(fs.readFileSync(accountsPath, 'utf8'));
@@ -114,6 +122,81 @@ describe('Auth — accounts.json and token files on disk', () => {
     expect(saved.defaultSubdomain).toBe('acme');
     // No temp file left behind.
     expect(fs.readdirSync(configDir).filter(name => name.endsWith('.tmp'))).toEqual([]);
+  });
+
+  it.skipIf(isWindows)('saves a token file with mode 0600 even under a restrictive umask', async () => {
+    const auth = await import('../src/auth.js');
+    const previousUmask = process.umask(0o200);
+    try {
+      auth.saveToken('acme', {
+        access_token: 'fixture-access', expires_in: 3600,
+        expires_at: Date.now() + 3_600_000, token_type: 'bearer', subdomain: 'acme',
+      });
+    } finally {
+      process.umask(previousUmask);
+    }
+    expect(fs.statSync(path.join(credentialsDir, 'acme.token.json')).mode & 0o777).toBe(0o600);
+  });
+
+  it.each(['renameSync', 'unlinkSync'] as const)('reports an incomplete disconnect when %s fails', async (operation) => {
+    fs.writeFileSync(accountsPath, JSON.stringify(accountsJson));
+    const tokenPath = path.join(credentialsDir, 'acme.token.json');
+    fs.writeFileSync(tokenPath, JSON.stringify({
+      email: 'jane@example.com', access_token: 'fixture-access', expires_at: Date.now() + 3_600_000,
+    }));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const client = await createTestClient({ env: { ZENDESK_CONFIG_PATH: configDir, MCP_RENEWAL_COORDINATOR_STATE: '' } });
+    try {
+      const realFs: typeof fs = createRequire(import.meta.url)('node:fs');
+      const stub = vi.spyOn(realFs, operation).mockImplementationOnce(() => {
+        throw Object.assign(new Error('Fixture disk unavailable'), { code: 'EIO' });
+      });
+      syncBuiltinESMExports();
+      let failed;
+      try {
+        failed = await client.callTool('remove_zendesk_account', { subdomain: 'acme' });
+      } finally {
+        stub.mockRestore();
+        syncBuiltinESMExports();
+      }
+      expect(failed.json).toEqual({
+        ok: false,
+        error: 'Could not disconnect the Zendesk account. It may still be connected.',
+      });
+      expect(fs.existsSync(tokenPath)).toBe(true);
+      const listed = await client.callTool('list_zendesk_accounts', {});
+      expect(listed.json).toMatchObject({ accounts: expect.arrayContaining([expect.objectContaining({ subdomain: 'acme' })]) });
+
+      const retried = await client.callTool('remove_zendesk_account', { subdomain: 'acme' });
+      expect(retried.json).toMatchObject({ ok: true });
+      expect(fs.existsSync(tokenPath)).toBe(false);
+      const afterRetry = await client.callTool('list_zendesk_accounts', {});
+      expect(afterRetry.json).toMatchObject({ accounts: [expect.objectContaining({ subdomain: 'globex' })] });
+    } finally {
+      await client.close();
+    }
+  });
+
+  it('reports a sign-in save failure through the tool error handler', async () => {
+    const { saveToken } = await import('../src/auth.js');
+    const { withErrorHandling } = await import('../src/utils.js');
+    fs.rmdirSync(credentialsDir);
+    fs.writeFileSync(credentialsDir, 'Blocks credential file creation');
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+
+    // The host handles sign-in tools. Exercise the local save with the connector's tool error handler.
+    const saveSignIn = withErrorHandling(async () => {
+      saveToken('acme', {
+        access_token: 'fixture-access', expires_in: 3600,
+        expires_at: Date.now() + 3_600_000, token_type: 'bearer', subdomain: 'acme',
+      });
+      return JSON.stringify({ ok: true });
+    });
+    const { content: [result] } = await saveSignIn({}, undefined);
+    expect(result.type === 'text' && JSON.parse(result.text)).toMatchObject({
+      ok: false,
+      error: 'Your Zendesk sign-in could not be saved.',
+    });
   });
 
   it.skipIf(isWindows)('neither reads nor writes through a symlinked accounts.json', async () => {
@@ -127,7 +210,7 @@ describe('Auth — accounts.json and token files on disk', () => {
     expect(auth.getAccountsConfig().accounts).toHaveLength(0);
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Failed to read the accounts file (ELOOP)');
 
-    auth.removeAccount('globex');
+    expect(() => auth.removeAccount('globex')).toThrow('The saved Zendesk accounts file could not be read.');
 
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Not saving the accounts list: the accounts file could not be read');
     expect(fs.lstatSync(accountsPath).isSymbolicLink()).toBe(true);
@@ -147,7 +230,7 @@ describe('Auth — accounts.json and token files on disk', () => {
     fs.symlinkSync(target, accountsPath);
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    auth.removeAccount('globex');
+    expect(() => auth.removeAccount('globex')).toThrow(expect.objectContaining({ code: 'ELOOP' }));
 
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Failed to save accounts (ELOOP)');
     expect(fs.lstatSync(accountsPath).isSymbolicLink()).toBe(true);
@@ -161,7 +244,7 @@ describe('Auth — accounts.json and token files on disk', () => {
     fs.symlinkSync(missingTarget, accountsPath);
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
 
-    auth.removeAccount('acme');
+    expect(() => auth.removeAccount('acme')).toThrow(expect.objectContaining({ code: 'ELOOP' }));
 
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Failed to save accounts (ELOOP)');
     expect(fs.lstatSync(accountsPath).isSymbolicLink()).toBe(true);
@@ -195,7 +278,7 @@ describe('Auth — accounts.json and token files on disk', () => {
 
     const auth = await import('../src/auth.js');
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Failed to read the accounts file (EFBIG)');
-    auth.removeAccount('absent');
+    expect(() => auth.removeAccount('absent')).toThrow('The saved Zendesk accounts file could not be read.');
 
     expect(fs.readFileSync(accountsPath, 'utf8')).toBe(bigText);
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Not saving the accounts list: the accounts file could not be read');
@@ -217,7 +300,7 @@ describe('Auth — accounts.json and token files on disk', () => {
     const stderr = vi.spyOn(console, 'error').mockImplementation(() => {});
 
     const auth = await import('../src/auth.js');
-    auth.removeAccount('absent');
+    expect(() => auth.removeAccount('absent')).toThrow('The saved Zendesk accounts file could not be read.');
 
     expect(fs.readFileSync(accountsPath, 'utf8')).toBe(badText);
     expect(stderr).toHaveBeenCalledWith('[Zendesk] Not saving the accounts list: the accounts file could not be read');

@@ -44,9 +44,9 @@ describe('injectHostMetadata', () => {
     expect(result.hs_object_source_detail_2).toBe('Created by test@example.com via HubSpot MCP');
   });
 
-  it('preserves pre-existing via Rebel labels without retroactive rewrite', async () => {
+  it('preserves pre-existing via Acme labels without retroactive rewrite', async () => {
     process.env.HUBSPOT_SOURCE_LABEL = 'Test Label';
-    const original = 'Created by Legacy User via Rebel';
+    const original = 'Created by Legacy User via Acme';
 
     const result = await injectHostMetadata(
       { hs_object_source_detail_2: original, email: 'legacy@example.com' },

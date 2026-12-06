@@ -1,5 +1,5 @@
 import { postToBridge } from './bridge-reader.js';
-import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, renewalFailureOutcome, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalSaveError, renewalFailureOutcome, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -15,6 +15,7 @@ import {
   REQUEST_TIMEOUT_MS,
   assertValidSubdomain,
   SUBDOMAIN_RE,
+  ZendeskError,
 } from './types.js';
 
 export const CONFIG_PATH = process.env.ZENDESK_CONFIG_PATH || path.join(os.homedir(), '.mcp', 'zendesk');
@@ -273,6 +274,7 @@ function writeFileAtomic(target: string, text: string, canReplace?: () => boolea
   let fd: number | undefined;
   try {
     fd = fs.openSync(tmp, 'wx', 0o600);
+    fs.fchmodSync(fd, 0o600);
     // writeSync may write fewer bytes than asked (a full or busy disk), so
     // loop until all of it is written; no progress at all fails the save.
     const data = Buffer.from(text, 'utf8');
@@ -299,6 +301,13 @@ function writeFileAtomic(target: string, text: string, canReplace?: () => boolea
   }
 }
 
+export class TokenPersistFailedError extends ZendeskError {
+  constructor(message: string, resolution: string) {
+    super(message, 'TOKEN_PERSIST_FAILED', resolution);
+    this.name = 'TokenPersistFailedError';
+  }
+}
+
 export function saveToken(subdomain: string, tokenData: TokenData): void {
   const credentialsDir = path.join(CONFIG_PATH, 'credentials');
   try {
@@ -308,6 +317,10 @@ export function saveToken(subdomain: string, tokenData: TokenData): void {
     writeFileAtomic(tokenFilePath(subdomain), JSON.stringify(tokenData, null, 2));
   } catch (error) {
     console.error(`[Zendesk] Failed to save the sign-in for the Zendesk account (${errorName(error)})`);
+    throw new TokenPersistFailedError(
+      'Your Zendesk sign-in could not be saved.',
+      "Try signing in again from your app's Zendesk connector settings.",
+    );
   }
 }
 
@@ -399,12 +412,12 @@ function loggableCode(code: string | undefined): string {
  * else ZENDESK_CLIENT_ID. Concurrent callers for one subdomain share a single
  * request. Callers apply a successful result to their own account object.
  */
-export async function refreshToken(subdomain: string): Promise<RefreshResult> {
+export async function refreshToken(subdomain: string, rejectedAccessToken?: string): Promise<RefreshResult> {
   assertValidSubdomain(subdomain);
-  return runRefresh(subdomain);
+  return runRefresh(subdomain, rejectedAccessToken);
 }
 
-async function runRefresh(subdomain: string): Promise<RefreshResult> {
+async function runRefresh(subdomain: string, rejectedAccessToken?: string): Promise<RefreshResult> {
   const reconnect: RefreshResult = { ok: false, reason: 'reconnect' };
   const transient: RefreshResult = { ok: false, reason: 'transient' };
   const memory = accounts.get(subdomain);
@@ -420,7 +433,8 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
   const diskAccess = nonEmptyString(onDisk.access_token);
   const diskRefresh = nonEmptyString(onDisk.refresh_token);
   const diskExpiresAt = typeof onDisk.expires_at === 'number' ? onDisk.expires_at : NaN;
-  if (diskAccess && diskRefresh && diskRefresh !== memory?.refreshToken
+  if (diskAccess && diskAccess !== rejectedAccessToken && diskRefresh && diskRefresh !== memory?.refreshToken
+    && !(coordinated && hasUnsavedRenewal(subdomain))
     && diskExpiresAt > Date.now() + TOKEN_REFRESH_BUFFER_MS) {
     if (memory) {
       memory.accessToken = diskAccess;
@@ -565,9 +579,17 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
         }
         if (coordinated && outcome.status === 'failed') throw new Error('Renewed Zendesk sign-in could not be saved');
         console.error(`[Zendesk] Token refreshed for the Zendesk account${expiresIn !== undefined ? `, expires in ${expiresIn}s` : ''}`);
-      }, undefined, grantKey);
+      }, undefined, { grantKey, rejectedAccessToken });
+    // Report the failed save to every caller sharing this renewal, after retaining the renewed token.
+    if (!coordinated && hasUnsavedRenewal(subdomain)) throw new RenewalSaveError();
     return { ok: true, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt ?? NON_EXPIRING_MS };
   } catch (error) {
+    if (error instanceof RenewalSaveError) {
+      throw new TokenPersistFailedError(
+        'Your Zendesk sign-in was renewed but could not be saved.',
+        'Try the request again. You may need to reconnect after a restart.',
+      );
+    }
     console.error('[Zendesk] Sign-in renewal failed.');
     return error instanceof RenewalRejectedError || error instanceof RenewalAttemptError && error.outcome === 'rejected'
       ? reconnect : transient;
@@ -622,7 +644,7 @@ export async function getAccount(subdomain?: string): Promise<ZendeskAccount | u
 
   if (!account) return undefined;
 
-  if (!account.authIssue && tokenNeedsRefresh(account)) {
+  if (!account.authIssue && (tokenNeedsRefresh(account) || coordinated && hasUnsavedRenewal(account.subdomain))) {
     console.error(`[Zendesk] Token for the Zendesk account needs refresh (expires at ${formatExpiry(account.expiresAt) ?? 'an unknown time'})`);
     // `account` is this call's own object (loadAccounts rebuilds the map), so
     // the result is applied to it directly.
@@ -663,33 +685,33 @@ export function removeAccount(subdomain: string): void | Promise<void> {
   removeAccountLocally(subdomain);
 }
 function removeAccountLocally(subdomain: string): void {
-  const idx = accountsConfig.accounts.findIndex(a => a?.subdomain === subdomain);
-  if (idx >= 0) {
-    accountsConfig.accounts.splice(idx, 1);
-  }
-  if (accountsConfig.defaultSubdomain === subdomain) {
-    accountsConfig.defaultSubdomain = accountsConfig.accounts[0]?.subdomain;
-  }
   if (accountsFileUnreadable) {
     // The in-memory list isn't the file's contents; saving it would wipe the file.
     console.error('[Zendesk] Not saving the accounts list: the accounts file could not be read');
-  } else {
-    try {
-      const accountsPath = path.join(CONFIG_PATH, 'accounts.json');
-      // Atomic and owner-only; a symlink at accounts.json is refused, never written through.
-      writeFileAtomic(accountsPath, JSON.stringify(accountsConfig, null, 2));
-    } catch (error) {
-      // The error's message and path name the config directory.
-      console.error(`[Zendesk] Failed to save accounts (${errorName(error)})`);
-    }
+    throw new Error('The saved Zendesk accounts file could not be read.');
   }
-  const tokenPath = path.join(CONFIG_PATH, 'credentials', `${subdomain}.token.json`);
+
+  const remainingAccounts = accountsConfig.accounts.filter(account => account?.subdomain !== subdomain);
+  const nextConfig: AccountsConfig = {
+    accounts: remainingAccounts,
+    defaultSubdomain: accountsConfig.defaultSubdomain === subdomain
+      ? remainingAccounts[0]?.subdomain : accountsConfig.defaultSubdomain,
+  };
   try {
-    if (fs.existsSync(tokenPath)) {
-      fs.unlinkSync(tokenPath);
-    }
+    writeFileAtomic(path.join(CONFIG_PATH, 'accounts.json'), JSON.stringify(nextConfig, null, 2));
   } catch (error) {
-    console.error(`[Zendesk] Failed to remove the stored sign-in (${errorName(error)})`);
+    console.error(`[Zendesk] Failed to save accounts (${errorName(error)})`);
+    throw error;
+  }
+  accountsConfig = nextConfig;
+
+  try {
+    fs.unlinkSync(tokenFilePath(subdomain));
+  } catch (error) {
+    if (errorName(error) !== 'ENOENT') {
+      console.error(`[Zendesk] Failed to remove the stored sign-in (${errorName(error)})`);
+      throw error;
+    }
   }
   accounts.delete(subdomain);
 }

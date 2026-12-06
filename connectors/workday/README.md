@@ -172,10 +172,13 @@ node dist/index.js
 
 When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If saving fails, the result is still
-published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the connector reports
+the save error and keeps the renewed sign-in in memory. The next renewal call
+retries the save and publishes after it succeeds without refreshing again. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, refreshes run
 locally with the request bounds described below.
+
+After the service rejects an access token, the next call requests a fresh one when the host coordinates renewal.
 
 Even when this variable is unset, token requests retain their 30-second limit
 through the response body. Error responses are now read within that limit to

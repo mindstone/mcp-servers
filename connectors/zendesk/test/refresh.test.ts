@@ -6,7 +6,7 @@ import * as os from 'os';
 import { createRequire, syncBuiltinESMExports } from 'module';
 import { mswServer } from './helpers/setup.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
-import { makeTicket } from './fixtures/zendesk-data.js';
+import { makeComment, makeTicket } from './fixtures/zendesk-data.js';
 
 const SUB = 'oauthcorp';
 const TOKEN_URL = `https://${SUB}.zendesk.com/oauth/tokens`;
@@ -142,6 +142,7 @@ describe('OAuth refresh with a public client', () => {
       env: {
         ZENDESK_CONFIG_PATH: tempDir,
         MCP_HOST_BRIDGE_STATE: '',
+        MCP_RENEWAL_COORDINATOR_STATE: '',
         MINDSTONE_REBEL_BRIDGE_STATE: '',
       },
     });
@@ -172,6 +173,7 @@ describe('OAuth refresh with a public client', () => {
     testClient = undefined;
     vi.stubEnv('ZENDESK_CONFIG_PATH', tempDir);
     vi.stubEnv('MCP_HOST_BRIDGE_STATE', '');
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
     vi.stubEnv('MINDSTONE_REBEL_BRIDGE_STATE', '');
     vi.stubEnv('ZENDESK_CLIENT_ID', '');
     vi.stubEnv('ZENDESK_CLIENT_SECRET', '');
@@ -309,13 +311,11 @@ describe('OAuth refresh with a public client', () => {
 
     const auth = await import('../src/auth.js');
     const restore = shortWrites(0);
-    let result: Awaited<ReturnType<typeof auth.refreshToken>>;
     try {
-      result = await auth.refreshToken(SUB);
+      await expect(auth.refreshToken(SUB)).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
     } finally {
       restore();
     }
-    expect(result.ok).toBe(true);
     expect(fs.readFileSync(tokenPath).equals(before)).toBe(true);
     expect(loggedText()).toContain('Failed to save the renewed token');
     const leftovers = fs.readdirSync(path.dirname(tokenPath)).filter(f => f.endsWith('.tmp'));
@@ -559,7 +559,7 @@ describe('OAuth refresh with a public client', () => {
     });
   }
 
-  it('r: a rotation that could not be saved keeps working and the spent refresh token is not sent again', async () => {
+  it('r: reports a failed renewal save, then uses the renewed token without refreshing again', async () => {
     writeTokenFile();
     const before = fs.readFileSync(tokenPath);
     useSingleUseTokenEndpoint();
@@ -573,14 +573,17 @@ describe('OAuth refresh with a public client', () => {
     } finally {
       restore();
     }
-    expect(first.ok).not.toBe(false);
+    expect(first).toMatchObject({ ok: false, code: 'TOKEN_PERSIST_FAILED' });
+    expect(first.error).toContain('sign-in was renewed but could not be saved');
+    expect(first.resolution).toContain('reconnect after a restart');
+    expect(apiBearers).toHaveLength(0);
     expect(fs.readFileSync(tokenPath).equals(before)).toBe(true);
     expect(loggedText()).toContain('Failed to save the renewed token');
 
     const second = await getTicket(c);
     expect(second.ok).not.toBe(false);
     expect(tokenCalls.map(call => call.body?.refresh_token)).toEqual([OLD_REFRESH]);
-    expect(apiBearers).toEqual([`Bearer ${NEW_ACCESS}`, `Bearer ${NEW_ACCESS}`]);
+    expect(apiBearers).toEqual([`Bearer ${NEW_ACCESS}`]);
 
     // The unsaved state stays visible while the file on disk is behind.
     const listed = (await c.callTool('list_zendesk_accounts', {})).json as {
@@ -592,19 +595,39 @@ describe('OAuth refresh with a public client', () => {
     expectNoTokensLogged();
   });
 
+  it('reports a failed renewal save even during an optional comment author lookup', async () => {
+    writeTokenFile({ expires_at: Date.now() + 3_600_000 });
+    useSingleUseTokenEndpoint();
+    mswServer.use(
+      http.get(`${API_BASE}/tickets/1/comments.json`, () => HttpResponse.json({ comments: [makeComment({ author_id: 1 })] })),
+      http.get(`${API_BASE}/users/show_many.json`, ({ request }) =>
+        request.headers.get('authorization') === `Bearer ${NEW_ACCESS}`
+          ? HttpResponse.json({ users: [{ id: 1, name: 'Author' }] })
+          : HttpResponse.json({}, { status: 401 })),
+    );
+
+    const c = await client();
+    const restore = failRenames('EIO');
+    try {
+      const result = await c.callTool('list_zendesk_ticket_comments', { ticket_id: 1, response_format: 'detailed' });
+      expect(result.json).toMatchObject({ ok: false, code: 'TOKEN_PERSIST_FAILED' });
+    } finally {
+      restore();
+    }
+    expect(tokenCalls).toHaveLength(1);
+  });
+
   it('r2: after an unsaved rotation, the next refresh spends the rotated token and saves over the old file', async () => {
     writeTokenFile();
     useSingleUseTokenEndpoint();
 
     const auth = await import('../src/auth.js');
     const restore = failRenames('EACCES');
-    let first: Awaited<ReturnType<typeof auth.getAccount>>;
     try {
-      first = await auth.getAccount(SUB);
+      await expect(auth.getAccount(SUB)).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
     } finally {
       restore();
     }
-    expect(first?.accessToken).toBe(NEW_ACCESS);
 
     auth.loadAccounts();
     const second = await auth.getAccount(SUB);
@@ -630,7 +653,7 @@ describe('OAuth refresh with a public client', () => {
     const auth = await import('../src/auth.js');
     const restore = failRenames('EIO');
     try {
-      await auth.getAccount(SUB);
+      await expect(auth.getAccount(SUB)).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
     } finally {
       restore();
     }

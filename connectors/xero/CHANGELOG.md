@@ -14,9 +14,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- After the service rejects an access token, the next call requests a fresh one when the host coordinates renewal.
 - Correcting sign-in settings retries a previously rejected renewal without restarting.
 - Failed sign-in renewals keep reconnect and retry guidance when the host manages renewal.
-- A renewal already in progress no longer saves over a newer sign-in.
+- A renewal already in progress no longer saves over a newer sign-in that has its own refresh token.
 - Renewal coordination now sees settings loaded from `.env`, and a rejected coordinated sign-in opens the browser sign-in flow again. Rejected refresh tokens are not sent repeatedly.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
 

@@ -20,7 +20,8 @@ import {
 } from './auth.js';
 import { enrichFieldError } from './field-suggestions.js';
 
-const renewal = new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[salesforce]');
+const coordinatorStatePath = process.env.MCP_RENEWAL_COORDINATOR_STATE;
+const renewal = new ConnectorRenewal(coordinatorStatePath, '[salesforce]');
 
 const TOKEN_SAVE_FAILED = 'Failed to save refreshed token';
 const HttpsUrl = z.string().url().refine(value => new URL(value).protocol === 'https:');
@@ -77,9 +78,14 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
     );
   }
 
-  // Check cache
   const cached = connections.get(resolvedId);
-  if (cached) return cached;
+  if (cached) {
+    // A temporary failure may be from a sign-in replaced while the old connection was cached.
+    const replacedAfterFailure = renewalFailures.get(cached) === 'temporary'
+      && !unsavedTokens.has(cached) && tokenData.refresh_token !== cached.refreshToken;
+    if (!replacedAfterFailure) return cached;
+    connections.delete(resolvedId);
+  }
 
   const loginUrl = getLoginUrl(tokenData);
   const clientId = process.env.SALESFORCE_CLIENT_ID;
@@ -103,7 +109,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
   let saved = tokenData;
   if (connectionConfig.refreshToken) {
     connectionConfig.refreshFn = (connection, callback) => {
-      let providerError: Error | undefined;
+      const rejectedAccessToken = connection.accessToken ?? undefined;
       renewalFailures.delete(connection);
       renewal.refresh({ provider: 'salesforce',
         relativePath: `credentials/${path.basename(getTokenPath(resolvedId))}` },
@@ -125,10 +131,9 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
           const parsed = z.object({ error: z.string().optional(), error_description: z.string().optional() }).safeParse(data);
           if (signal.aborted) throw new RenewalAttemptError('uncertain');
           const code = parsed.success ? parsed.data.error : `ERROR_HTTP_${response.status}`;
-          providerError = Object.assign(new RenewalAttemptError(renewalFailureOutcome({
+          throw Object.assign(new RenewalAttemptError(renewalFailureOutcome({
             kind: 'http', status: response.status, code,
           })), { name: code, message: parsed.success ? parsed.data.error_description ?? '' : body });
-          throw providerError;
         }
         const result = z.object({ access_token: z.string().min(1), refresh_token: z.string().min(1).optional(),
           instance_url: HttpsUrl.optional(), id: HttpsUrl.optional() })
@@ -152,16 +157,18 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         const persist = () => {
           checkStoredSignIn();
           saveToken(resolvedId, next);
+          saved = next;
         };
         const next = { ...saved, instance_url: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : saved.instance_url, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
           expires_at: tokens.expiresAt ?? (saved.expires_at && saved.expires_at > Date.now()
             ? saved.expires_at : Date.now() + 2 * 60 * 60 * 1000) };
         checkStoredSignIn();
-        connection.accessToken = tokens.accessToken;
-        connection.refreshToken = tokens.refreshToken;
+        if (!coordinatorStatePath) {
+          connection.accessToken = tokens.accessToken;
+          connection.refreshToken = tokens.refreshToken;
+        }
         try {
           persist();
-          saved = next;
           unsavedTokens.delete(connection);
         } catch (error) {
           if (error instanceof RenewalAttemptError) throw error;
@@ -169,7 +176,10 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
           console.error(`[Salesforce MCP] Failed to save refreshed token for account ${resolvedId}`);
           throw new Error(TOKEN_SAVE_FAILED);
         }
-      }, undefined, renewalGrantKey(connection.oauth2.tokenServiceUrl, clientId!, clientSecret!, connection.refreshToken ?? '')).then(tokens => {
+      }, undefined, {
+        grantKey: renewalGrantKey(connection.oauth2.tokenServiceUrl, clientId!, clientSecret!, connection.refreshToken ?? ''),
+        rejectedAccessToken,
+      }).then(tokens => {
         let response: unknown;
         try {
           RefreshMetadata.parse(tokens);
@@ -198,7 +208,9 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         try {
           callback(undefined, tokens.accessToken, response as Awaited<ReturnType<typeof connection.oauth2.refreshToken>>);
         } finally { connection.emit = emit; }
-      }, error => {
+      }, (error: unknown) => {
+        const attempt = error instanceof RenewalAttemptError ? error : error instanceof Error ? error.cause : undefined;
+        const providerError = attempt instanceof RenewalAttemptError ? attempt : undefined;
         const rejected = error instanceof RenewalRejectedError
           || error instanceof RenewalAttemptError && error.outcome === 'rejected';
         const reconnect = rejected || providerError instanceof RenewalAttemptError
@@ -208,9 +220,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         if (providerError) { callback(providerError); return; }
         if (error instanceof RenewalSaveError) { callback(new Error(TOKEN_SAVE_FAILED)); return; }
         if (rejected) { callback(new Error(REFRESH_TOKEN_EXPIRED)); return; }
-        callback(new Error(rejected ? REFRESH_TOKEN_EXPIRED
-          : error instanceof Error && error.message === TOKEN_SAVE_FAILED ? TOKEN_SAVE_FAILED
-          : RENEWAL_TEMPORARY));
+        callback(new Error(RENEWAL_TEMPORARY));
       });
     };
   }
@@ -253,20 +263,27 @@ export async function withConnection<T>(
     : getActiveToken();
 
   let conn = await getConnection(resolvedId);
-  const savePendingToken = unsavedTokens.get(conn);
-  if (savePendingToken) {
-    try {
-      savePendingToken();
-      unsavedTokens.delete(conn);
-    } catch (error) {
-      if (error instanceof RenewalAttemptError) {
-        conn = await getConnection(resolvedId);
-      } else {
-        console.error(`[Salesforce MCP] Still could not save the refreshed token for account ${resolvedId}`);
+  try {
+    const savePendingToken = unsavedTokens.get(conn);
+    if (savePendingToken) {
+      try {
+        if (coordinatorStatePath) {
+          // Re-enter the shared flight to retry its save and publish the same permit.
+          await conn._refreshDelegate!.refresh(Infinity);
+        } else {
+          savePendingToken();
+          unsavedTokens.delete(conn);
+        }
+      } catch (error) {
+        if (connections.get(resolvedId) !== conn) {
+          conn = await getConnection(resolvedId);
+        } else if (coordinatorStatePath) {
+          throw error;
+        } else {
+          console.error(`[Salesforce MCP] Still could not save the refreshed token for account ${resolvedId}`);
+        }
       }
     }
-  }
-  try {
     return await operation(conn);
   } catch (error: unknown) {
     if (isRefreshFailure(error, TOKEN_SAVE_FAILED)) {

@@ -8,7 +8,7 @@ import { XeroConnectorError } from "../helpers/connector-error.js";
 async function createTrackingCategory(
   name: string
 ): Promise<TrackingCategory | undefined> {
-  xeroClient.authenticate();
+  await xeroClient.authenticate();
 
   const trackingCategory: TrackingCategory = {
     name: name

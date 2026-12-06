@@ -24,6 +24,9 @@ afterEach(() => {
 
 it('parallel resource 401s invoke refreshFn once, save, publish, and retry with the renewed token', async () => {
   const bridge = new FakeBridge(directory);
+  bridge.currentUntilRejected = true;
+  bridge.current.accessToken = 'stale-access';
+  bridge.current.refreshToken = 'old-refresh';
   vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
   const auth = await import('../src/auth.js');
   const accountId = 'jane.example_com';
@@ -61,7 +64,42 @@ it('parallel resource 401s invoke refreshFn once, save, publish, and retry with 
   expect(successfulApi).toBe(2);
   expect(spends).toBe(1);
   expect(conn.refreshToken).toBe('rotated-refresh');
+  expect(bridge.calls[0].rejectedAccessToken).toBe('stale-access');
   expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh', 'publishRefresh']);
+});
+
+it('retries a failed save on the next call before publishing the original permit', async () => {
+  const bridge = new FakeBridge(directory);
+  vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+  const auth = await import('../src/auth.js');
+  const accountId = 'jane.example_com';
+  auth.saveToken(accountId, { access_token: 'stale-access', refresh_token: 'old-refresh',
+    instance_url: 'https://acme.salesforce.com' });
+  vi.spyOn(auth, 'saveToken').mockImplementationOnce(() => { throw new Error('Fixture disk unavailable'); });
+  let spends = 0;
+  bridge.beforePublish = () => expect(auth.loadToken(accountId)?.refresh_token).toBe('rotated-refresh');
+  mswServer.use(
+    http.post('http://127.0.0.1:12345/credentials/renewal', async ({ request }) =>
+      bridge.fetch(request.url, { body: await request.text() })),
+    http.post('https://login.salesforce.com/services/oauth2/token', () => {
+      spends++;
+      return HttpResponse.json({ access_token: 'fresh-access', refresh_token: 'rotated-refresh' });
+    }),
+    http.get('https://acme.salesforce.com/services/data/*/sobjects', ({ request }) =>
+      request.headers.get('authorization') === 'Bearer fresh-access'
+        ? HttpResponse.json({ sobjects: [] })
+        : HttpResponse.json([{ message: 'Session expired', errorCode: 'INVALID_SESSION_ID' }], { status: 401 })),
+  );
+  const { withConnection } = await import('../src/client.js');
+  const call = () => withConnection(accountId, conn => conn.describeGlobal());
+  await expect(call()).rejects.toMatchObject({ code: 'TOKEN_SAVE_FAILED' });
+  expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh']);
+  await expect(call()).resolves.toEqual({ sobjects: [] });
+  expect(spends).toBe(1);
+  expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh', 'publishRefresh']);
+  expect(bridge.calls[1].publication).toMatchObject({
+    opId: bridge.calls[0].grant!.opId, outcome: { kind: 'success' },
+  });
 });
 
 it('two tool calls keep SESSION_EXPIRED reconnect guidance after one rejection without a coordinator', async () => {

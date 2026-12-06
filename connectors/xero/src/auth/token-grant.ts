@@ -106,6 +106,7 @@ export async function requestRefreshGrant(
   keys: ClientKeys,
   refreshToken: string,
   save: (token: string, spentRefreshToken: string) => Promise<{ success: boolean; superseded?: boolean }> = (token, spentRefreshToken) => persistRefreshToken(token, refreshToken, spentRefreshToken),
+  rejectedAccessToken?: string,
 ): Promise<TokenGrantResult> {
   const grantKey = renewalGrantKey(keys.clientId, keys.clientSecret, refreshToken);
   const renewal = getRenewalCoordinator();
@@ -113,7 +114,7 @@ export async function requestRefreshGrant(
     return coordinateRefreshGrant(renewal,
       { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refreshToken,
       (token, dispatched) => requestRefreshGrantDirect(keys, token, dispatched),
-      save, 1800, grantKey);
+      save, 1800, { grantKey, rejectedAccessToken });
   }
   if (refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestRefreshGrantDirect(keys, refreshToken);
@@ -242,7 +243,7 @@ const connectionsSchema = z.array(
  * Organisations come before other tenant kinds, since the Accounting API needs
  * one. Every failure is a fixed message: Xero's body text never reaches it.
  */
-export async function fetchFirstTenantId(accessToken: string): Promise<string> {
+export async function fetchFirstTenantId(accessToken: string, onUnauthorized?: (token: string) => void): Promise<string> {
   let response: Response;
   try {
     response = await fetch(XERO_CONNECTIONS_URL, {
@@ -258,6 +259,7 @@ export async function fetchFirstTenantId(accessToken: string): Promise<string> {
     );
   }
   if (!response.ok) {
+    if (response.status === 401) onUnauthorized?.(accessToken);
     void response.body?.cancel().catch(() => undefined);
     throw new XeroConnectorError(`Could not list your Xero companies (HTTP ${response.status}).`);
   }

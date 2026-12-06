@@ -18,6 +18,9 @@ beforeEach(() => {
   vi.spyOn(console, 'error').mockImplementation(() => {});
   tokenPath = path.join(directory, 'credentials/acme.token.json');
   fs.mkdirSync(path.dirname(tokenPath));
+  fs.writeFileSync(path.join(directory, 'accounts.json'), JSON.stringify({
+    accounts: [{ subdomain: 'acme', email: 'jane@example.com', authType: 'oauth' }],
+  }));
   fs.writeFileSync(tokenPath, JSON.stringify({ access_token: 'old-access', refresh_token: 'old-refresh', expires_at: 1, client_id: 'client' }));
 });
 afterEach(() => {
@@ -39,15 +42,15 @@ it.each(['permit', 'legacy'])('a failed save retains the pending success and ret
   const realFs: typeof import('node:fs') = createRequire(import.meta.url)('node:fs');
   const rename = vi.spyOn(realFs, 'renameSync').mockImplementationOnce(() => { throw Object.assign(new Error('Fixture disk unavailable'), { code: 'EIO' }); });
   syncBuiltinESMExports();
-  expect(await auth.refreshToken('acme')).toEqual({ ok: false, reason: 'transient' });
-  expect(bridge.calls.map(call => call.op)).toEqual(mode === 'permit' ? ['beforeRefresh', 'publishRefresh'] : ['beforeRefresh']);
+  await expect(auth.getAccount('acme')).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
+  expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh']);
   expect(auth.hasUnsavedRenewal('acme')).toBe(true);
   expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).refresh_token).toBe('old-refresh');
   rename.mockRestore(); syncBuiltinESMExports();
   bridge.beforePublish = () => expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8')).refresh_token).toBe('rotated-refresh');
-  expect(await auth.refreshToken('acme')).toMatchObject({ ok: true, accessToken: 'fresh-access' });
+  expect(await auth.getAccount('acme')).toMatchObject({ accessToken: 'fresh-access' });
   expect(spends).toBe(1);
-  expect(bridge.calls.map(call => call.op)).toEqual(mode === 'permit' ? ['beforeRefresh', 'publishRefresh', 'publishRefresh'] : ['beforeRefresh']);
+  expect(bridge.calls.map(call => call.op)).toEqual(mode === 'permit' ? ['beforeRefresh', 'publishRefresh'] : ['beforeRefresh']);
   if (mode === 'permit') expect(bridge.calls.at(-1)?.publication?.outcome.kind).toBe('success');
 });
 

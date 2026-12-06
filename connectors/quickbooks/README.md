@@ -208,10 +208,13 @@ amounts are left untouched so they stay usable as inputs to follow-up calls.
 
 When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If saving fails, the result is still
-published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the connector reports
+the save error and keeps the renewed sign-in in memory. The next renewal call
+retries the save and publishes after it succeeds without refreshing again. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, standalone
 sign-in renewal keeps its existing behavior.
+
+After the service rejects an access token, the next call requests a fresh one when the host coordinates renewal.
 
 Configure-time validation checks the newly entered credentials directly; the host
 records the replacement sign-in when configuration is saved.

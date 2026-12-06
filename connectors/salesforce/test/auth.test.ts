@@ -171,11 +171,46 @@ describe('Token persistence — Salesforce MCP server', () => {
 
     const tokenPath = path.join(configPath, 'credentials', 'test-account.token.json');
     expect(fs.existsSync(tokenPath)).toBe(true);
+    expect(JSON.parse(fs.readFileSync(tokenPath, 'utf8'))).toMatchObject({ schemaVersion: 1 });
     const stats = fs.statSync(tokenPath);
     expect(stats.mode & 0o777).toBe(0o600);
 
     fs.rmSync(basePath, { recursive: true, force: true });
     vi.unstubAllEnvs();
+  });
+
+  it.each([undefined, 1])('loads a legacy or current token schema and saves version 1 (%s)', async schemaVersion => {
+    tempConfig = createTempConfig({
+      credentials: [{
+        filename: 'versioned.token.json',
+        data: { access_token: 'fixture', instance_url: MOCK_INSTANCE_URL, schemaVersion },
+      }],
+    });
+    vi.stubEnv('SALESFORCE_CONFIG_DIR', tempConfig.configPath);
+    vi.resetModules();
+    const { getTokenPath, loadToken, saveToken } = await import('../src/auth.js');
+    const token = loadToken('versioned');
+    expect(token).toMatchObject({ schemaVersion: 1 });
+    saveToken('versioned', token!);
+    expect(JSON.parse(fs.readFileSync(getTokenPath('versioned'), 'utf8'))).toMatchObject({ schemaVersion: 1 });
+  });
+
+  it('refuses a future token schema and keeps its file intact when asked to save', async () => {
+    tempConfig = createTempConfig({
+      credentials: [{
+        filename: 'versioned.token.json',
+        data: { access_token: 'fixture', instance_url: MOCK_INSTANCE_URL, schemaVersion: 2 },
+      }],
+    });
+    vi.stubEnv('SALESFORCE_CONFIG_DIR', tempConfig.configPath);
+    vi.resetModules();
+    const { getTokenPath, loadToken, saveToken } = await import('../src/auth.js');
+    const file = getTokenPath('versioned');
+    const before = fs.readFileSync(file);
+    expect(() => loadToken('versioned')).toThrow(/newer token file format/i);
+    expect(() => saveToken('versioned', { access_token: 'replacement', instance_url: MOCK_INSTANCE_URL }))
+      .toThrow(/newer token file format/i);
+    expect(fs.readFileSync(file)).toEqual(before);
   });
 
   it('disconnect removes token file and updates accounts', async () => {

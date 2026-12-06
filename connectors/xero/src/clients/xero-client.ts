@@ -36,7 +36,6 @@ dotenv.config();
 // Bound this connector's own axios requests, then xero-node's, which go
 // through a separate CommonJS copy of axios (see sdk-axios.ts).
 axios.defaults.timeout = XERO_REQUEST_TIMEOUT_MS;
-configureSdkAxios(loadSdkAxios());
 
 const client_id = process.env.XERO_CLIENT_ID;
 const client_secret = process.env.XERO_CLIENT_SECRET;
@@ -261,6 +260,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
   private currentRefreshToken: string;
   private savedRefreshToken: string;
   private accessToken = "";
+  private rejectedAccessToken?: string;
   private accessExpiresAt = 0;
   private inflight: Promise<void> | null = null;
 
@@ -284,8 +284,12 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
     return this.inflight;
   }
 
+  rejectAccessToken(token: string): void {
+    if (token === this.accessToken) this.rejectedAccessToken = token;
+  }
+
   private accessTokenNeedsRefresh(): boolean {
-    return Date.now() >= this.accessExpiresAt - RefreshTokenXeroClient.REFRESH_BUFFER_MS;
+    return this.rejectedAccessToken !== undefined || Date.now() >= this.accessExpiresAt - RefreshTokenXeroClient.REFRESH_BUFFER_MS;
   }
 
   private async refresh(): Promise<void> {
@@ -297,7 +301,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
         if (result.success) this.savedRefreshToken = token;
         return result;
       };
-      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken, save);
+      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken, save, this.rejectedAccessToken);
       if (!result.ok) throw new XeroRefreshError(result.failure);
 
       const { token } = result;
@@ -310,6 +314,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
         refresh_token: this.currentRefreshToken,
       });
       this.accessToken = token.access_token;
+      this.rejectedAccessToken = undefined;
       this.accessExpiresAt = Date.now() + token.expires_in * 1000;
       if (rotated && !getRenewalCoordinator()) {
         void save(this.currentRefreshToken, grantRefreshToken).then(result => {
@@ -323,7 +328,7 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
     // A failed lookup leaves tenantId empty, so the next call looks again
     // with the same access token (and the refresh token it already adopted).
     if (!this.tenantId) {
-      const tenantId = await fetchFirstTenantId(this.accessToken);
+      const tenantId = await fetchFirstTenantId(this.accessToken, token => this.rejectAccessToken(token));
       if (!tenantId) {
         throw new XeroConnectorError(
           "Your Xero sign-in has no company connected. Click Connect on the Xero connector and pick a company on Xero's page.",
@@ -370,3 +375,7 @@ function createClient(): MCPXeroClient {
 }
 
 export const xeroClient = createClient();
+
+configureSdkAxios(loadSdkAxios(), token => {
+  if (xeroClient instanceof RefreshTokenXeroClient) xeroClient.rejectAccessToken(token);
+});

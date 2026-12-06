@@ -214,7 +214,7 @@ Then call `salesforce_connect_account` to start the OAuth flow.
 - Raw SOQL queries strip comments without changing valid string literals and cap row or grouped results at 200. Ungrouped aggregates receive no generated LIMIT: an explicit `COUNT()` limit is preserved to bound the count, while limits on other ungrouped aggregates are removed because Salesforce rejects them. `FOR VIEW` and `FOR REFERENCE` stay after LIMIT and OFFSET.
 - Raw SOQL queries written with SQL quoting are repaired before they reach Salesforce: a doubled apostrophe inside a string (`'O''Brien'`) is sent as `'O\'Brien'`, and a double-quoted string (`"Acme"`) is sent single-quoted, with any apostrophe inside escaped. An empty `''` is unchanged.
 - Read fields and generic filter fields accept relationship paths such as `Owner.Name`; write field keys must be single API names.
-- Session expiry is recognized by Salesforce's error code as well as its message. A refused expired or revoked refresh token asks you to reconnect and clears the cached connection, leaving the token file unchanged. A failed save of a renewed sign-in returns `TOKEN_SAVE_FAILED` without running the request; saving is retried on the next call. If that save still fails, the failure is logged and the request runs, but a restart may require reconnecting. Invalid field, invalid object and malformed query errors include recovery hints; vendor messages remain wrapped as untrusted content. When Salesforce refuses a field, the error can also include `field_suggestions`: up to three real field names from that object. These are possible matches, not confirmed replacements, because the field may be hidden from this user.
+- Session expiry is recognized by Salesforce's error code as well as its message. A refused expired or revoked refresh token asks you to reconnect and clears the cached connection, leaving the token file unchanged. A failed save of a renewed sign-in returns `TOKEN_SAVE_FAILED` without running the request; saving is retried on the next call. In standalone mode, if that save still fails, the failure is logged and the request runs, but a restart may require reconnecting. Invalid field, invalid object and malformed query errors include recovery hints; vendor messages remain wrapped as untrusted content. When Salesforce refuses a field, the error can also include `field_suggestions`: up to three real field names from that object. These are possible matches, not confirmed replacements, because the field may be hidden from this user.
 - `salesforce_get_notes` reads up to 150 linked documents before fetching the linked notes, returns an empty result when no links exist, and adds `truncated: true` when it reaches 150, because linked files use up that allowance and notes may be missing. The note result limit remains 200 (default 50).
 - Record text returned by read tools is wrapped in `<untrusted-content>` envelopes so Salesforce-authored field values are presented to the model as data, not instructions.
 - `salesforce_convert_lead` reports a conversion as failed when Salesforce rejects it at the record level (e.g. a validation rule), instead of claiming success; the org-authored error detail is enveloped the same way.
@@ -223,21 +223,30 @@ Then call `salesforce_connect_account` to start the OAuth flow.
 
 [FSL-1.1-MIT](./LICENSE) — Functional Source License, Version 1.1, with MIT future licence. The software converts to MIT licence on 2030-04-08.
 
+### Saved sign-in files
+
+Salesforce token files use `schemaVersion: 1`. Files without a version are read
+as version 1 and gain the field the next time they are saved. If a file uses a
+newer version, the connector preserves it and asks you to update the connector.
+
 ### Host-coordinated sign-in renewal
 
 When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If saving fails, the result is still
-published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the connector reports
+the save error and keeps the renewed sign-in in memory. The next renewal call
+retries the save and publishes after it succeeds without refreshing again. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, refreshes run
 locally with the request bounds described below.
+
+When the host coordinates renewal, the connector retries with a fresh access token after the service rejects the old one.
 
 Even when this variable is unset, refresh requests now use a 30-second limit
 covering the request and response body, refuse redirects, and validate successful
 responses before saving. Provider error names and descriptions and the `refresh`
 event response payload retain jsforce semantics.
 
-If a newer sign-in replaces the stored credentials during a refresh or a save retry, it is preserved and subsequent calls use it without restarting the connector.
+If a newer sign-in supplies a different refresh token during renewal or a save retry, subsequent calls use it without restarting the connector.
 
 Renewal replies are limited to 64 KiB; permits must match the pending operation.
 Temporary provider failures do not mark a refresh token as rejected. Without a

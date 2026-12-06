@@ -5,14 +5,14 @@ import os from 'node:os';
 import path from 'node:path';
 import { FakeBridge, json } from '../../../packages/connector-renewal-client/test/fake-bridge.js';
 
-async function prepare(directory: string) {
+async function prepare(directory: string, expiresAt = 1) {
   testing.vi.stubEnv('HUBSPOT_CONFIG_DIR', directory);
   testing.vi.stubEnv('HUBSPOT_CLIENT_ID', 'client');
   testing.vi.stubEnv('HUBSPOT_CLIENT_SECRET', 'fixture');
   testing.vi.stubEnv('HUBSPOT_DISABLE_REFRESH', '0');
   const { getAccountManager } = await import('../src/modules/accounts/manager.js');
   const { refreshTokenForAccount } = await import('../src/modules/accounts/oauth.js');
-  const token = { access_token: 'old-access', refresh_token: 'old-refresh', expires_at: 1,
+  const token = { access_token: 'old-access', refresh_token: 'old-refresh', expires_at: expiresAt,
     user: 'jane@example.com', hub_id: 1, schemaVersion: 1 };
   const manager = getAccountManager();
   await manager.saveToken('jane@example.com', token);
@@ -29,7 +29,7 @@ async function prepare(directory: string) {
   };
 }
 
-renewalContractTests(testing, prepare);
+renewalContractTests(testing, directory => prepare(directory));
 
 testing.it.each(['unset', 'permit', 'legacy'])('the refresh-disable flag is honoured on the direct and legacy routes (%s)', async mode => {
   const coordinated = mode !== 'unset';
@@ -60,16 +60,22 @@ testing.it.each(['unset', 'permit', 'legacy'])('the refresh-disable flag is hono
   }
 });
 
-testing.it.each(['', 'permit', 'legacy'])('a failed save keeps the rotated token for retry (%s)', async mode => {
+testing.it.each(['', 'permit', 'legacy', 'partial'])('a failed save keeps the rotated token for retry (%s)', async mode => {
   testing.vi.resetModules();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-save-renewal-'));
   try {
-    const bridge = new FakeBridge(directory); bridge.admission = mode;
+    const bridge = new FakeBridge(directory);
+    bridge.admission = mode === 'partial' ? 'permit' : mode;
     testing.vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode ? bridge.statePath : '');
+    testing.vi.stubEnv('HUBSPOT_ACCOUNT_EMAIL', 'jane@example.com');
     const fixture = await prepare(directory);
     const { getAccountManager } = await import('../src/modules/accounts/manager.js');
-    const save = testing.vi.spyOn(getAccountManager(), 'saveToken');
-    save.mockRejectedValueOnce(Object.assign(new Error('fixture save failure'), { code: 'EIO' }));
+    const manager = getAccountManager();
+    const persist = manager.saveToken.bind(manager);
+    testing.vi.spyOn(manager, 'saveToken').mockImplementationOnce(async (...args) => {
+      if (mode === 'partial') await persist(...args);
+      throw Object.assign(new Error('fixture save failure'), { code: 'EIO' });
+    });
     let spends = 0;
     testing.vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
@@ -77,10 +83,18 @@ testing.it.each(['', 'permit', 'legacy'])('a failed save keeps the rotated token
       return json({ access_token: 'fresh-access', refresh_token: 'rotated-refresh', expires_in: 3600, token_type: 'bearer' });
     });
     await testing.expect(fixture.refresh()).rejects.toThrow();
-    if (mode === 'permit') testing.expect(bridge.calls.at(-1)?.publication?.outcome.kind).toBe('success');
-    const { refreshTokenForAccount } = await import('../src/modules/accounts/oauth.js');
-    await refreshTokenForAccount('jane@example.com', { access_token: 'fresh-access', refresh_token: 'rotated-refresh',
-      expires_at: Date.now() + 3600000, schemaVersion: 1 });
+    testing.expect(bridge.calls.filter(call => call.op === 'publishRefresh')).toHaveLength(0);
+    if (mode === 'partial') {
+      testing.expect(fixture.saved().refreshToken).toBe('rotated-refresh');
+      const { getHubSpotClientAsync } = await import('../src/api/hubspot-client.js');
+      await testing.expect(getHubSpotClientAsync()).resolves.toMatchObject({ tokenCacheKey: 'fresh-access' });
+    } else {
+      const { refreshTokenForAccount } = await import('../src/modules/accounts/oauth.js');
+      await refreshTokenForAccount('jane@example.com', { access_token: 'fresh-access', refresh_token: 'rotated-refresh',
+        expires_at: Date.now() + 3600000, schemaVersion: 1 });
+    }
+    testing.expect(bridge.calls.filter(call => call.op === 'publishRefresh'))
+      .toHaveLength(bridge.admission === 'permit' ? 1 : 0);
     testing.expect(fixture.saved().refreshToken).toBe('rotated-refresh');
     testing.expect(spends).toBe(1);
   } finally {
@@ -179,6 +193,41 @@ testing.it('two calls preserve reconnect guidance after one rejection without a 
     testing.expect(provider).toHaveBeenCalledTimes(1);
   } finally {
     testing.vi.restoreAllMocks(); testing.vi.unstubAllGlobals(); testing.vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+testing.it('replaces an unexpired access token rejected by the API on the next call', async () => {
+  const { expect, vi } = testing;
+  vi.resetModules();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-renewal-401-'));
+  try {
+    const bridge = new FakeBridge(directory);
+    bridge.currentUntilRejected = true;
+    bridge.current.accessToken = 'old-access';
+    bridge.current.refreshToken = 'old-refresh';
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+    vi.stubEnv('HUBSPOT_ACCOUNT_EMAIL', 'jane@example.com');
+    const fixture = await prepare(directory, Date.now() + 3600000);
+    fs.writeFileSync(path.join(directory, 'accounts.json'), JSON.stringify({
+      accounts: [{ email: 'jane@example.com', hubId: 1 }],
+    }));
+    vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+      if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+      if (url === fixture.providerUrl) {
+        return json({ access_token: 'fresh-access', refresh_token: 'rotated-refresh', expires_in: 3600, token_type: 'bearer' });
+      }
+      return new Headers(init?.headers).get('authorization') === 'Bearer fresh-access'
+        ? json({ results: [] }) : json({}, 401);
+    });
+    const { getHubSpotClientAsync } = await import('../src/api/hubspot-client.js');
+    const call = async () => (await getHubSpotClientAsync()).listObjects('contacts');
+    await expect(call()).rejects.toMatchObject({ statusCode: 401 });
+    await expect(call()).resolves.toEqual({ results: [] });
+    expect(bridge.calls[0].rejectedAccessToken).toBe('old-access');
+  } finally {
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });

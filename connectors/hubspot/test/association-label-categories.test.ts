@@ -1,5 +1,5 @@
 /**
- * HubSpot documents more association-label categories than the two Rebel
+ * HubSpot documents more association-label categories than the two this connector
  * creates (INTEGRATOR_DEFINED, and newer ones such as WORK). A portal with any
  * of them must still list its labels rather than fail with INVALID_RESPONSE.
  */

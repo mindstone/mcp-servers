@@ -114,6 +114,7 @@ export async function zendeskFetch<T>(
   const maxRetries = 2;
 
   for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const accessToken = account.accessToken;
     const authHeader = getAuthHeader(account);
     console.error(`[Zendesk API] Calling ${logTarget}`);
 
@@ -154,7 +155,7 @@ export async function zendeskFetch<T>(
       }
 
       console.error(`[Zendesk API] 401 Unauthorized for ${logTarget}, attempting token refresh`);
-      const result = await refreshToken(account.subdomain);
+      const result = await refreshToken(account.subdomain, accessToken);
       if (!result.ok) {
         if (result.reason !== 'transient' && !coordinated) account.authIssue = result.reason;
         throw authIssueError(result.reason);

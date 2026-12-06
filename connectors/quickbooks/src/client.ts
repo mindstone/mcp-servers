@@ -87,7 +87,7 @@ async function qboRequest(
     errorText = wrapUntrusted(errorText, 'quickbooks:api-error') ?? 'Unknown error';
 
     if (response.status === 401) {
-      clearTokenCache();
+      clearTokenCache(accessToken);
       throw new QuickBooksError(
         `Authentication failed (${response.status}): ${errorText}`,
         'AUTH_FAILED',

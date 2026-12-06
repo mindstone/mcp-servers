@@ -141,7 +141,7 @@ The connector renews the access token itself, within five minutes of expiry or a
 - It sends a JSON request to `https://<subdomain>.zendesk.com/oauth/tokens` with the refresh token and the client id (the token file's `client_id`, else `ZENDESK_CLIENT_ID`). No client secret is needed for a public client.
 - Concurrent tool calls share one refresh, and the token file is re-read first, so a token renewed by another process is used rather than spent again.
 - The rotated refresh token is saved by replacing the file atomically, and only if the file still holds the refresh token that was just spent. A token file that was removed while a refresh was running (the account was disconnected) is not recreated, and one replaced by a new sign-in is kept and used instead.
-- If the renewed token can't be saved (a full or read-only disk), the connector keeps using it in memory and doesn't send the spent refresh token again; `list_zendesk_accounts` shows a `warning` on that account until the file changes. After a restart, the account may need to sign in again.
+- In standalone mode, if the renewed sign-in can't be saved, the tool call reports the failure. Try the request again. The connector keeps the renewed sign-in in memory and reuses it on retry. `list_zendesk_accounts` shows a `warning` until the file changes. After a restart, you may need to reconnect Zendesk.
 - If Zendesk refuses the refresh token (`invalid_grant`, `invalid_client`, `unauthorized_client`), or there is no client id, tool calls fail with `AUTH_FAILED` and "Reconnect Zendesk…", and `list_zendesk_accounts` reports `reconnect-required`. The token file is kept; signing in again replaces it.
 - A temporary failure (server error, rate limit, network) returns `AUTH_REFRESH_FAILED` ("try again in a moment") once the access token has expired; the next call tries again.
 
@@ -224,7 +224,7 @@ EOF
 
 ### Account management
 - `list_zendesk_accounts` — List connected accounts with auth status
-- `remove_zendesk_account` — Disconnect a Zendesk account
+- `remove_zendesk_account` — Disconnect a Zendesk account. If removal fails, the tool reports that the account may still be connected.
 - `authenticate_zendesk_account` — Connect using API token
 
 ### Tickets
@@ -266,7 +266,7 @@ EOF
 
 ## Security notes
 
-- Zendesk API-token credentials live in `accounts.json`; OAuth credentials are read from `credentials/*.token.json` under `ZENDESK_CONFIG_PATH`. Renewed tokens are written to a 0600 temp file in the same folder and renamed into place; token files are never deleted on a failed refresh.
+- Zendesk API-token credentials live in `accounts.json`. OAuth credentials live in `credentials/*.token.json` under `ZENDESK_CONFIG_PATH`. The connector writes credential files atomically and sets owner-only read and write permissions (0600) regardless of the process umask.
 - Credential files (`accounts.json`, token files) must be regular files. They are read without following a symlink and capped at 1 MiB; a symlinked file is refused and never written through, while a symlinked containing folder is fine. Saves to either are atomic (0600 temp file, then rename) and owner-only.
 - Access tokens, refresh tokens and the token endpoint's error descriptions are never logged; only HTTP status and OAuth error codes are.
 - Host bridge calls, when configured, go to `127.0.0.1` using the token from `MCP_HOST_BRIDGE_STATE`. The state file is read through the shared hardened reader (no symlinks, regular file only, size-capped, schema-checked port and token); redirects are refused and the bridge's reply text is enveloped as untrusted content.
@@ -304,10 +304,13 @@ If that fails, confirm that:
 
 When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
-saved before the result is published. If saving fails, the result is still
-published and the renewed sign-in is kept in memory for a save retry. If the coordinator cannot be reached,
+saved before the result is published. If saving fails, the connector reports
+the save error and keeps the renewed sign-in in memory. The next renewal call
+retries the save and publishes after it succeeds without refreshing again. If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, standalone
 sign-in renewal keeps its existing behavior.
+
+When the host coordinates renewal, the connector retries with a fresh access token after the service rejects the old one.
 
 Renewal replies are limited to 64 KiB; permits must match the pending operation.
 Temporary provider failures do not mark a refresh token as rejected. Without a

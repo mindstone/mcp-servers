@@ -1,6 +1,6 @@
 import type { z } from 'zod';
 import logger from '../utils/logger.js';
-import { refreshTokenForAccount } from '../modules/accounts/oauth.js';
+import { hasPendingRenewalSave, refreshTokenForAccount } from '../modules/accounts/oauth.js';
 import { deriveHubSpotAccountHash } from '../utils/accountHash.js';
 import { summariseHubSpotApiError } from '../utils/error-parser.js';
 import { readHubSpotResponse, type HubSpotResponseSpec } from './response-parsing.js';
@@ -331,6 +331,7 @@ export class HubSpotAuthRequiredError extends Error {
 
 export class HubSpotClient {
   private accessToken: string;
+  private accessTokenRejected = false;
 
   constructor(accessToken: string) {
     this.accessToken = accessToken;
@@ -378,6 +379,7 @@ export class HubSpotClient {
     });
 
     if (!response.ok) {
+      if (response.status === 401) this.accessTokenRejected = true;
       // A failed reply can echo the token (the token-info path carries it), and
       // the error keeps the body, so the token is redacted before parsing.
       const errorText = this.redactAccessToken(await response.text());
@@ -440,6 +442,10 @@ export class HubSpotClient {
    * reconnect, so a cached per-token fact cannot outlive the credential it
    * describes. Never log this value or include it in a tool result.
    */
+  get rejectedAccessToken(): string | undefined {
+    return this.accessTokenRejected ? this.accessToken : undefined;
+  }
+
   get tokenCacheKey(): string {
     return this.accessToken;
   }
@@ -1089,9 +1095,10 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
     throw new HubSpotAuthRequiredError('token_missing');
   }
   
-  // Check if token needs refresh
-  if (isTokenExpired(token.expires_at)) {
-    const refreshResult = await refreshTokenForAccount(targetEmail, token);
+  const rejected = currentEmail === targetEmail ? clientInstance?.rejectedAccessToken : undefined;
+  const rejectedAccessToken = rejected === token.access_token ? rejected : undefined;
+  if (rejectedAccessToken || isTokenExpired(token.expires_at) || hasPendingRenewalSave(targetEmail)) {
+    const refreshResult = await refreshTokenForAccount(targetEmail, token, { rejectedAccessToken });
     if (refreshResult.status === 'auth_required') {
       if (refreshResult.reason === 'refresh_disabled') {
         throw new HubSpotAuthRequiredError('refresh_disabled');

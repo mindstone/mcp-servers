@@ -35,6 +35,7 @@ let savedRefreshToken = refreshToken;
 // ── Token cache ──
 
 let cachedAccessToken: string | null = null;
+let rejectedAccessToken: string | undefined;
 let tokenExpiresAt = 0;
 
 // ── Getters / setters ──
@@ -85,7 +86,9 @@ export function setRefreshToken(t: string): void {
   savedRefreshToken = t;
 }
 
-export function clearTokenCache(): void {
+export function clearTokenCache(rejectedToken?: string): void {
+  if (rejectedToken !== undefined && cachedAccessToken !== rejectedToken) return;
+  rejectedAccessToken = rejectedToken;
   cachedAccessToken = null;
   tokenExpiresAt = 0;
 }
@@ -462,14 +465,14 @@ let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
  * Re-resolves the host first and refuses non-public records, so no
  * credential-bearing request leaves the process without that check.
  */
-export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+export async function requestToken(creds: TokenGrantCredentials, rejectedToken?: string): Promise<TokenGrantResult> {
   const grantKey = renewalGrantKey(creds.host, creds.tenant, creds.clientId, creds.clientSecret, creds.refreshToken ?? '');
   const replaces = savedRefreshToken;
   if (renewal && creds.refreshToken) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-workday', envKey: 'WORKDAY_REFRESH_TOKEN' }, creds.refreshToken!,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken), 3600, grantKey);
+      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken), 3600, { grantKey, rejectedAccessToken: rejectedToken });
   }
   if (creds.refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestTokenDirect(creds);
@@ -548,6 +551,7 @@ export async function requestTokenDirect(creds: TokenGrantCredentials, dispatche
  * take up a returned refresh token. Returns the refresh token now in force.
  */
 export function adoptTokenResponse(token: TokenResponse): { refreshToken: string; rotated: boolean } {
+  rejectedAccessToken = undefined;
   cachedAccessToken = token.access_token;
   tokenExpiresAt = Date.now() + (token.expires_in - 60) * 1000;
   const rotated = !!token.refresh_token && token.refresh_token !== refreshToken;
@@ -577,7 +581,7 @@ export async function getAccessToken(): Promise<string> {
     clientId,
     clientSecret,
     refreshToken,
-  });
+  }, rejectedAccessToken);
   if (!result.ok) {
     const { failure } = result;
     switch (failure.kind) {

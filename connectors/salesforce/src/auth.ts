@@ -11,7 +11,7 @@ import {
   ConnectorError,
 } from './types.js';
 import { isBridgeConfigured } from './bridge-reader.js';
-import { accountsFileSchema, readCredentialFile, tokenFileSchema } from './secure-read.js';
+import { accountsFileSchema, readCredentialFile, tokenFileSchema, TOKEN_SCHEMA_VERSION } from './secure-read.js';
 
 // ---------------------------------------------------------------------------
 // Auth Mode Detection (resolved ONCE at startup)
@@ -90,7 +90,7 @@ export function getTokenPath(accountId: string): string {
   return path.join(getCredentialsDir(), `${sanitizeFilename(accountId)}.token.json`);
 }
 
-function atomicWriteFile(filePath: string, data: string): void {
+function atomicWriteFile(filePath: string, data: string, beforeReplace?: () => void): void {
   const dir = path.dirname(filePath);
   if (!fs.existsSync(dir)) {
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
@@ -111,6 +111,7 @@ function atomicWriteFile(filePath: string, data: string): void {
     } finally {
       fs.closeSync(fd);
     }
+    beforeReplace?.();
     fs.renameSync(tmpPath, filePath);
   } catch (err) {
     try {
@@ -145,7 +146,8 @@ export function loadToken(accountId: string): SalesforceTokenData | null {
 
 export function saveToken(accountId: string, token: SalesforceTokenData): void {
   ensureDirectories();
-  atomicWriteFile(getTokenPath(accountId), JSON.stringify(token, null, 2));
+  atomicWriteFile(getTokenPath(accountId), JSON.stringify({ ...token, schemaVersion: TOKEN_SCHEMA_VERSION }, null, 2),
+    () => { loadToken(accountId); });
 }
 
 export function deleteToken(accountId: string): void {
@@ -259,9 +261,14 @@ async function runOAuthCallbackServer(
   const timeoutMs = 5 * 60 * 1000;
 
   return new Promise((resolve) => {
+    const exchange = new AbortController();
     const server = http.createServer(async (req, res) => {
       res.setHeader('Cache-Control', 'no-store');
       res.setHeader('Referrer-Policy', 'no-referrer');
+      if (exchange.signal.aborted) {
+        res.writeHead(410).end('Sign-in has ended. Please try again.');
+        return;
+      }
       if (!req.url?.startsWith('/callback')) {
         res.writeHead(404);
         res.end('Not found');
@@ -273,19 +280,19 @@ async function runOAuthCallbackServer(
       const returnedState = url.searchParams.get('state');
       const error = url.searchParams.get('error');
 
-      if (error) {
-        res.writeHead(200, { 'Content-Type': 'text/html' });
-        res.end('<html><body><h2>Authentication failed</h2><p>You can close this window.</p></body></html>');
-        cleanup();
-        resolve({ success: false, error: `OAuth error: ${error}` });
-        return;
-      }
-
       if (returnedState !== state) {
         res.writeHead(400, { 'Content-Type': 'text/html' });
         res.end('<html><body><h2>Invalid state parameter</h2><p>Please try again.</p></body></html>');
         cleanup();
         resolve({ success: false, error: 'OAuth state mismatch — possible CSRF attack.' });
+        return;
+      }
+
+      if (error) {
+        res.writeHead(200, { 'Content-Type': 'text/html' });
+        res.end('<html><body><h2>Authentication failed</h2><p>You can close this window.</p></body></html>');
+        cleanup();
+        resolve({ success: false, error: `OAuth error: ${error}` });
         return;
       }
 
@@ -301,6 +308,7 @@ async function runOAuthCallbackServer(
         const redirectUri = `http://localhost:${actualPort}/callback`;
         const tokenResponse = await fetch(`${loginBase}/services/oauth2/token`, {
           method: 'POST',
+          signal: exchange.signal,
           headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
           body: new URLSearchParams({
             grant_type: 'authorization_code',
@@ -314,6 +322,7 @@ async function runOAuthCallbackServer(
 
         if (!tokenResponse.ok) {
           const errText = await tokenResponse.text();
+          if (exchange.signal.aborted) return;
           res.writeHead(200, { 'Content-Type': 'text/html' });
           res.end('<html><body><h2>Token exchange failed</h2><p>You can close this window.</p></body></html>');
           cleanup();
@@ -322,6 +331,7 @@ async function runOAuthCallbackServer(
         }
 
         const tokenData = (await tokenResponse.json()) as Record<string, unknown>;
+        if (exchange.signal.aborted) return;
         const username = (tokenData.id as string)?.split('/').pop() || `user-${Date.now()}`;
         const accountId = sanitizeFilename(username);
         const instanceUrl = tokenData.instance_url as string;
@@ -359,6 +369,7 @@ async function runOAuthCallbackServer(
         cleanup();
         resolve({ success: true, username });
       } catch (err) {
+        if (exchange.signal.aborted) return;
         res.writeHead(500, { 'Content-Type': 'text/html' });
         res.end('<html><body><h2>Authentication error</h2><p>You can close this window.</p></body></html>');
         cleanup();
@@ -366,6 +377,8 @@ async function runOAuthCallbackServer(
           success: false,
           error: `Token exchange error: ${err instanceof Error ? err.message : String(err)}`,
         });
+      } finally {
+        if (!res.headersSent) res.writeHead(410).end('Sign-in has ended. Please try again.');
       }
     });
 
@@ -374,6 +387,7 @@ async function runOAuthCallbackServer(
 
     const cleanup = () => {
       clearTimeout(timeoutHandle);
+      exchange.abort();
       server.close();
     };
 

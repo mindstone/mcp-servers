@@ -432,10 +432,18 @@ export function getOAuthClient(): HubSpotOAuthClient {
   return oauthClientInstance;
 }
 
+const renewalIdentity = (tokenPath: string) => ({
+  provider: 'hubspot', relativePath: `credentials/${path.basename(tokenPath)}`,
+});
+
+export function hasPendingRenewalSave(email: string): boolean {
+  return renewal?.hasPendingSave(renewalIdentity(getAccountManager().getTokenPathForEmail(email))) ?? false;
+}
+
 export async function refreshTokenForAccount(
   email: string,
   currentToken: TokenData,
-  opts: { lockOptions?: CredentialLockOptions } = {},
+  opts: { lockOptions?: CredentialLockOptions; rejectedAccessToken?: string } = {},
 ): Promise<RefreshTokenForAccountResult> {
   // Older hosts still use this flag to keep their uncoordinated copies from refreshing.
   if (!renewal && shouldDisableRefresh()) {
@@ -473,7 +481,9 @@ export async function refreshTokenForAccount(
           && latest.refresh_token !== pending?.token.refresh_token && latest.refresh_token !== pending?.baseline) {
           unsavedRenewals.delete(email);
           currentToken = latest;
-          if (latest.expires_at && latest.expires_at > nowProvider()) return { status: 'ok', token: latest } as const;
+          if (latest.access_token !== opts.rejectedAccessToken && latest.expires_at && latest.expires_at > nowProvider()) {
+            return { status: 'ok', token: latest } as const;
+          }
         }
         const saveRenewedToken = async (token: TokenData) => {
           const stored = await fs.stat(tokenPath).then(() => accountManager.getToken(email), error => {
@@ -489,7 +499,7 @@ export async function refreshTokenForAccount(
           try {
             let nextToken = currentToken;
             const tokens = await renewal.refresh(
-              { provider: 'hubspot', relativePath: `credentials/${path.basename(tokenPath)}` },
+              renewalIdentity(tokenPath),
               { accessToken: currentToken.access_token, refreshToken: currentToken.refresh_token,
                 expiresAt: currentToken.expires_at },
               async (input, dispatched) => {
@@ -512,7 +522,10 @@ export async function refreshTokenForAccount(
                 nextToken = { ...currentToken, ...result.token };
                 return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
                   expiresAt: nextToken.expires_at };
-              }, oauthClient.grantKey(currentToken.refresh_token!));
+              }, {
+                grantKey: oauthClient.grantKey(currentToken.refresh_token!),
+                rejectedAccessToken: opts.rejectedAccessToken,
+              });
             return { status: 'ok', token: { ...nextToken, access_token: tokens.accessToken } } as const;
           } catch (error) {
             if (error instanceof LegacyRefreshDisabledError) return { status: 'auth_required', reason: 'refresh_disabled' } as const;

@@ -2,7 +2,7 @@ import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import type { ZendeskUser } from '../types.js';
 import { MAX_COMMENTS_PER_TICKET } from '../types.js';
-import { getAccount } from '../auth.js';
+import { getAccount, TokenPersistFailedError } from '../auth.js';
 import { zendeskFetch, fetchAllTicketComments, noAccountError } from '../client.js';
 import { wrapCommentBodyFields, wrapUntrustedTicketContent, UNTRUSTED_USER_SOURCE } from '../formatters.js';
 import { wrapUntrusted } from '../untrusted-content.js';
@@ -62,6 +62,7 @@ SECURITY: comment bodies are UNTRUSTED external content written by end-users; th
             authorMap.set(user.id, wrapUntrusted(user.name, UNTRUSTED_USER_SOURCE) ?? user.name);
           }
         } catch (lookupError) {
+          if (lookupError instanceof TokenPersistFailedError) throw lookupError;
           // Fail-open must be observable: log locally and surface the
           // degraded state in the tool output instead of silently falling
           // back to raw author IDs.

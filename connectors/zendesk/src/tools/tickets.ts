@@ -9,7 +9,7 @@ import {
   MAX_IDS_IN_CONTEXT,
   MAX_COMMENTS_PER_TICKET_BULK,
 } from '../types.js';
-import { getAccount } from '../auth.js';
+import { getAccount, TokenPersistFailedError } from '../auth.js';
 import { zendeskFetch, fetchAllTicketComments, noAccountError } from '../client.js';
 import {
   formatTicket,
@@ -264,7 +264,8 @@ If rate limited or the cursor expires mid-pagination, returns partial results co
                 try {
                   const { comments } = await fetchAllTicketComments(account, ticket.id, { maxComments: MAX_COMMENTS_PER_TICKET_BULK });
                   ticketToWrite = { ...ticket, comments };
-                } catch {
+                } catch (error) {
+                  if (error instanceof TokenPersistFailedError) throw error;
                   commentErrors++;
                 }
               }
@@ -305,19 +306,17 @@ If rate limited or the cursor expires mid-pagination, returns partial results co
           await writer.write('\n]');
           await writer.close();
         } catch (error) {
-          if (totalCount > 0) {
-            try {
-              await writer.write('\n]');
-              await writer.close();
-            } catch { /* best effort */ }
-            truncated = true;
-            truncationReason = `Pagination interrupted: ${describeInterruptionCause(error)}. ${totalCount} tickets written before error.`;
-          } else {
-            // Nothing collected: remove the partial export entirely rather
-            // than leaving a stub file in the private staging directory.
+          if (error instanceof TokenPersistFailedError || totalCount === 0) {
+            // The error response has no file path, so remove the staged export.
             await writer.discard();
             throw error;
           }
+          try {
+            await writer.write('\n]');
+            await writer.close();
+          } catch { /* best effort */ }
+          truncated = true;
+          truncationReason = `Pagination interrupted: ${describeInterruptionCause(error)}. ${totalCount} tickets written before error.`;
         } finally {
           if (sigTermHandler) process.removeListener('SIGTERM', sigTermHandler);
           if (sigTermHandler) process.removeListener('SIGINT', sigTermHandler);
@@ -386,12 +385,9 @@ If rate limited or the cursor expires mid-pagination, returns partial results co
           truncationReason = `Results capped at max_results limit (${maxResults})`;
         }
       } catch (error) {
-        if (allResults.length > 0) {
-          truncated = true;
-          truncationReason = `Pagination interrupted: ${describeInterruptionCause(error)}. Returning ${allResults.length} results collected before the error.`;
-        } else {
-          throw error;
-        }
+        if (error instanceof TokenPersistFailedError || allResults.length === 0) throw error;
+        truncated = true;
+        truncationReason = `Pagination interrupted: ${describeInterruptionCause(error)}. Returning ${allResults.length} results collected before the error.`;
       }
 
       const format = args.response_format || 'concise';
@@ -567,7 +563,8 @@ Example: Get tickets 101, 102, 103 with their comments:
           try {
             const { comments } = await fetchAllTicketComments(account, ticket.id, { maxComments: MAX_COMMENTS_PER_TICKET_BULK });
             commentsMap[ticket.id] = comments;
-          } catch {
+          } catch (error) {
+            if (error instanceof TokenPersistFailedError) throw error;
             commentErrors.push(ticket.id);
           }
         }

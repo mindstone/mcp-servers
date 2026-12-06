@@ -9,10 +9,7 @@ function expectHonestCapabilityDeniedCopy(parsed: {
   error: string;
   suggestion: string;
 }, capabilityLabel = 'support tickets (Service Hub)'): void {
-  // Host-neutral: the connector must not name the host app (no "Rebel"); the
-  // brand subject was dropped so the error reads "Can't access <label> ...".
-  expect(parsed.error).toContain(`Can't access ${capabilityLabel}`);
-  expect(parsed.error).not.toContain('Rebel');
+  expect(parsed.error).toBe(`Can't access ${capabilityLabel} on this HubSpot connection.`);
   expect(parsed.suggestion).toContain(capabilityLabel);
   // Honest, multi-cause: names all three causes and states reconnecting alone
   // won't fix it — but keeps reconnect as the final step once the cause is resolved.

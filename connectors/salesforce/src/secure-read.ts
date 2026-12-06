@@ -1,5 +1,6 @@
 import * as fs from 'node:fs';
 import { z } from 'zod';
+import { ConnectorError } from './types.js';
 
 /**
  * Guarded reads of the saved sign-in files (`accounts.json` and the per-account
@@ -31,8 +32,12 @@ const httpsUrl = z.string().refine((value) => {
   }
 });
 
+export const TOKEN_SCHEMA_VERSION = 1;
+const tokenFileVersion = z.object({ schemaVersion: z.number().int().positive() });
+
 export const tokenFileSchema = z
   .object({
+    schemaVersion: z.literal(TOKEN_SCHEMA_VERSION).default(TOKEN_SCHEMA_VERSION),
     access_token: z.string().min(1),
     refresh_token: z.string().optional(),
     instance_url: httpsUrl,
@@ -77,7 +82,7 @@ function refuse(kind: CredentialFileKind, reason: string): null {
   return null;
 }
 
-/** Read and validate a saved sign-in file; `null` when absent (quietly) or refused (one stderr line). */
+/** Read a saved sign-in, with a specific error for an unsupported newer token schema. */
 export function readCredentialFile<T>(filePath: string, kind: CredentialFileKind, schema: z.ZodType<T>): T | null {
   let fd: number | null = null;
   try {
@@ -109,10 +114,21 @@ export function readCredentialFile<T>(filePath: string, kind: CredentialFileKind
     } catch {
       return refuse(kind, 'malformed');
     }
+    if (kind === 'token') {
+      const version = tokenFileVersion.safeParse(json);
+      if (version.success && version.data.schemaVersion > TOKEN_SCHEMA_VERSION) {
+        throw new ConnectorError(
+          'This Salesforce sign-in uses a newer token file format.',
+          'UNSUPPORTED_TOKEN_VERSION',
+          'Update the Salesforce connector to use this sign-in.',
+        );
+      }
+    }
     const parsed = schema.safeParse(json);
     if (!parsed.success) return refuse(kind, 'schema');
     return parsed.data;
-  } catch {
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
     return refuse(kind, 'unreadable');
   } finally {
     if (fd !== null) {

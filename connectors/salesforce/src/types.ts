@@ -42,6 +42,7 @@ export class ConnectorError extends Error {
 export type AuthMode = 'bridge' | 'standalone_oauth' | 'manual_token' | 'unconfigured';
 
 export interface SalesforceTokenData {
+  schemaVersion?: 1;
   access_token: string;
   refresh_token?: string;
   instance_url: string;

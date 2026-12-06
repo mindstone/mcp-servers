@@ -21,6 +21,9 @@ afterEach(() => {
 
 it('two concurrent OAuth resource 401s spend once and both retry', async () => {
   const bridge = new FakeBridge(directory);
+  bridge.currentUntilRejected = true;
+  bridge.current.accessToken = 'stale-access';
+  bridge.current.refreshToken = 'old-refresh';
   vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
   fs.mkdirSync(path.join(directory, 'credentials'));
   const tokenPath = path.join(directory, 'credentials/acme.token.json');
@@ -53,6 +56,7 @@ it('two concurrent OAuth resource 401s spend once and both retry', async () => {
   expect(results).toEqual([{ tickets: [] }, { tickets: [] }]);
   expect(rejectedApi).toBe(2);
   expect(spends).toBe(1);
+  expect(bridge.calls[0].rejectedAccessToken).toBe('stale-access');
   expect(bridge.calls.map(call => call.op)).toEqual(['beforeRefresh', 'publishRefresh']);
 });
 

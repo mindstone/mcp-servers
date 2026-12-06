@@ -41,11 +41,17 @@ export function toTransportFailure(error: AxiosError): XeroTransportFailure {
 }
 
 /** Bound the SDK's requests and make its response-less failures settle safely. */
-export function configureSdkAxios(sdkAxios: AxiosStatic): void {
+export function configureSdkAxios(sdkAxios: AxiosStatic, onUnauthorized: (token: string) => void): void {
   sdkAxios.defaults.timeout = XERO_REQUEST_TIMEOUT_MS;
   sdkAxios.interceptors.response.use(undefined, (error: unknown) => {
-    if (sdkAxios.isAxiosError(error) && !error.response) {
-      return Promise.reject(toTransportFailure(error));
+    if (sdkAxios.isAxiosError(error)) {
+      if (!error.response) return Promise.reject(toTransportFailure(error));
+      if (error.response.status === 401 && error.config?.url?.startsWith("https://api.xero.com/")) {
+        const authorization = error.config.headers.get("Authorization");
+        if (typeof authorization === "string" && authorization.startsWith("Bearer ")) {
+          onUnauthorized(authorization.slice("Bearer ".length));
+        }
+      }
     }
     return Promise.reject(error);
   });

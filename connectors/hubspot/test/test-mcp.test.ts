@@ -153,7 +153,7 @@ function createStandardRoutes() {
             company: 'Acme Corp',
             phone: '+1-555-0101',
             jobtitle: 'VP of Sales',
-            notes: 'Legacy note text via Rebel',
+            notes: 'Legacy note text via Acme',
           },
           createdAt: '2026-01-01T00:00:00Z',
           updatedAt: '2026-01-15T00:00:00Z',
@@ -494,7 +494,7 @@ describe('HubSpot MCP - mock API tests', () => {
     expect(body.properties.hs_object_source_detail_2).toBe('Custom source');
   });
 
-  it('get_hubspot_contact preserves legacy "via Rebel" body content on reads', async () => {
+  it('get_hubspot_contact preserves legacy "via Acme" body content on reads', async () => {
     const result = await client.callToolJson<{
       id: string;
       properties: { notes: string };
@@ -503,7 +503,7 @@ describe('HubSpot MCP - mock API tests', () => {
       properties: ['notes'],
     });
 
-    expect(result.properties.notes).toBe(env('hubspot:crm/contacts', 'Legacy note text via Rebel'));
+    expect(result.properties.notes).toBe(env('hubspot:crm/contacts', 'Legacy note text via Acme'));
   });
 
   it('top-level hubspot_owner_id takes precedence over properties bag value', async () => {

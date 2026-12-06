@@ -38,8 +38,9 @@ export function renewalSecurityTests(api: Pick<typeof Vitest, 'describe' | 'it' 
       const request = vi.fn(async () => output);
       const save = vi.fn().mockRejectedValueOnce(Object.assign(new Error('private-save-detail'), { code: 'EIO' })).mockResolvedValue(undefined);
       await expect(renewal.refresh(identity, input, request, save)).rejects.toThrow('Renewed sign-in could not be saved');
-      expect(bridge.calls.filter(call => call.op === 'publishRefresh')).toHaveLength(mode === 'permit' ? 1 : 0);
+      expect(bridge.calls.filter(call => call.op === 'publishRefresh')).toHaveLength(0);
       await expect(renewal.refresh(identity, input, request, save)).resolves.toEqual(output);
+      expect(bridge.calls.filter(call => call.op === 'publishRefresh')).toHaveLength(mode === 'permit' ? 1 : 0);
       expect(request).toHaveBeenCalledTimes(1);
       expect(save).toHaveBeenLastCalledWith(output, expect.objectContaining({ refreshToken: mode === 'permit' ? 'permitted-refresh' : 'old-refresh' }));
       expect(console.error).toHaveBeenCalledWith(expect.stringContaining('save failed'), expect.objectContaining({ errorCode: 'EIO' }));

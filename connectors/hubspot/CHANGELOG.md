@@ -18,7 +18,8 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
-- A failed save keeps the renewed sign-in for retry, and a refused refresh token is not sent again. A new sign-in takes precedence over a stale refresh.
+- After the service rejects an access token, the next call requests a fresh one when the host coordinates renewal.
+- A failed save keeps the renewed sign-in for retry, and a refused refresh token is not sent again. A new sign-in with a different refresh token takes precedence over a stale refresh.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
 
 ## [0.5.1] - 2026-12-03

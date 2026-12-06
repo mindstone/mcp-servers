@@ -114,7 +114,7 @@ export async function workdayFetch<T>(
     console.error(`[Workday API] Request failed (HTTP ${response.status})`);
 
     if (response.status === 401) {
-      clearTokenCache();
+      clearTokenCache(accessToken);
       throw new WorkdayError(
         'Authentication failed (401).',
         'AUTH_FAILED',

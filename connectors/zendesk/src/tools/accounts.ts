@@ -103,7 +103,14 @@ Use list_zendesk_accounts to see available subdomains.`,
           resolution: 'Provide the Zendesk subdomain exactly as shown by list_zendesk_accounts (letters, digits, and hyphens only).',
         });
       }
-      await removeAccount(args.subdomain);
+      try {
+        await removeAccount(args.subdomain);
+      } catch {
+        return JSON.stringify({
+          ok: false,
+          error: 'Could not disconnect the Zendesk account. It may still be connected.',
+        });
+      }
       return JSON.stringify({
         ok: true,
         message: `Disconnected ${args.subdomain}.zendesk.com`,
