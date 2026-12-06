@@ -195,7 +195,7 @@ describe('Salesforce keeps a rotated refresh token', () => {
     ]);
   });
 
-  it.each(['network', 'invalid_client', 'rate_limit_exceeded', 'ERROR_HTTP_503'])('keeps the connection and token file after a token endpoint %s failure', async (failure) => {
+  it.each(['network', 'rate_limit_exceeded', 'ERROR_HTTP_408', 'ERROR_HTTP_429', 'ERROR_HTTP_500', 'ERROR_HTTP_503'])('keeps the connection and token file after a token endpoint %s failure', async (failure) => {
     const org = rotatingOrg();
     mswServer.use(...org.handlers);
     const client = await startClient();
@@ -205,15 +205,38 @@ describe('Salesforce keeps a rotated refresh token', () => {
     const connection = await getConnection();
     mswServer.use(http.post(TOKEN_URL, () => failure === 'network'
       ? HttpResponse.error()
-      : failure === 'ERROR_HTTP_503'
-        ? new HttpResponse('Service unavailable', { status: 503 })
+      : failure.startsWith('ERROR_HTTP_')
+        ? new HttpResponse('Temporarily unavailable', { status: Number(failure.slice('ERROR_HTTP_'.length)) })
         : HttpResponse.json({ error: failure, error_description: failure }, { status: 400 })));
 
     const failed = await client.callTool('salesforce_list_objects', {});
 
-    expect(failed.json.code).toBe('INTERNAL_ERROR');
+    expect(failed.json).toMatchObject({ code: 'TEMPORARY_AUTH_ERROR', resolution: 'Try again in a moment.' });
     expect(fs.readFileSync(tokenPath, 'utf-8')).toBe(before);
     expect(await getConnection()).toBe(connection);
+    mswServer.use(...org.handlers);
+    expect((await client.callTool('salesforce_list_objects', {})).json.ok).toBe(true);
+    expect(org.grants).toEqual([{ presented: 'refresh-0', accepted: true }]);
+  });
+
+  it.each(['invalid_client', 'unauthorized_client', 'invalid_request', 'invalid_scope'].flatMap(failure =>
+    [400, 401].map(status => ({ failure, status }))))('asks to reconnect after a token endpoint $failure (HTTP $status)', async ({ failure, status }) => {
+    const org = rotatingOrg();
+    mswServer.use(...org.handlers);
+    const client = await startClient();
+    const tokenPath = path.join(tempConfig!.configPath, 'credentials', `${ACCOUNT_ID}.token.json`);
+    const before = fs.readFileSync(tokenPath, 'utf-8');
+    const { getConnection } = await import('../src/client.js');
+    const connection = await getConnection();
+    mswServer.use(http.post(TOKEN_URL, () => HttpResponse.json({ error: failure }, { status })));
+
+    const failed = await client.callTool('salesforce_list_objects', {});
+
+    expect(failed.json).toMatchObject({
+      ok: false, code: 'SESSION_EXPIRED', resolution: 'Call salesforce_connect_account to re-connect.',
+    });
+    expect(fs.readFileSync(tokenPath, 'utf-8')).toBe(before);
+    expect(await getConnection()).not.toBe(connection);
     mswServer.use(...org.handlers);
     expect((await client.callTool('salesforce_list_objects', {})).json.ok).toBe(true);
     expect(org.grants).toEqual([{ presented: 'refresh-0', accepted: true }]);

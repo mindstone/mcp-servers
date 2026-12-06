@@ -1,4 +1,4 @@
-import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalWaitError } from '../../vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalWaitError, renewalGrantKey } from '../../vendor/renewalCoordinatorClient.js';
 import fs from 'node:fs/promises';
 import path from 'node:path';
 import type { CredentialLockOptions } from '../../utils/credentialLock.js';
@@ -337,6 +337,10 @@ export class HubSpotOAuthClient {
     return result.token;
   }
 
+  grantKey(refreshToken: string): string {
+    return renewalGrantKey(HUBSPOT_TOKEN_URL, this.clientId, this.clientSecret, refreshToken);
+  }
+
   async refreshTokenWithMapping(refreshToken: string, dispatched?: () => void): Promise<RefreshHttpResult> {
     const params = new URLSearchParams({
       grant_type: 'refresh_token',
@@ -508,7 +512,7 @@ export async function refreshTokenForAccount(
                 nextToken = { ...currentToken, ...result.token };
                 return { accessToken: nextToken.access_token, refreshToken: nextToken.refresh_token,
                   expiresAt: nextToken.expires_at };
-              });
+              }, oauthClient.grantKey(currentToken.refresh_token!));
             return { status: 'ok', token: { ...nextToken, access_token: tokens.accessToken } } as const;
           } catch (error) {
             if (error instanceof LegacyRefreshDisabledError) return { status: 'auth_required', reason: 'refresh_disabled' } as const;
@@ -517,7 +521,7 @@ export async function refreshTokenForAccount(
             throw error;
           }
         }
-        if (rejectedRefreshTokens.get(email) === currentToken.refresh_token) {
+        if (rejectedRefreshTokens.get(email) === oauthClient.grantKey(currentToken.refresh_token!)) {
           return { status: 'auth_required', reason: 'invalid_grant' } as const;
         }
         const retained = unsavedRenewals.get(email);
@@ -526,7 +530,7 @@ export async function refreshTokenForAccount(
           ? { status: 'ok' as const, token: retained.token }
           : await oauthClient.refreshTokenWithMapping(currentToken.refresh_token!);
         if (tokenResult.status === 'auth_required') {
-          rejectedRefreshTokens.set(email, currentToken.refresh_token!);
+          rejectedRefreshTokens.set(email, oauthClient.grantKey(currentToken.refresh_token!));
           return tokenResult;
         }
 

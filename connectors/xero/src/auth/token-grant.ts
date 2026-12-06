@@ -11,7 +11,7 @@
  * redirect points. A redirect fails as a network error instead.
  */
 
-import { ConnectorRenewal, coordinateRefreshGrant } from "../vendor/renewalCoordinatorClient.js";
+import { ConnectorRenewal, coordinateRefreshGrant, renewalGrantKey } from "../vendor/renewalCoordinatorClient.js";
 import { bridgeRequest } from "./bridge.js";
 import { z } from "zod";
 import { XeroConnectorError } from "../helpers/connector-error.js";
@@ -93,7 +93,7 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
   return OAUTH_ERROR_CODES.find((code) => code === error);
 }
 
-let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefined;
+let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
 export async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
   const result = await bridgeRequest('/bundled/xero/update-refresh-token', { refreshToken, replaces: [...new Set([baseline, spentRefreshToken])] });
   const superseded = !result.success && result.code === 'superseded';
@@ -107,18 +107,19 @@ export async function requestRefreshGrant(
   refreshToken: string,
   save: (token: string, spentRefreshToken: string) => Promise<{ success: boolean; superseded?: boolean }> = (token, spentRefreshToken) => persistRefreshToken(token, refreshToken, spentRefreshToken),
 ): Promise<TokenGrantResult> {
+  const grantKey = renewalGrantKey(keys.clientId, keys.clientSecret, refreshToken);
   const renewal = getRenewalCoordinator();
   if (renewal) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refreshToken,
       (token, dispatched) => requestRefreshGrantDirect(keys, token, dispatched),
-      save, 1800);
+      save, 1800, grantKey);
   }
-  if (refreshToken && rejectedGrant?.refreshToken === refreshToken) return rejectedGrant.result;
+  if (refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestRefreshGrantDirect(keys, refreshToken);
   if (refreshToken && !result.ok && result.failure.kind === 'http'
     && (result.failure.status === 400 || result.failure.status === 401) && result.failure.code === 'invalid_grant') {
-    rejectedGrant = { refreshToken: refreshToken, result };
+    rejectedGrant = { key: grantKey, result };
   }
   return result;
 }

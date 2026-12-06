@@ -237,8 +237,15 @@ covering the request and response body, refuse redirects, and validate successfu
 responses before saving. Provider error names and descriptions and the `refresh`
 event response payload retain jsforce semantics.
 
+If a newer sign-in replaces the stored credentials during a refresh or a save retry, it is preserved and subsequent calls use it without restarting the connector.
+
 Renewal replies are limited to 64 KiB; permits must match the pending operation.
 Temporary provider failures do not mark a refresh token as rejected. Without a
 coordinator, or when it replies `legacy`, rejected tokens are remembered locally
 until a different sign-in replaces them. Coordinated refreshes ask the host again,
 so a sign-in installed elsewhere can restore the connection.
+
+Token-endpoint `invalid_client`, `unauthorized_client`, `invalid_request` and
+`invalid_scope` errors ask to reconnect, just like a rejected sign-in. Timeouts,
+network errors and HTTP 408, 429 and 5xx failures ask to try again, with or without
+a coordinating host.

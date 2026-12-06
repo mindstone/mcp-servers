@@ -59,7 +59,8 @@ export function renewalSecurityTests(api: Pick<typeof Vitest, 'describe' | 'it' 
         expect(bridge.calls.at(-1)?.publication?.outcome).toEqual({ kind: 'uncertain' });
       }
       if (mode === 'pending-publication') {
-        await expect(coordinateRefreshGrant(renewal, identity, 'rotation-1', request, save)).rejects.toThrow('temporarily unavailable');
+        await expect(coordinateRefreshGrant(renewal, identity, 'rotation-1', request, save))
+          .resolves.toEqual({ ok: false, failure: { kind: 'timeout' } });
         expect(save).toHaveBeenCalledTimes(1);
       }
       bridge.publication = 'published';

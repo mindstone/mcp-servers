@@ -14,7 +14,7 @@
 
 import { isIP } from 'node:net';
 
-import { ConnectorRenewal, coordinateRefreshGrant } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, coordinateRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { WorkdayError, USER_AGENT, REQUEST_TIMEOUT_MS, RECRUITING_API_VERSION_DEFAULT } from './types.js';
@@ -451,7 +451,7 @@ async function persistRefreshToken(refreshToken: string, baseline: string, spent
   return { ...reply, superseded };
 }
 
-let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefined;
+let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
 /**
  * The only token grant in this connector: getAccessToken and
  * configure_workday_credentials both go through it, and both apply its result
@@ -463,18 +463,19 @@ let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefine
  * credential-bearing request leaves the process without that check.
  */
 export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+  const grantKey = renewalGrantKey(creds.host, creds.tenant, creds.clientId, creds.clientSecret, creds.refreshToken ?? '');
   const replaces = savedRefreshToken;
   if (renewal && creds.refreshToken) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-workday', envKey: 'WORKDAY_REFRESH_TOKEN' }, creds.refreshToken!,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken));
+      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken), 3600, grantKey);
   }
-  if (creds.refreshToken && rejectedGrant?.refreshToken === creds.refreshToken) return rejectedGrant.result;
+  if (creds.refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestTokenDirect(creds);
   if (creds.refreshToken && !result.ok && result.failure.kind === 'http'
     && (result.failure.status === 400 || result.failure.status === 401) && result.failure.code === 'invalid_grant') {
-    rejectedGrant = { refreshToken: creds.refreshToken, result };
+    rejectedGrant = { key: grantKey, result };
   }
   return result;
 }

@@ -1,6 +1,6 @@
 import path from 'node:path';
 import { z } from 'zod';
-import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalSaveError, renewalFailureOutcome } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, RenewalSaveError, renewalFailureOutcome, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import jsforce from 'jsforce';
 import {
   ConnectorError,
@@ -26,10 +26,13 @@ const TOKEN_SAVE_FAILED = 'Failed to save refreshed token';
 const HttpsUrl = z.string().url().refine(value => new URL(value).protocol === 'https:');
 const RefreshMetadata = z.object({ instanceUrl: HttpsUrl.optional(), identityUrl: HttpsUrl.optional() });
 const REFRESH_TOKEN_EXPIRED = 'expired access/refresh token';
+const RENEWAL_TEMPORARY = 'Salesforce sign-in renewal is temporarily unavailable';
 
 // Connection cache per account
 const connections = new Map<string, jsforce.Connection>();
 const unsavedTokens = new WeakMap<jsforce.Connection, () => void>();
+// jsforce wraps callback errors using only their message. Keep the safe classification.
+const renewalFailures = new WeakMap<jsforce.Connection, 'rejected' | 'temporary'>();
 
 function getLoginUrl(tokenData: SalesforceTokenData): string {
   if (tokenData.login_url) return tokenData.login_url;
@@ -101,6 +104,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
   if (connectionConfig.refreshToken) {
     connectionConfig.refreshFn = (connection, callback) => {
       let providerError: Error | undefined;
+      renewalFailures.delete(connection);
       renewal.refresh({ provider: 'salesforce',
         relativePath: `credentials/${path.basename(getTokenPath(resolvedId))}` },
       { accessToken: connection.accessToken ?? saved.access_token,
@@ -135,20 +139,24 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
       }, async tokens => {
         RefreshMetadata.parse(tokens);
         const baseline = saved.refresh_token;
-        const persist = () => {
+        const checkStoredSignIn = () => {
           const latest = loadToken(resolvedId);
           if (!latest || latest.refresh_token !== baseline && latest.refresh_token !== tokens.refreshToken) {
+            // The next call must build from the stored sign-in, including when
+            // a previously failed save is retried after a reconnect.
+            if (connections.get(resolvedId) === connection) connections.delete(resolvedId);
+            unsavedTokens.delete(connection);
             throw new RenewalAttemptError('uncertain');
           }
+        };
+        const persist = () => {
+          checkStoredSignIn();
           saveToken(resolvedId, next);
         };
         const next = { ...saved, instance_url: typeof tokens.instanceUrl === 'string' ? tokens.instanceUrl : saved.instance_url, access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
           expires_at: tokens.expiresAt ?? (saved.expires_at && saved.expires_at > Date.now()
             ? saved.expires_at : Date.now() + 2 * 60 * 60 * 1000) };
-        const latest = loadToken(resolvedId);
-        if (!latest || latest.refresh_token !== baseline && latest.refresh_token !== tokens.refreshToken) {
-          throw new RenewalAttemptError('uncertain');
-        }
+        checkStoredSignIn();
         connection.accessToken = tokens.accessToken;
         connection.refreshToken = tokens.refreshToken;
         try {
@@ -161,7 +169,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
           console.error(`[Salesforce MCP] Failed to save refreshed token for account ${resolvedId}`);
           throw new Error(TOKEN_SAVE_FAILED);
         }
-      }).then(tokens => {
+      }, undefined, renewalGrantKey(connection.oauth2.tokenServiceUrl, clientId!, clientSecret!, connection.refreshToken ?? '')).then(tokens => {
         let response: unknown;
         try {
           RefreshMetadata.parse(tokens);
@@ -193,13 +201,16 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
       }, error => {
         const rejected = error instanceof RenewalRejectedError
           || error instanceof RenewalAttemptError && error.outcome === 'rejected';
+        const reconnect = rejected || providerError instanceof RenewalAttemptError
+          && providerError.outcome === 'not_dispatched'
+          && ['invalid_client', 'unauthorized_client', 'invalid_request', 'invalid_scope'].includes(providerError.name);
+        renewalFailures.set(connection, reconnect ? 'rejected' : 'temporary');
         if (providerError) { callback(providerError); return; }
         if (error instanceof RenewalSaveError) { callback(new Error(TOKEN_SAVE_FAILED)); return; }
         if (rejected) { callback(new Error(REFRESH_TOKEN_EXPIRED)); return; }
-        if (!process.env.MCP_RENEWAL_COORDINATOR_STATE && error instanceof Error) { callback(error); return; }
         callback(new Error(rejected ? REFRESH_TOKEN_EXPIRED
           : error instanceof Error && error.message === TOKEN_SAVE_FAILED ? TOKEN_SAVE_FAILED
-          : 'Salesforce sign-in renewal is temporarily unavailable'));
+          : RENEWAL_TEMPORARY));
       });
     };
   }
@@ -241,14 +252,18 @@ export async function withConnection<T>(
     ? { accountId }
     : getActiveToken();
 
-  const conn = await getConnection(resolvedId);
+  let conn = await getConnection(resolvedId);
   const savePendingToken = unsavedTokens.get(conn);
   if (savePendingToken) {
     try {
       savePendingToken();
       unsavedTokens.delete(conn);
-    } catch {
-      console.error(`[Salesforce MCP] Still could not save the refreshed token for account ${resolvedId}`);
+    } catch (error) {
+      if (error instanceof RenewalAttemptError) {
+        conn = await getConnection(resolvedId);
+      } else {
+        console.error(`[Salesforce MCP] Still could not save the refreshed token for account ${resolvedId}`);
+      }
     }
   }
   try {
@@ -261,7 +276,7 @@ export async function withConnection<T>(
         'The request did not run. Try it again. Check that the credentials folder is writable, or Salesforce may need reconnecting after a restart.',
       );
     }
-    if (isSessionExpiredError(error)) {
+    if (renewalFailures.get(conn) === 'rejected' || isSessionExpiredError(error)) {
       // Clear cached connection on session expiry
       connections.delete(resolvedId);
       throw new ConnectorError(
@@ -269,6 +284,9 @@ export async function withConnection<T>(
         'SESSION_EXPIRED',
         'Call salesforce_connect_account to re-connect.',
       );
+    }
+    if (renewalFailures.get(conn) === 'temporary' || isRefreshFailure(error, RENEWAL_TEMPORARY)) {
+      throw new ConnectorError(RENEWAL_TEMPORARY, 'TEMPORARY_AUTH_ERROR', 'Try again in a moment.');
     }
     await enrichFieldError(conn, error, () => connections.delete(resolvedId));
     throw error;

@@ -18,6 +18,8 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
+- Correcting sign-in settings retries a previously rejected renewal without restarting.
+- Failed sign-in renewals keep reconnect and retry guidance when the host manages renewal.
 - A renewal already in progress no longer saves over a newer sign-in.
 - Rejected refresh tokens are not sent repeatedly. Failed coordinated saves retain the renewed sign-in for retry and return a plain error without exposing storage details.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.

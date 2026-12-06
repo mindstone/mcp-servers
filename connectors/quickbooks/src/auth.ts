@@ -13,7 +13,7 @@
  * - QUICKBOOKS_ENVIRONMENT: "sandbox" or "production" (default: "production")
  */
 
-import { ConnectorRenewal, coordinateRefreshGrant } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, coordinateRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { QuickBooksError, TOKEN_URL, USER_AGENT, REQUEST_TIMEOUT_MS } from './types.js';
@@ -185,21 +185,22 @@ async function persistRefreshToken(refreshToken: string, baseline: string, spent
   return { ...reply, superseded };
 }
 
-let rejectedGrant: { refreshToken: string; result: TokenGrantResult } | undefined;
+let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
 /** One refresh-token grant; callers adopt the result. */
 export async function requestToken(creds: TokenGrantCredentials): Promise<TokenGrantResult> {
+  const grantKey = renewalGrantKey(creds.clientId, creds.clientSecret, creds.refreshToken);
   const replaces = savedRefreshToken;
   if (renewal) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-quickbooks', envKey: 'QUICKBOOKS_REFRESH_TOKEN' }, creds.refreshToken,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken));
+      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken), 3600, grantKey);
   }
-  if (creds.refreshToken && rejectedGrant?.refreshToken === creds.refreshToken) return rejectedGrant.result;
+  if (creds.refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestTokenDirect(creds);
   if (creds.refreshToken && !result.ok && result.failure.kind === 'http'
     && (result.failure.status === 400 || result.failure.status === 401) && result.failure.code === 'invalid_grant') {
-    rejectedGrant = { refreshToken: creds.refreshToken, result };
+    rejectedGrant = { key: grantKey, result };
   }
   return result;
 }

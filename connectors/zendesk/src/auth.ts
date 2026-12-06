@@ -1,5 +1,5 @@
 import { postToBridge } from './bridge-reader.js';
-import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, renewalFailureOutcome } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, renewalFailureOutcome, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import * as fs from 'fs';
 import * as path from 'path';
 import * as os from 'os';
@@ -44,9 +44,9 @@ export const coordinated = !!process.env.MCP_RENEWAL_COORDINATOR_STATE;
 const renewal = new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, '[zendesk]');
 
 /**
- * Refresh tokens the server has refused, per subdomain. Kept in memory so a
- * dead token is never spent twice in one process; a new sign-in writes a
- * different refresh token, which clears the mark.
+ * Grants the server has refused, per subdomain. Kept in memory so a
+ * rejected grant is never spent twice in one process; changed client
+ * credentials, scope or refresh token permit another attempt.
  */
 const deadRefreshTokens = new Map<string, string>();
 
@@ -135,7 +135,7 @@ export function loadAccounts(): void {
             let authIssue: AuthIssue | undefined;
             const deadToken = deadRefreshTokens.get(subdomain);
             if (deadToken !== undefined) {
-              if (tokenData.refresh_token === deadToken) {
+              if (refreshGrantKey(subdomain, tokenData) === deadToken) {
                 authIssue = 'reconnect';
               } else {
                 deadRefreshTokens.delete(subdomain);
@@ -366,6 +366,13 @@ function readTokenFile(subdomain: string): Record<string, unknown> | null {
   }
 }
 
+function refreshGrantKey(subdomain: string, token: { client_id?: unknown; scope?: unknown; refresh_token?: unknown }): string {
+  const fileClientId = nonEmptyString(token.client_id);
+  return renewalGrantKey(subdomain, fileClientId ?? nonEmptyString(process.env.ZENDESK_CLIENT_ID) ?? '',
+    fileClientId ? '' : nonEmptyString(process.env.ZENDESK_CLIENT_SECRET) ?? '',
+    nonEmptyString(token.scope) ?? '', nonEmptyString(token.refresh_token) ?? '');
+}
+
 function nonEmptyString(value: unknown): string | undefined {
   return typeof value === 'string' && value.trim() ? value.trim() : undefined;
 }
@@ -430,9 +437,6 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
     console.error('[Zendesk] Cannot refresh the token for the Zendesk account: no refresh token available');
     return reconnect;
   }
-  if (!coordinated && deadRefreshTokens.get(subdomain) === refreshTokenToSpend) {
-    return reconnect;
-  }
 
   const fileClientId = nonEmptyString(onDisk.client_id);
   const clientId = fileClientId ?? nonEmptyString(process.env.ZENDESK_CLIENT_ID);
@@ -451,6 +455,8 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
   if (envSecret) body.client_secret = envSecret;
   const scope = nonEmptyString(onDisk.scope);
   if (scope) body.scope = scope;
+  const grantKey = refreshGrantKey(subdomain, { client_id: onDisk.client_id, scope, refresh_token: refreshTokenToSpend });
+  if (!coordinated && deadRefreshTokens.get(subdomain) === grantKey) return reconnect;
 
   try {
     const tokens = await renewal.refresh(
@@ -476,7 +482,7 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
           if (signal.aborted) throw new RenewalAttemptError('uncertain');
           const rejected = (response.status === 400 || response.status === 401)
             && code !== undefined && (coordinated ? code === 'invalid_grant' : RECONNECT_ERROR_CODES.has(code));
-          if (rejected && !coordinated) deadRefreshTokens.set(subdomain, input.refreshToken!);
+          if (rejected && !coordinated) deadRefreshTokens.set(subdomain, grantKey);
           if (rejected && !coordinated && memory) memory.authIssue = 'reconnect';
           console.error(rejected
             ? `[Zendesk] Token refresh for the Zendesk account was refused (HTTP ${response.status}${loggableCode(code)}); the account needs to sign in again`
@@ -559,7 +565,7 @@ async function runRefresh(subdomain: string): Promise<RefreshResult> {
         }
         if (coordinated && outcome.status === 'failed') throw new Error('Renewed Zendesk sign-in could not be saved');
         console.error(`[Zendesk] Token refreshed for the Zendesk account${expiresIn !== undefined ? `, expires in ${expiresIn}s` : ''}`);
-      });
+      }, undefined, grantKey);
     return { ok: true, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt ?? NON_EXPIRING_MS };
   } catch (error) {
     console.error('[Zendesk] Sign-in renewal failed.');

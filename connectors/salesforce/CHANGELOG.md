@@ -18,6 +18,8 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
+- Sign-in client errors ask for reconnection, while temporary renewal failures ask to retry, with or without a coordinating host.
+- After a newer sign-in replaces a cached one, subsequent calls use the newer sign-in instead of repeatedly refreshing the old one.
 - A slow refresh no longer replaces a newer sign-in, and rejected refresh tokens are remembered. Invalid renewal URLs and failing refresh listeners return an error instead of leaving calls waiting.
 - Browser sign-in pages prevent caching and referrer sharing; saved sign-ins explicitly retain owner-only permissions.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.

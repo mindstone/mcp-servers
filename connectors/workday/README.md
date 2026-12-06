@@ -186,5 +186,7 @@ records the replacement sign-in when configuration is saved.
 Renewal replies are limited to 64 KiB; permits must match the pending operation.
 Temporary provider failures do not mark a refresh token as rejected. Without a
 coordinator, or when it replies `legacy`, rejected tokens are remembered locally
-until a different sign-in replaces them. Coordinated refreshes ask the host again,
-so a sign-in installed elsewhere can restore the connection.
+only for unchanged sign-in settings. Correcting those settings permits another
+attempt. Coordinated refreshes ask the host again, so a sign-in installed elsewhere
+can restore the connection. Reconnect and retry guidance is preserved when the host
+manages renewal.
