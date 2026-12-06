@@ -71,15 +71,14 @@ function sanitizeFilename(name: string): string {
   return name.replace(/[^a-zA-Z0-9._-]/g, '-');
 }
 
+function ensurePrivateDirectory(directory: string): void {
+  fs.mkdirSync(directory, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') fs.chmodSync(directory, 0o700);
+}
+
 function ensureDirectories(): void {
-  const configDir = getConfigDir();
-  const credDir = getCredentialsDir();
-  if (!fs.existsSync(configDir)) {
-    fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
-  }
-  if (!fs.existsSync(credDir)) {
-    fs.mkdirSync(credDir, { recursive: true, mode: 0o700 });
-  }
+  ensurePrivateDirectory(getConfigDir());
+  ensurePrivateDirectory(getCredentialsDir());
 }
 
 function getAccountsPath(): string {
@@ -91,10 +90,6 @@ export function getTokenPath(accountId: string): string {
 }
 
 function atomicWriteFile(filePath: string, data: string, beforeReplace?: () => void): void {
-  const dir = path.dirname(filePath);
-  if (!fs.existsSync(dir)) {
-    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
-  }
   const tmpPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   // Exclusive create: a file or symlink already at the tmp path is never
   // followed or reused (the random suffix makes a collision unlikely).
@@ -128,7 +123,8 @@ function atomicWriteFile(filePath: string, data: string, beforeReplace?: () => v
 // ---------------------------------------------------------------------------
 
 export function loadAccounts(): SalesforceAccountsConfig {
-  ensureDirectories();
+  const configDir = getConfigDir();
+  if (!fs.existsSync(configDir)) fs.mkdirSync(configDir, { recursive: true, mode: 0o700 });
   const config = readCredentialFile(getAccountsPath(), 'accounts', accountsFileSchema);
   // Legacy entries may lack fields the type declares, exactly as before this
   // read was schema-checked; the schema only refuses a wrong type.

@@ -18,9 +18,10 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
-- After the service rejects an access token, the next call requests a fresh one when the host coordinates renewal.
+- After HubSpot rejects an access token, the next call requests a fresh one when renewal is enabled, with or without a coordinating host.
 - A failed save keeps the renewed sign-in for retry, and a refused refresh token is not sent again. A new sign-in with a different refresh token takes precedence over a stale refresh.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
+- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
 
 ## [0.5.1] - 2026-12-03
 

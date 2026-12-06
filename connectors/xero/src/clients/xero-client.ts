@@ -1,3 +1,4 @@
+import { xeroCall, type XeroCallAuth } from "./call-context.js";
 import axios from "axios";
 import { getRenewalCoordinator } from "../auth/token-grant.js";
 import dotenv from "dotenv";
@@ -29,6 +30,7 @@ import {
   persistRefreshToken,
 } from "../auth/token-grant.js";
 import { XeroConnectorError } from "../helpers/connector-error.js";
+import { rejectedRefreshGrant } from "../vendor/renewalCoordinatorClient.js";
 import { configureSdkAxios, loadSdkAxios } from "./sdk-axios.js";
 
 dotenv.config();
@@ -64,15 +66,41 @@ if (!bearer_token && (!client_id || !client_secret)) {
 
 export abstract class MCPXeroClient extends XeroClient {
   public tenantId: string;
-  private shortCode: string;
+  private shortCode = "";
+  private authenticating?: Promise<XeroCallAuth>;
+  private lastSnapshot?: { tokens: ReturnType<XeroClient["readTokenSet"]>; auth: XeroCallAuth };
 
   protected constructor(config?: IXeroClientConfig) {
     super(config);
     this.tenantId = "";
-    this.shortCode = "";
   }
 
-  public abstract authenticate(): Promise<void>;
+  protected abstract prepareAuthentication(): Promise<void>;
+
+  public async authenticate(): Promise<void> {
+    const call = xeroCall.getStore();
+    if (call?.auth) return;
+    if (!this.authenticating) {
+      // Finish the shared sign-in and capture its company and tokens together.
+      this.authenticating = xeroCall.exit(async () => {
+        await this.prepareAuthentication();
+        const tokens = this.readTokenSet();
+        if (this.lastSnapshot?.tokens !== tokens || this.lastSnapshot?.auth.tenantId !== this.tenantId) {
+          const client = new XeroClient();
+          client.setTokenSet(tokens);
+          this.lastSnapshot = { tokens, auth: { client, tenantId: this.tenantId } };
+        }
+        return this.lastSnapshot.auth;
+      }).finally(() => { this.authenticating = undefined; });
+    }
+    const auth = await this.authenticating;
+    if (call) call.auth = auth;
+  }
+
+  protected clearCompany(): void {
+    this.tenantId = "";
+    this.shortCode = "";
+  }
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   override async updateTenants(fullOrgDetails?: boolean): Promise<any[]> {
@@ -84,11 +112,9 @@ export abstract class MCPXeroClient extends XeroClient {
   }
 
   private async getOrganisation(): Promise<Organisation> {
-    await this.authenticate();
-
-    const organisationResponse = await this.accountingApi.getOrganisations(
-      this.tenantId || "",
-    );
+    const auth = xeroCall.getStore()?.auth;
+    const api = auth?.client.accountingApi ?? this.accountingApi;
+    const organisationResponse = await api.getOrganisations(auth?.tenantId ?? this.tenantId);
 
     const organisation = organisationResponse.body.organisations?.[0];
 
@@ -100,17 +126,21 @@ export abstract class MCPXeroClient extends XeroClient {
   }
 
   public async getShortCode(): Promise<string | undefined> {
-    if (!this.shortCode) {
-      try {
-        const organisation = await this.getOrganisation();
-        this.shortCode = organisation.shortCode ?? "";
-      } catch (error: unknown) {
-        throw new XeroConnectorError(
-          `Failed to get Organisation short code: ${formatError(error)}`,
-        );
-      }
+    try {
+      await this.authenticate();
+      const auth = xeroCall.getStore()?.auth;
+      const cached = auth ? auth.shortCode : this.shortCode;
+      if (cached) return cached;
+      const organisation = await this.getOrganisation();
+      const shortCode = organisation.shortCode ?? "";
+      if (auth) auth.shortCode = shortCode;
+      else this.shortCode = shortCode;
+      return shortCode;
+    } catch (error: unknown) {
+      throw new XeroConnectorError(
+        `Failed to get Organisation short code: ${formatError(error)}`,
+      );
     }
-    return this.shortCode;
   }
 }
 
@@ -219,7 +249,7 @@ export class CustomConnectionsXeroClient extends MCPXeroClient {
     }
   }
 
-  public async authenticate() {
+  protected async prepareAuthentication() {
     if (this.isTokenValid()) return;
 
     const tokenResponse = await this.getClientCredentialsToken();
@@ -262,7 +292,8 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
   private accessToken = "";
   private rejectedAccessToken?: string;
   private accessExpiresAt = 0;
-  private inflight: Promise<void> | null = null;
+  private resolvingReplacementCompany = false;
+  private pendingTokenSet?: Parameters<MCPXeroClient["setTokenSet"]>[0];
 
   constructor(keys: ClientKeys, refreshToken: string) {
     super();
@@ -275,13 +306,9 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
    * Ready means a live access token and a resolved company. A caller that
    * arrives while a refresh or company lookup is running waits for it.
    */
-  async authenticate(): Promise<void> {
-    if (this.inflight) return this.inflight;
+  protected async prepareAuthentication(): Promise<void> {
     if (this.tenantId && !this.accessTokenNeedsRefresh()) return;
-    this.inflight = this.refresh().finally(() => {
-      this.inflight = null;
-    });
-    return this.inflight;
+    await this.refresh();
   }
 
   rejectAccessToken(token: string): void {
@@ -296,23 +323,29 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
     if (this.accessTokenNeedsRefresh()) {
       const replaces = this.savedRefreshToken;
       const grantRefreshToken = this.currentRefreshToken;
-      const save = async (token: string, spentRefreshToken: string) => {
-        const result = await persistRefreshToken(token, replaces, spentRefreshToken);
+      const save = async (token: string, spentRefreshToken: string, assertUsable?: () => void) => {
+        const result = await persistRefreshToken(token, replaces, spentRefreshToken, assertUsable);
         if (result.success) this.savedRefreshToken = token;
         return result;
       };
-      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken, save, this.rejectedAccessToken);
+      const result = await requestRefreshGrant(this.keys, this.currentRefreshToken, save, () => this.rejectedAccessToken);
       if (!result.ok) throw new XeroRefreshError(result.failure);
 
       const { token } = result;
+      if (token.access_token === this.rejectedAccessToken) throw new XeroRefreshError(rejectedRefreshGrant.failure);
+      if (this.accessToken && result.adoptedHostSignIn && (token.access_token !== this.accessToken
+        || token.refresh_token !== this.currentRefreshToken)) {
+        this.clearCompany();
+        this.resolvingReplacementCompany = true;
+      }
       const rotated = !!token.refresh_token && token.refresh_token !== this.currentRefreshToken;
       if (token.refresh_token) this.currentRefreshToken = token.refresh_token;
-      this.setTokenSet({
+      this.pendingTokenSet = {
         access_token: token.access_token,
         expires_in: token.expires_in,
         token_type: token.token_type,
         refresh_token: this.currentRefreshToken,
-      });
+      };
       this.accessToken = token.access_token;
       this.rejectedAccessToken = undefined;
       this.accessExpiresAt = Date.now() + token.expires_in * 1000;
@@ -328,13 +361,26 @@ export class RefreshTokenXeroClient extends MCPXeroClient {
     // A failed lookup leaves tenantId empty, so the next call looks again
     // with the same access token (and the refresh token it already adopted).
     if (!this.tenantId) {
-      const tenantId = await fetchFirstTenantId(this.accessToken, token => this.rejectAccessToken(token));
+      let tenantId: string;
+      try {
+        tenantId = await fetchFirstTenantId(this.accessToken, token => this.rejectAccessToken(token));
+      } catch (error) {
+        if (this.resolvingReplacementCompany && error instanceof XeroConnectorError) {
+          throw new XeroConnectorError(`${error.message} If this continues, click Connect on the Xero connector to sign in again.`);
+        }
+        throw error;
+      }
       if (!tenantId) {
         throw new XeroConnectorError(
           "Your Xero sign-in has no company connected. Click Connect on the Xero connector and pick a company on Xero's page.",
         );
       }
       this.tenantId = tenantId;
+      this.resolvingReplacementCompany = false;
+    }
+    if (this.pendingTokenSet) {
+      this.setTokenSet(this.pendingTokenSet);
+      this.pendingTokenSet = undefined;
     }
   }
 }
@@ -347,7 +393,7 @@ class BearerTokenXeroClient extends MCPXeroClient {
     this.bearerToken = config.bearerToken;
   }
 
-  async authenticate(): Promise<void> {
+  protected async prepareAuthentication(): Promise<void> {
     this.setTokenSet({
       access_token: this.bearerToken,
     });
@@ -374,7 +420,17 @@ function createClient(): MCPXeroClient {
   }
 }
 
-export const xeroClient = createClient();
+// A tool keeps the SDK APIs and tenant selected by its first authentication.
+export const xeroClient = new Proxy(createClient(), {
+  get(client, property, receiver) {
+    const auth = xeroCall.getStore()?.auth;
+    if (auth) {
+      if (property === "tenantId") return auth.tenantId;
+      if (property === "accountingApi" || property === "payrollNZApi") return auth.client[property];
+    }
+    return Reflect.get(client, property, receiver);
+  },
+});
 
 configureSdkAxios(loadSdkAxios(), token => {
   if (xeroClient instanceof RefreshTokenXeroClient) xeroClient.rejectAccessToken(token);

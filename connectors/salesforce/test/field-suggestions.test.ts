@@ -3,7 +3,7 @@ import { http, HttpResponse } from 'msw';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createTempConfig, type TempConfigResult } from '@mindstone/mcp-test-harness';
-import { mswServer } from './helpers/setup.js';
+import { failCredentialSave, mswServer } from './helpers/setup.js';
 import { createSalesforceHandlers, MOCK_ACCESS_TOKEN, MOCK_INSTANCE_URL } from './helpers/salesforce-mock-api.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 import { _fieldSuggestionInternals } from '../src/field-suggestions.js';
@@ -583,13 +583,13 @@ describe('Salesforce refused-field refresh preservation', () => {
     config = accountConfig('test-user', access, 'refresh-0');
     client = await startClient(config);
     const credentialsDir = path.join(config.configPath, 'credentials');
-    fs.chmodSync(credentialsDir, 0o500);
+    const refusedSave = failCredentialSave();
     try {
       const refused = await client.callTool('salesforce_query', { query: 'SELECT Renewal_Risk FROM Account' });
       expect(refused.json).toMatchObject({ code: 'VENDOR_ERROR', vendor_code: 'INVALID_FIELD' });
       expect(refused.json).not.toHaveProperty('field_suggestions');
     } finally {
-      fs.chmodSync(credentialsDir, 0o700);
+      refusedSave();
     }
 
     const later = await client.callTool('salesforce_list_objects', {});

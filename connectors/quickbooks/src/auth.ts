@@ -13,7 +13,7 @@
  * - QUICKBOOKS_ENVIRONMENT: "sandbox" or "production" (default: "production")
  */
 
-import { ConnectorRenewal, coordinateRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, coordinateRefreshGrant, rejectedRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { QuickBooksError, TOKEN_URL, USER_AGENT, REQUEST_TIMEOUT_MS } from './types.js';
@@ -178,7 +178,8 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
   return OAUTH_ERROR_CODES.find((code) => code === error);
 }
 
-async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
+async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string, assertUsable?: () => void) {
+  assertUsable?.();
   const reply = await bridgeRequest('/bundled/quickbooks/update-refresh-token', {
     refreshToken, replaces: [...new Set([baseline, spentRefreshToken])],
   });
@@ -190,14 +191,17 @@ async function persistRefreshToken(refreshToken: string, baseline: string, spent
 
 let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
 /** One refresh-token grant; callers adopt the result. */
-export async function requestToken(creds: TokenGrantCredentials, rejectedToken?: string): Promise<TokenGrantResult> {
+export async function requestToken(
+  creds: TokenGrantCredentials, getRejectedAccessToken?: () => string | undefined,
+): Promise<TokenGrantResult> {
   const grantKey = renewalGrantKey(creds.clientId, creds.clientSecret, creds.refreshToken);
   const replaces = savedRefreshToken;
   if (renewal) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-quickbooks', envKey: 'QUICKBOOKS_REFRESH_TOKEN' }, creds.refreshToken,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken), 3600, { grantKey, rejectedAccessToken: rejectedToken });
+      (refreshToken, spentRefreshToken, assertUsable) => persistRefreshToken(refreshToken, replaces, spentRefreshToken, assertUsable),
+      3600, { grantKey, getRejectedAccessToken });
   }
   if (creds.refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestTokenDirect(creds);
@@ -288,7 +292,8 @@ export async function getAccessToken(): Promise<string> {
 
   const replaces = savedRefreshToken;
   const grantRefreshToken = refreshToken;
-  const result = await requestToken({ clientId, clientSecret, refreshToken }, rejectedAccessToken);
+  const grant = await requestToken({ clientId, clientSecret, refreshToken }, () => rejectedAccessToken);
+  const result = grant.ok && grant.token.access_token === rejectedAccessToken ? rejectedRefreshGrant : grant;
   if (!result.ok) {
     const { failure } = result;
     switch (failure.kind) {
@@ -301,6 +306,13 @@ export async function getAccessToken(): Promise<string> {
       case 'network':
         throw failure.error;
       case 'http':
+        if (failure.status === 408 || failure.status === 429 || failure.status >= 500) {
+          throw new QuickBooksError(
+            `OAuth token request temporarily unavailable (${failure.status}).`,
+            'TEMPORARY_AUTH_ERROR',
+            'Try again in a moment.',
+          );
+        }
         throw new QuickBooksError(
           `OAuth token refresh failed (${failure.status})${failure.code ? `: ${failure.code}` : ''}.`,
           'AUTH_FAILED',

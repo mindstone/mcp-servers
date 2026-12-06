@@ -18,13 +18,14 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
-- When the host coordinates renewal, the connector retries with a fresh access token after the service rejects the old one.
+- For OAuth sign-ins, the connector retries the request with a fresh access token after Zendesk rejects the old one, with or without a coordinating host.
 - Saved credentials always have owner-only read and write permissions.
 - If a new or renewed sign-in cannot be saved, the connector reports the failure and explains what to do next.
 - If disconnecting an account fails, the connector says the account may still be connected.
 - Correcting sign-in settings retries a previously rejected renewal without restarting.
 - Renewed sign-ins survive a failed save in memory, including when a coordinating host asks the connector to refresh itself. Rejected tokens are remembered, and other HTTP client errors no longer incorrectly ask for reconnection.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
+- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
 
 ### Added
 

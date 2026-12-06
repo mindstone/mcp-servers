@@ -436,16 +436,16 @@ export class HubSpotClient {
     );
   }
 
+  get rejectedAccessToken(): string | undefined {
+    return this.accessTokenRejected ? this.accessToken : undefined;
+  }
+
   /**
    * Opaque in-process cache key for per-token memoisation (e.g. the
    * sales-email-read scope check). It changes on every token rotation and
    * reconnect, so a cached per-token fact cannot outlive the credential it
    * describes. Never log this value or include it in a tool result.
    */
-  get rejectedAccessToken(): string | undefined {
-    return this.accessTokenRejected ? this.accessToken : undefined;
-  }
-
   get tokenCacheKey(): string {
     return this.accessToken;
   }
@@ -1095,10 +1095,10 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
     throw new HubSpotAuthRequiredError('token_missing');
   }
   
-  const rejected = currentEmail === targetEmail ? clientInstance?.rejectedAccessToken : undefined;
-  const rejectedAccessToken = rejected === token.access_token ? rejected : undefined;
-  if (rejectedAccessToken || isTokenExpired(token.expires_at) || hasPendingRenewalSave(targetEmail)) {
-    const refreshResult = await refreshTokenForAccount(targetEmail, token, { rejectedAccessToken });
+  const currentClient = currentEmail === targetEmail ? clientInstance : undefined;
+  const getRejectedAccessToken = () => currentClient?.rejectedAccessToken;
+  if (token.access_token === getRejectedAccessToken() || isTokenExpired(token.expires_at) || hasPendingRenewalSave(targetEmail)) {
+    const refreshResult = await refreshTokenForAccount(targetEmail, token, { getRejectedAccessToken });
     if (refreshResult.status === 'auth_required') {
       if (refreshResult.reason === 'refresh_disabled') {
         throw new HubSpotAuthRequiredError('refresh_disabled');
@@ -1111,11 +1111,8 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
 
     token = refreshResult.token;
     logger.info({ account: deriveHubSpotAccountHash(targetEmail) }, 'token_refreshed');
-
-    if (currentEmail === targetEmail) {
-      clientInstance = null;
-    }
   }
+  if (token.access_token === getRejectedAccessToken()) throw new HubSpotAuthRequiredError('invalid_grant');
   
   // Reuse client only if same account AND the same access token. A
   // same-account token file replacement (reconnect that doesn't go through the

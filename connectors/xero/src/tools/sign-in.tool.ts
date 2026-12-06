@@ -14,6 +14,7 @@ import {
   xeroClient,
 } from "../clients/xero-client.js";
 import { XERO_SIGN_IN_SCOPES } from "../clients/xero-scopes.js";
+import { xeroCall } from "../clients/call-context.js";
 import { formatError } from "../helpers/format-error.js";
 
 export const SIGN_IN_TOOL_NAME = "xero_sign_in";
@@ -109,12 +110,12 @@ export function registerSignInTool(server: McpServer): void {
         openWorldHint: true,
       },
     },
-    async () => {
+    () => xeroCall.run({}, async () => {
       const result = await signInToXero();
       return {
         content: [{ type: "text" as const, text: JSON.stringify(result) }],
         ...(result.ok ? {} : { isError: true }),
       };
-    },
+    }),
   );
 }

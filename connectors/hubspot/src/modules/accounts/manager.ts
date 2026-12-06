@@ -3,6 +3,7 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { atomicCredentialWrite } from '../../utils/atomicCredentialWrite.js';
+import { ensurePrivateCredentialDirectory } from '../../utils/credentialDirectory.js';
 import { deriveHubSpotAccountHash } from '../../utils/accountHash.js';
 import { withHubSpotCredentialLock } from '../../utils/credentialLock.js';
 import logger from '../../utils/logger.js';
@@ -582,7 +583,6 @@ class AccountManager {
   }
 
   private async writeAccountsConfig(accounts: StoredAccountRecord[]): Promise<void> {
-    await fs.mkdir(this.getConfigDir(), { recursive: true, mode: 0o700 });
     await atomicCredentialWrite(this.accountsPath, JSON.stringify({ accounts }, null, 2), { mode: 0o600 });
     this.invalidateAccountsConfigCache();
   }
@@ -592,13 +592,13 @@ class AccountManager {
   }
 
   private async withAccountsLock<T>(fn: () => Promise<T>): Promise<T> {
-    await fs.mkdir(this.getConfigDir(), { recursive: true, mode: 0o700 });
+    ensurePrivateCredentialDirectory(this.getConfigDir());
     return withHubSpotCredentialLock(this.accountsPath, async () => fn());
   }
 
   private async withAccountsAndEmailLock<T>(email: string, fn: () => Promise<T>): Promise<T> {
-    await fs.mkdir(this.credentialsDir, { recursive: true, mode: 0o700 });
-    return withHubSpotCredentialLock(this.accountsPath, async () =>
+    ensurePrivateCredentialDirectory(this.credentialsDir);
+    return this.withAccountsLock(() =>
       withHubSpotCredentialLock(this.getTokenPath(email), async () => fn()));
   }
   
@@ -661,7 +661,7 @@ class AccountManager {
       .filter((email): email is string => typeof email === 'string' && email.length > 0))]
       .sort();
 
-    await fs.mkdir(this.credentialsDir, { recursive: true, mode: 0o700 });
+    ensurePrivateCredentialDirectory(this.credentialsDir);
     await this.withAccountsLock(async () => {
       if (lockEmails.length === 0) {
         await persist();
@@ -740,7 +740,6 @@ class AccountManager {
   
   async saveToken(email: string, tokenData: TokenData, opts: { lockAlreadyHeld?: boolean } = {}): Promise<void> {
     const normalizedTokenData = this.normalizeTokenData(tokenData);
-    await fs.mkdir(this.credentialsDir, { recursive: true, mode: 0o700 });
     const tokenPath = this.getTokenPath(email);
 
     const persist = async () => {
@@ -779,7 +778,6 @@ class AccountManager {
   
   async removeAccount(email: string): Promise<void> {
     const tokenPath = this.getTokenPath(email);
-    await fs.mkdir(this.credentialsDir, { recursive: true, mode: 0o700 });
 
     await this.withAccountsAndEmailLock(email, async () => {
       const { accounts } = await this.readAccountsConfig();

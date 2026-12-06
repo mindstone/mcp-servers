@@ -42,7 +42,7 @@ export function renewalSecurityTests(api: Pick<typeof Vitest, 'describe' | 'it' 
       await expect(renewal.refresh(identity, input, request, save)).resolves.toEqual(output);
       expect(bridge.calls.filter(call => call.op === 'publishRefresh')).toHaveLength(mode === 'permit' ? 1 : 0);
       expect(request).toHaveBeenCalledTimes(1);
-      expect(save).toHaveBeenLastCalledWith(output, expect.objectContaining({ refreshToken: mode === 'permit' ? 'permitted-refresh' : 'old-refresh' }));
+      expect(save).toHaveBeenLastCalledWith(output, expect.objectContaining({ refreshToken: mode === 'permit' ? 'permitted-refresh' : 'old-refresh' }), expect.any(Function));
       expect(console.error).toHaveBeenCalledWith(expect.stringContaining('save failed'), expect.objectContaining({ errorCode: 'EIO' }));
     });
     it.each(['unset', 'legacy', 'permit', 'pending-publication'])('a superseded save is final and leaves credentials usable (%s)', async mode => {
@@ -67,8 +67,8 @@ export function renewalSecurityTests(api: Pick<typeof Vitest, 'describe' | 'it' 
       bridge.publication = 'published';
       const second = await coordinateRefreshGrant(renewal, identity, 'rotation-1', request, save);
       expect(second.token.access_token).toBe('access-2');
-      expect(save.mock.calls).toEqual([['rotation-1', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'old-refresh'],
-        ['rotation-2', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'rotation-1']]);
+      expect(save.mock.calls).toEqual([['rotation-1', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'old-refresh', expect.any(Function)],
+        ['rotation-2', mode === 'permit' || mode === 'pending-publication' ? 'permitted-refresh' : 'rotation-1', expect.any(Function)]]);
       expect(request).toHaveBeenCalledTimes(2);
     });
 
@@ -107,7 +107,7 @@ export function renewalSecurityTests(api: Pick<typeof Vitest, 'describe' | 'it' 
       await expect(renewal.refresh(identity, input, request, save)).resolves.toEqual(bridge.current);
       expect(bridge.calls.filter(call => call.op === 'beforeRefresh')).toHaveLength(3);
       expect(request).toHaveBeenCalledTimes(1);
-      expect(save).toHaveBeenCalledWith(bridge.current, input);
+      expect(save).toHaveBeenCalledWith(bridge.current, input, expect.any(Function));
     });
     it.each(['unset', 'legacy'])('an expired retained success renews with the rotated token (%s)', async mode => {
       bridge.admission = mode;

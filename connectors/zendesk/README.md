@@ -306,11 +306,13 @@ When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
 saved before the result is published. If saving fails, the connector reports
 the save error and keeps the renewed sign-in in memory. The next renewal call
-retries the save and publishes after it succeeds without refreshing again. If the coordinator cannot be reached,
-no refresh request is sent. Without this host-supplied variable, standalone
-sign-in renewal keeps its existing behavior.
+in the same running process retries the save, then publishes the result.
+After a restart, the host must hand over the pending renewal or you may need
+to reconnect. Calls that join the same renewal share its result, including errors.
+If the coordinator cannot be reached, no refresh request is sent. When the
+host leaves this variable unset, the connector renews directly with Zendesk.
 
-When the host coordinates renewal, the connector retries with a fresh access token after the service rejects the old one.
+For OAuth sign-ins, the connector retries the request with a fresh access token after Zendesk rejects the old one, with or without a coordinating host.
 
 Renewal replies are limited to 64 KiB; permits must match the pending operation.
 Temporary provider failures do not mark a refresh token as rejected. Without a

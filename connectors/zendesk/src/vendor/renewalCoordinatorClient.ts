@@ -37,7 +37,7 @@ export type RenewalOutcome = z.infer<typeof Outcome>;
 
 /** A configured but unavailable coordinator always waits; it never grants a local refresh. */
 export function createConnectorRenewalClient(statePath: string, logPrefix: string) {
-  const post = async (body: unknown): Promise<unknown> => {
+  const post = async (getBody: () => unknown): Promise<unknown> => {
     if ((await fs.lstat(statePath)).isSymbolicLink()) throw new Error('Coordinator state refused');
     const file = await fs.open(statePath, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
     let state: { port: number; token: string };
@@ -53,7 +53,7 @@ export function createConnectorRenewalClient(statePath: string, logPrefix: strin
     } finally { await file.close(); }
     const response = await globalThis.fetch(`http://127.0.0.1:${state.port}/credentials/renewal`, {
       method: 'POST', redirect: 'error', signal: AbortSignal.timeout(35000),
-      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` }, body: JSON.stringify(body),
+      headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${state.token}` }, body: JSON.stringify(getBody()),
     });
     if (!response.ok) throw new Error('Renewal coordinator unavailable');
     const reader = response.body?.getReader();
@@ -78,7 +78,7 @@ export function createConnectorRenewalClient(statePath: string, logPrefix: strin
   return {
     async beforeRefresh(grant: { identity: Identity; tokens: RenewalAdoptionTokens; opId: string }, rejectedAccessToken?: string) {
       try {
-        const reply = BeforeRefresh.parse(await post({ op: 'beforeRefresh', grant, rejectedAccessToken }));
+        const reply = BeforeRefresh.parse(await post(() => ({ op: 'beforeRefresh', grant, rejectedAccessToken })));
         const permit = reply.kind === 'permit' ? reply.permit : reply.kind === 'wait' ? reply.publication : undefined;
         if (permit && permit.opId !== grant.opId) throw new Error('Coordinator operation mismatch');
         return reply;
@@ -88,11 +88,11 @@ export function createConnectorRenewalClient(statePath: string, logPrefix: strin
         return { kind: 'wait' as const };
       }
     },
-    async publishRefresh(identity: Identity, permit: RenewalPermit, outcome: RenewalOutcome) {
+    async publishRefresh(identity: Identity, permit: RenewalPermit, outcome: RenewalOutcome | (() => RenewalOutcome)) {
       try {
-        return z.enum(['published', 'wait', 'needs_re_sign_in', 'conflict', 'invalid']).parse(await post({
-          op: 'publishRefresh', identity, publication: { ...permit, outcome },
-        }));
+        return z.enum(['published', 'wait', 'needs_re_sign_in', 'conflict', 'invalid']).parse(await post(() => ({
+          op: 'publishRefresh', identity, publication: { ...permit, outcome: typeof outcome === 'function' ? outcome() : outcome },
+        })));
       } catch {
         console.error(`${logPrefix} Renewal coordinator publication unavailable; waiting.`);
         return 'wait' as const;
@@ -124,12 +124,46 @@ export class RenewalRejectedError extends Error {
     super('invalid_grant: sign-in renewal rejected', options);
   }
 }
+class RejectedAccessTokenResult extends RenewalRejectedError {
+  #accessToken: string;
+  #saved?: RenewalTokens;
+
+  constructor(readonly rejectedDuringAttempt: boolean, accessToken: string, saved?: RenewalTokens) {
+    super();
+    this.#accessToken = accessToken;
+    this.#saved = saved;
+  }
+
+  get accessToken() { return this.#accessToken; }
+  get saved() { return this.#saved; }
+}
+export const rejectedRefreshGrant = { ok: false, failure: { kind: 'http', status: 400, code: 'invalid_grant' } } as const;
+
 export class RenewalAttemptError extends Error {
   constructor(readonly outcome: 'rejected' | 'uncertain' | 'not_dispatched', readonly failure?: GrantFailure) {
     super('Provider renewal failed');
   }
 }
-type RefreshOptions = { grantKey?: string; rejectedAccessToken?: string };
+type RefreshOptions = { grantKey?: string; rejectedAccessToken?: string; getRejectedAccessToken?: () => string | undefined };
+const hostSignIns = new WeakSet<RenewalTokens>();
+
+type AssertUsable = () => void;
+type Save = (tokens: RenewalTokens, input: RenewalAdoptionTokens, assertUsable: AssertUsable) =>
+  Promise<void | { superseded?: boolean }>;
+type RejectionFlight = {
+  rejected: Set<string>;
+  getters: Set<() => string | undefined>;
+  promise: Promise<RenewalTokens>;
+};
+
+function readRejections(flight: RejectionFlight): Set<string> {
+  for (const get of flight.getters) {
+    const token = get();
+    if (token !== undefined) flight.rejected.add(token);
+  }
+  return flight.rejected;
+}
+
 type Operation = { opId: string; baseline: RenewalAdoptionTokens; publication?: { permit: RenewalPermit; outcome: RenewalOutcome; input: RenewalAdoptionTokens } };
 
 /** One admission per provider attempt; receipts survive lost acknowledgements in this process. */
@@ -137,7 +171,7 @@ export class ConnectorRenewal {
   private readonly client;
   private readonly operations = new Map<string, Operation>();
   private readonly localOutcomes = new Map<string, { baseline: RenewalAdoptionTokens; outcome: RenewalOutcome; grantKey?: string; failure?: GrantFailure }>();
-  private readonly flights = new Map<string, Promise<RenewalTokens>>();
+  private readonly flights = new Map<string, RejectionFlight>();
   constructor(statePath: string | undefined, private readonly logPrefix: string) {
     this.client = statePath ? createConnectorRenewalClient(statePath, logPrefix) : undefined;
   }
@@ -150,26 +184,69 @@ export class ConnectorRenewal {
 
   refresh(identity: Identity, tokens: RenewalAdoptionTokens,
     refresh: (tokens: RenewalAdoptionTokens, dispatched: () => void) => Promise<RenewalTokens>,
-    save: (tokens: RenewalTokens, input: RenewalAdoptionTokens) => Promise<void | { superseded?: boolean }>,
+    save: Save,
     legacy?: (tokens: RenewalAdoptionTokens) => Promise<RenewalTokens>, options?: RefreshOptions): Promise<RenewalTokens> {
     const key = identityKey(identity);
     const existing = this.flights.get(key);
-    if (existing) {
-      if (!options?.rejectedAccessToken) return existing;
-      return existing.then(result => result.accessToken === options.rejectedAccessToken
-        ? this.refresh(identity, tokens, refresh, save, legacy, options)
-        : result);
+    const rejected = existing?.rejected ?? new Set<string>();
+    const getters = existing?.getters ?? new Set<() => string | undefined>();
+    if (options?.rejectedAccessToken !== undefined) rejected.add(options.rejectedAccessToken);
+    if (options?.getRejectedAccessToken) {
+      const current = options.getRejectedAccessToken();
+      if (current !== undefined) rejected.add(current);
+      getters.add(options.getRejectedAccessToken);
     }
-    const flight = this.perform(identity, tokens, refresh, save, legacy, options).finally(() => { this.flights.delete(key); });
+    if (existing) return existing.promise;
+
+    const attempt = async (previous?: RejectedAccessTokenResult) => {
+      const initialRejections = new Set(readRejections(flight));
+      const saved = previous?.saved;
+      const input = saved ? { accessToken: saved.accessToken, refreshToken: saved.refreshToken, expiresAt: saved.expiresAt } : tokens;
+      const namedRejection = previous?.accessToken ?? (input.accessToken && initialRejections.has(input.accessToken)
+        ? input.accessToken : [...initialRejections].at(-1));
+      const rejectedResult = (accessToken: string, saved?: RenewalTokens) => readRejections(flight).has(accessToken)
+        ? new RejectedAccessTokenResult(!initialRejections.has(accessToken), accessToken, saved) : undefined;
+      const result = await this.perform(identity, input, refresh, save, legacy,
+        options?.grantKey, namedRejection, rejectedResult, saved !== undefined && hostSignIns.has(saved));
+      const rejection = rejectedResult(result.accessToken);
+      if (rejection) throw rejection;
+      this.flights.delete(key);
+      return result;
+    };
+    const run = async () => {
+      try {
+        return await attempt();
+      } catch (error) {
+        if (!(error instanceof RejectedAccessTokenResult) || !error.rejectedDuringAttempt) throw error;
+        return attempt(error);
+      }
+    };
+    const flight: RejectionFlight = {
+      rejected, getters,
+      promise: Promise.resolve().then(run).finally(() => {
+        if (this.flights.get(key) === flight) this.flights.delete(key);
+      }),
+    };
     this.flights.set(key, flight);
-    return flight;
+    return flight.promise;
   }
 
   private async perform(identity: Identity, tokens: RenewalAdoptionTokens,
     refresh: (tokens: RenewalAdoptionTokens, dispatched: () => void) => Promise<RenewalTokens>,
-    save: (tokens: RenewalTokens, input: RenewalAdoptionTokens) => Promise<void | { superseded?: boolean }>,
-    legacy?: (tokens: RenewalAdoptionTokens) => Promise<RenewalTokens>, { grantKey, rejectedAccessToken }: RefreshOptions = {}): Promise<RenewalTokens> {
+    save: Save, legacy: ((tokens: RenewalAdoptionTokens) => Promise<RenewalTokens>) | undefined,
+    grantKey: string | undefined, rejectedAccessToken: string | undefined,
+    rejectedResult: (accessToken: string, saved?: RenewalTokens) => RejectedAccessTokenResult | undefined,
+    hostSignIn: boolean): Promise<RenewalTokens> {
     const key = identityKey(identity);
+    const inputRefreshToken = tokens.refreshToken;
+    const saveUsable = (result: RenewalTokens, input: RenewalAdoptionTokens) => {
+      const assertUsable = () => {
+        const rejection = rejectedResult(result.accessToken);
+        if (rejection) throw rejection;
+      };
+      assertUsable();
+      return save(result, input, assertUsable);
+    };
     const sameCredential = (other: RenewalAdoptionTokens) => (tokens.accessToken === undefined || tokens.accessToken === other.accessToken)
       && tokens.refreshToken === other.refreshToken;
     const saveFailure = (error: unknown) => {
@@ -181,8 +258,13 @@ export class ConnectorRenewal {
       return new RenewalSaveError();
     };
     const saveLocal = async (result: RenewalTokens, input: RenewalAdoptionTokens) => {
-      try { await save(result, input); }
+      try { await saveUsable(result, input); }
       catch (error) {
+        const rejection = rejectedResult(result.accessToken);
+        if (rejection) {
+          this.localOutcomes.delete(key);
+          throw rejection;
+        }
         if (error instanceof RenewalAttemptError) {
           this.localOutcomes.delete(key);
           if (error.outcome === 'rejected') throw error;
@@ -191,13 +273,17 @@ export class ConnectorRenewal {
         throw saveFailure(error);
       }
       this.localOutcomes.delete(key);
+      if (hostSignIn) hostSignIns.add(result);
+      const rejection = rejectedResult(result.accessToken, result);
+      if (rejection) throw rejection;
       return result;
     };
     const pending = this.localOutcomes.get(key);
     if (pending?.outcome.kind === 'success' && !this.operations.get(key)?.publication) {
-      if (sameCredential(pending.baseline) || sameCredential(pending.outcome.tokens)) {
+      if (!rejectedResult(pending.outcome.tokens.accessToken)
+        && (sameCredential(pending.baseline) || sameCredential(pending.outcome.tokens))) {
         const retained = await saveLocal(pending.outcome.tokens, pending.baseline);
-        if (retained.accessToken !== rejectedAccessToken && (retained.expiresAt == null || retained.expiresAt > Date.now())) return retained;
+        if (retained.expiresAt == null || retained.expiresAt > Date.now()) return retained;
         tokens = retained;
       }
       this.localOutcomes.delete(key);
@@ -220,37 +306,67 @@ export class ConnectorRenewal {
     if (!this.client) return runLocal();
     const client = this.client;
     const usable = (): RenewalTokens => {
-      if (!tokens.accessToken || tokens.accessToken === rejectedAccessToken) throw new RenewalWaitError();
+      if (!tokens.accessToken) throw new RenewalWaitError();
+      const rejection = rejectedResult(tokens.accessToken);
+      if (rejection) {
+        if (rejection.rejectedDuringAttempt) throw rejection;
+        throw new RenewalWaitError();
+      }
       if (tokens.expiresAt != null && tokens.expiresAt <= Date.now()) throw new RenewalWaitError();
-      return Tokens.parse(tokens);
+      const result = Tokens.parse(tokens);
+      if (hostSignIn) hostSignIns.add(result);
+      return result;
     };
-    const publish = async (operation: Operation, attempt?: RenewalAttemptError) => {
+    const publish = async (operation: Operation, attempt?: RenewalAttemptError, retained = false) => {
       const publication = operation.publication!;
+      const refreshed = publication.outcome.kind === 'success' ? publication.outcome.tokens : undefined;
       let superseded = false;
       let supersededSave = false;
-      if (publication.outcome.kind === 'success') {
+      let saved: RenewalTokens | undefined;
+      const checkPublication = () => {
+        const rejection = refreshed && rejectedResult(refreshed.accessToken, saved);
+        if (rejection) publication.outcome = { kind: 'uncertain' };
+        return rejection;
+      };
+      if (refreshed) {
         try {
-          const refreshed = publication.outcome.tokens;
-          const saved = await save(refreshed, publication.input);
-          // A newer sign-in owns storage. Never retain this rotation for a save retry
-          // or publish it as the current sign-in, even if publication must wait.
-          if (saved?.superseded) {
+          const result = await saveUsable(refreshed, publication.input);
+          if (result?.superseded) {
             publication.outcome = { kind: 'uncertain' };
             supersededSave = true;
+          } else {
+            saved = refreshed;
+            if (publication.input.refreshToken !== inputRefreshToken) hostSignIn = true;
+            if (hostSignIn) hostSignIns.add(refreshed);
           }
           tokens = refreshed;
         } catch (error) {
           if (error instanceof RenewalAttemptError) {
             publication.outcome = { kind: 'uncertain' };
             superseded = true;
-          } else {
+          } else if (!checkPublication()) {
             // Keep the permit and renewed tokens together until storage acknowledges the save.
             throw saveFailure(error);
           }
         }
       }
-      const result = await client.publishRefresh(identity, publication.permit, publication.outcome);
-      if (result !== 'wait') this.operations.delete(key);
+      let sentSuccess = false;
+      let result = await client.publishRefresh(identity, publication.permit, () => {
+        checkPublication();
+        sentSuccess = publication.outcome.kind === 'success';
+        return publication.outcome;
+      });
+      const rejection = checkPublication();
+      if (sentSuccess && rejection) {
+        result = await client.publishRefresh(identity, publication.permit, publication.outcome);
+      }
+      if (result !== 'wait' || rejection) this.operations.delete(key);
+      if (rejection) {
+        if (!retained || rejection.rejectedDuringAttempt) throw rejection;
+        // A rejected retained success is a receipt to settle, not a new rejected grant.
+        // Start admission with a new operation even if the old receipt remains unacknowledged.
+        return 'continue' as const;
+      }
       if (supersededSave) return result;
       if (superseded) throw new RenewalWaitError();
       if (result === 'needs_re_sign_in') {
@@ -268,9 +384,10 @@ export class ConnectorRenewal {
         operation.publication.outcome = { kind: 'uncertain' };
       }
       const outcome = operation.publication.outcome;
-      const result = await publish(operation);
+      const result = await publish(operation, undefined, true);
       if (outcome.kind === 'rejected') throw new RenewalRejectedError();
-      if (result === 'wait' || outcome.kind === 'success' && tokens.accessToken !== rejectedAccessToken) return usable();
+      if (result !== 'continue' && (result === 'wait' || outcome.kind === 'success' && tokens.accessToken
+        && !rejectedResult(tokens.accessToken))) return usable();
       operation = undefined;
     }
     if (!operation) {
@@ -288,12 +405,16 @@ export class ConnectorRenewal {
     if (admission.kind !== 'permit') this.operations.delete(key);
     if (admission.kind === 'needs_re_sign_in') throw new RenewalRejectedError();
     if (admission.kind === 'current') {
-      if (admission.tokens.accessToken === rejectedAccessToken) throw new RenewalWaitError();
       const current = { ...admission.tokens, refreshToken: admission.tokens.refreshToken ?? tokens.refreshToken };
-      try { await save(current, tokens); } catch (error) {
+      try { await saveUsable(current, tokens); } catch (error) {
+        const rejection = rejectedResult(current.accessToken);
+        if (rejection) throw rejection;
         if (error instanceof RenewalAttemptError) throw new RenewalWaitError();
         throw saveFailure(error);
       }
+      hostSignIns.add(current);
+      const rejection = rejectedResult(current.accessToken, current);
+      if (rejection) throw rejection;
       return current;
     }
     if (admission.kind === 'legacy') {
@@ -344,7 +465,7 @@ export async function coordinateRefreshGrant<Failure extends ProviderFailure>(re
   request: (refreshToken: string, dispatched: () => void) => Promise<
     { ok: true; token: { access_token: string; refresh_token?: string; expires_in: number; token_type?: string } }
     | { ok: false; failure: Failure }>,
-  save: (refreshToken: string, spentRefreshToken: string) => Promise<{ success: boolean; superseded?: boolean }>,
+  save: (refreshToken: string, spentRefreshToken: string, assertUsable: AssertUsable) => Promise<{ success: boolean; superseded?: boolean }>,
   defaultLifetimeSeconds = 3600, options?: RefreshOptions) {
   let tokens: RenewalTokens;
   try {
@@ -354,9 +475,9 @@ export async function coordinateRefreshGrant<Failure extends ProviderFailure>(re
       return { accessToken: result.token.access_token, tokenType: result.token.token_type ?? 'Bearer',
         refreshToken: result.token.refresh_token ?? input.refreshToken,
         expiresAt: Date.now() + result.token.expires_in * 1000 };
-    }, async (tokens, input) => {
+    }, async (tokens, input, assertUsable) => {
       if (!tokens.refreshToken) throw new Error('Renewed sign-in could not be saved');
-      const saved = await save(tokens.refreshToken, input.refreshToken!);
+      const saved = await save(tokens.refreshToken, input.refreshToken!, assertUsable);
       if (saved.superseded) {
         console.error('Renewed sign-in was replaced by a newer sign-in; nothing was saved.');
         return { superseded: true };
@@ -377,7 +498,7 @@ export async function coordinateRefreshGrant<Failure extends ProviderFailure>(re
       return { ok: false as const, failure: error.failure };
     }
     if (error instanceof RenewalRejectedError || error instanceof RenewalAttemptError && error.outcome === 'rejected') {
-      return { ok: false as const, failure: { kind: 'http' as const, status: 400, code: 'invalid_grant' as const } };
+      return rejectedRefreshGrant;
     }
     // No temporary-unavailability kind exists; reuse timeout retry wording to keep connector formatters unchanged.
     if (error instanceof RenewalWaitError) return { ok: false as const, failure: { kind: 'timeout' as const } };
@@ -386,7 +507,7 @@ export async function coordinateRefreshGrant<Failure extends ProviderFailure>(re
   const ownLifetime = tokens.expires_in ?? tokens.expiresIn;
   const lifetime = typeof ownLifetime === 'number' && Number.isFinite(ownLifetime) && ownLifetime > 0
     ? ownLifetime : defaultLifetimeSeconds;
-  return { ok: true as const, token: { access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
+  return { ok: true as const, adoptedHostSignIn: hostSignIns.has(tokens), token: { access_token: tokens.accessToken, refresh_token: tokens.refreshToken,
     token_type: typeof tokens.tokenType === 'string' ? tokens.tokenType : 'Bearer',
     expires_in: tokens.expiresAt == null ? lifetime : Math.max(1, (tokens.expiresAt - Date.now()) / 1000) } };
 }

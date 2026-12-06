@@ -18,7 +18,7 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
-- When the host coordinates renewal, the connector retries with a fresh access token after the service rejects the old one.
+- For OAuth sign-ins that can be renewed, the connector retries the request with a fresh access token after Salesforce rejects the old one, with or without a coordinating host.
 - Standalone sign-in checks that the browser reply belongs to the current sign-in attempt and stops the token exchange when sign-in times out.
 - Saved sign-ins carry a format version. Older files still work, and a file from a newer connector is preserved with a message to update.
 - Sign-in client errors ask for reconnection, while temporary renewal failures ask to retry, with or without a coordinating host.
@@ -26,6 +26,7 @@ are maintained manually as part of the PR review checklist.
 - A slow refresh no longer replaces a newer sign-in with a different refresh token, and rejected refresh tokens are remembered. Invalid renewal URLs and failing refresh listeners return an error instead of leaving calls waiting.
 - Browser sign-in pages prevent caching and referrer sharing; saved sign-ins explicitly retain owner-only permissions.
 - With a coordinating host, timeouts, rate limits and service failures stay temporary even if the response says the sign-in was rejected. Coordinator replies are limited to 64 KiB and checked against the requested operation.
+- If the service rejects a renewed access token before a save starts, the connector skips the save. If it learns of the rejection before reporting the renewal, it reports uncertainty. If a rejection arrives during either step, the connector renews again before using the sign-in and sends an uncertainty report when the host coordinates renewal.
 
 ## [0.4.0] - 2026-12-02
 

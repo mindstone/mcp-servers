@@ -241,3 +241,23 @@ describe('bridge mode detection', () => {
     expect(resolveAuthMode()).toBe(mode);
   });
 });
+
+it.skipIf(process.platform === 'win32')('tightens existing credential folders and restores 0700 after mkdir', async () => {
+  const { saveToken } = await auth();
+  const originalUmask = process.umask(0);
+  try {
+    fs.chmodSync(base, 0o755);
+    fs.chmodSync(credDir, 0o755);
+    const save = () => saveToken(ACCOUNT, validToken() as never);
+    save();
+    expect(fs.statSync(base).mode & 0o777).toBe(0o700);
+    expect(fs.statSync(credDir).mode & 0o777).toBe(0o700);
+
+    fs.rmSync(credDir, { recursive: true });
+    process.umask(0o200);
+    save();
+    expect(fs.statSync(credDir).mode & 0o777).toBe(0o700);
+  } finally {
+    process.umask(originalUmask);
+  }
+});

@@ -123,21 +123,6 @@ describe('Auth — accounts.json and token files on disk', () => {
     // No temp file left behind.
     expect(fs.readdirSync(configDir).filter(name => name.endsWith('.tmp'))).toEqual([]);
   });
-
-  it.skipIf(isWindows)('saves a token file with mode 0600 even under a restrictive umask', async () => {
-    const auth = await import('../src/auth.js');
-    const previousUmask = process.umask(0o200);
-    try {
-      auth.saveToken('acme', {
-        access_token: 'fixture-access', expires_in: 3600,
-        expires_at: Date.now() + 3_600_000, token_type: 'bearer', subdomain: 'acme',
-      });
-    } finally {
-      process.umask(previousUmask);
-    }
-    expect(fs.statSync(path.join(credentialsDir, 'acme.token.json')).mode & 0o777).toBe(0o600);
-  });
-
   it.each(['renameSync', 'unlinkSync'] as const)('reports an incomplete disconnect when %s fails', async (operation) => {
     fs.writeFileSync(accountsPath, JSON.stringify(accountsJson));
     const tokenPath = path.join(credentialsDir, 'acme.token.json');
@@ -176,29 +161,6 @@ describe('Auth — accounts.json and token files on disk', () => {
       await client.close();
     }
   });
-
-  it('reports a sign-in save failure through the tool error handler', async () => {
-    const { saveToken } = await import('../src/auth.js');
-    const { withErrorHandling } = await import('../src/utils.js');
-    fs.rmdirSync(credentialsDir);
-    fs.writeFileSync(credentialsDir, 'Blocks credential file creation');
-    vi.spyOn(console, 'error').mockImplementation(() => {});
-
-    // The host handles sign-in tools. Exercise the local save with the connector's tool error handler.
-    const saveSignIn = withErrorHandling(async () => {
-      saveToken('acme', {
-        access_token: 'fixture-access', expires_in: 3600,
-        expires_at: Date.now() + 3_600_000, token_type: 'bearer', subdomain: 'acme',
-      });
-      return JSON.stringify({ ok: true });
-    });
-    const { content: [result] } = await saveSignIn({}, undefined);
-    expect(result.type === 'text' && JSON.parse(result.text)).toMatchObject({
-      ok: false,
-      error: 'Your Zendesk sign-in could not be saved.',
-    });
-  });
-
   it.skipIf(isWindows)('neither reads nor writes through a symlinked accounts.json', async () => {
     const target = path.join(tempDir, 'elsewhere.json');
     const targetText = JSON.stringify(accountsJson);

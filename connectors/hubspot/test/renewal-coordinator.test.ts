@@ -19,7 +19,8 @@ async function prepare(directory: string, expiresAt = 1) {
   const tokenPath = manager.getTokenPathForEmail('jane@example.com');
   return {
     identity: { provider: 'hubspot', relativePath: `credentials/${path.basename(tokenPath)}` },
-    refresh: () => refreshTokenForAccount('jane@example.com', token),
+    refresh: (getRejectedAccessToken?: () => string | undefined) =>
+      refreshTokenForAccount('jane@example.com', token, { getRejectedAccessToken }),
     saved: () => {
       const saved = JSON.parse(fs.readFileSync(tokenPath, 'utf8'));
       return { accessToken: saved.access_token, refreshToken: saved.refresh_token };
@@ -197,7 +198,7 @@ testing.it('two calls preserve reconnect guidance after one rejection without a 
   }
 });
 
-testing.it('replaces an unexpired access token rejected by the API on the next call', async () => {
+testing.it.each(['permit', 'standalone', 'overlap'])('replaces a rejected access token (%s)', async mode => {
   const { expect, vi } = testing;
   vi.resetModules();
   const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-renewal-401-'));
@@ -206,28 +207,126 @@ testing.it('replaces an unexpired access token rejected by the API on the next c
     bridge.currentUntilRejected = true;
     bridge.current.accessToken = 'old-access';
     bridge.current.refreshToken = 'old-refresh';
-    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', bridge.statePath);
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode === 'standalone' ? '' : bridge.statePath);
     vi.stubEnv('HUBSPOT_ACCOUNT_EMAIL', 'jane@example.com');
     const fixture = await prepare(directory, Date.now() + 3600000);
     fs.writeFileSync(path.join(directory, 'accounts.json'), JSON.stringify({
       accounts: [{ email: 'jane@example.com', hubId: 1 }],
     }));
+    let releaseApi!: () => void;
+    let notifyApi!: () => void;
+    const rejectedApi = new Promise<void>(resolve => { releaseApi = resolve; });
+    const apiStarted = new Promise<void>(resolve => { notifyApi = resolve; });
+    let spends = 0;
     vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
       if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
       if (url === fixture.providerUrl) {
-        return json({ access_token: 'fresh-access', refresh_token: 'rotated-refresh', expires_in: 3600, token_type: 'bearer' });
+        spends++;
+        return json({ access_token: 'fresh-access', refresh_token: 'old-refresh', expires_in: 3600, token_type: 'bearer' });
       }
-      return new Headers(init?.headers).get('authorization') === 'Bearer fresh-access'
-        ? json({ results: [] }) : json({}, 401);
+      if (new Headers(init?.headers).get('authorization') === 'Bearer fresh-access') return json({ results: [] });
+      notifyApi();
+      if (mode === 'overlap') await rejectedApi;
+      return json({}, 401);
     });
     const { getHubSpotClientAsync } = await import('../src/api/hubspot-client.js');
     const call = async () => (await getHubSpotClientAsync()).listObjects('contacts');
-    await expect(call()).rejects.toMatchObject({ statusCode: 401 });
-    await expect(call()).resolves.toEqual({ results: [] });
-    expect(bridge.calls[0].rejectedAccessToken).toBe('old-access');
+    const rejected = expect(call()).rejects.toMatchObject({ statusCode: 401 });
+    if (mode === 'overlap') {
+      await apiStarted;
+      // Use a near-expiry access token that is still current at the host.
+      const { getAccountManager } = await import('../src/modules/accounts/manager.js');
+      const manager = getAccountManager();
+      const token = await manager.loadToken('jane@example.com');
+      await manager.saveToken('jane@example.com', { ...token, expires_at: Date.now() + 1_000 });
+      const admission = bridge.pauseNextAdmission();
+      const waiting = expect(call()).resolves.toEqual({ results: [] });
+      await admission.started;
+      releaseApi();
+      await rejected;
+      admission.release();
+      await waiting;
+      await expect(call()).resolves.toEqual({ results: [] });
+    } else {
+      await rejected;
+      await expect(Promise.all([call(), call()])).resolves.toEqual([{ results: [] }, { results: [] }]);
+    }
+    expect(spends).toBe(1);
+    expect(bridge.calls.filter(call => call.op === 'beforeRefresh').map(call => call.rejectedAccessToken))
+      .toEqual(mode === 'standalone' ? [] : mode === 'overlap' ? [undefined, 'old-access'] : ['old-access']);
+  } finally {
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+testing.it.skipIf(process.platform === 'win32')('tightens the credential folder before a renewal that fails', async () => {
+  const { expect, vi } = testing;
+  vi.resetModules();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-renewal-dir-'));
+  try {
+    vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', '');
+    const fixture = await prepare(directory);
+    const credentials = path.join(directory, 'credentials');
+    const originalUmask = process.umask(0);
+    try {
+      fs.chmodSync(credentials, 0o755);
+    } finally {
+      process.umask(originalUmask);
+    }
+    vi.stubGlobal('fetch', async () => json({ error: 'invalid_grant' }, 400));
+    await expect(fixture.refresh()).resolves.toMatchObject({ status: 'auth_required' });
+    expect(fs.statSync(credentials).mode & 0o777).toBe(0o700);
   } finally {
     vi.unstubAllGlobals();
     vi.unstubAllEnvs();
+    fs.rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+testing.it.each(['permit', 'standalone'])('leaves the token file untouched when rejection arrives during save preparation (%s)', async mode => {
+  testing.vi.resetModules();
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'hubspot-save-rejection-'));
+  try {
+    const bridge = new FakeBridge(directory);
+    testing.vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode === 'permit' ? bridge.statePath : '');
+    const fixture = await prepare(directory);
+    const { getAccountManager } = await import('../src/modules/accounts/manager.js');
+    const manager = getAccountManager();
+    const readToken = manager.getToken.bind(manager);
+    let rejected: string | undefined;
+    let grants = 0;
+    testing.vi.spyOn(manager, 'getToken').mockImplementation(async (...args) => {
+      const current = await readToken(...args);
+      if (grants === 1) rejected = 'rejected-access';
+      return current;
+    });
+    const save = testing.vi.spyOn(manager, 'saveToken');
+    testing.vi.stubGlobal('fetch', (url: string, init?: RequestInit) => {
+      if (url.startsWith('http://127.0.0.1:')) return bridge.fetch(url, init);
+      grants++;
+      return json({ access_token: grants === 1 ? 'rejected-access' : 'fresh-access',
+        refresh_token: 'same-refresh', expires_in: 3600, token_type: 'bearer' });
+    });
+
+    const result = await fixture.refresh(() => rejected);
+    if (mode === 'permit') {
+      testing.expect(result.status).toBe('ok');
+      testing.expect(bridge.calls.filter(call => call.op === 'publishRefresh').map(call => call.publication?.outcome.kind))
+        .toEqual(['uncertain', 'success']);
+    } else {
+      testing.expect(result.status).toBe('auth_required');
+      testing.expect(fixture.saved().accessToken).toBe('old-access');
+      await testing.expect(fixture.refresh(() => rejected)).resolves.toMatchObject({ status: 'ok' });
+    }
+    testing.expect(save.mock.calls.map(([, token]) => token.access_token)).toEqual(['fresh-access']);
+    testing.expect(fixture.saved().accessToken).toBe('fresh-access');
+  } finally {
+    testing.vi.restoreAllMocks();
+    testing.vi.unstubAllGlobals();
+    testing.vi.unstubAllEnvs();
     fs.rmSync(directory, { recursive: true, force: true });
   }
 });

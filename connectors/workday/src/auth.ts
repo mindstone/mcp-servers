@@ -14,7 +14,7 @@
 
 import { isIP } from 'node:net';
 
-import { ConnectorRenewal, coordinateRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
+import { ConnectorRenewal, coordinateRefreshGrant, rejectedRefreshGrant, renewalGrantKey } from './vendor/renewalCoordinatorClient.js';
 import { z } from 'zod';
 
 import { WorkdayError, USER_AGENT, REQUEST_TIMEOUT_MS, RECRUITING_API_VERSION_DEFAULT } from './types.js';
@@ -443,8 +443,9 @@ export type TokenGrantResult =
   | { ok: true; token: TokenResponse }
   | { ok: false; failure: TokenGrantFailure };
 
-async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
+async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string, assertUsable?: () => void) {
   // Client-credentials grants can return the first refresh token, with no predecessor.
+  assertUsable?.();
   const reply = await bridgeRequest('/bundled/workday/update-refresh-token', {
     refreshToken, ...(baseline || spentRefreshToken ? { replaces: [...new Set([baseline, spentRefreshToken].filter(Boolean))] } : {}),
   });
@@ -465,14 +466,17 @@ let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
  * Re-resolves the host first and refuses non-public records, so no
  * credential-bearing request leaves the process without that check.
  */
-export async function requestToken(creds: TokenGrantCredentials, rejectedToken?: string): Promise<TokenGrantResult> {
+export async function requestToken(
+  creds: TokenGrantCredentials, getRejectedAccessToken?: () => string | undefined,
+): Promise<TokenGrantResult> {
   const grantKey = renewalGrantKey(creds.host, creds.tenant, creds.clientId, creds.clientSecret, creds.refreshToken ?? '');
   const replaces = savedRefreshToken;
   if (renewal && creds.refreshToken) {
     return coordinateRefreshGrant(renewal,
       { catalogId: 'bundled-workday', envKey: 'WORKDAY_REFRESH_TOKEN' }, creds.refreshToken!,
       (refreshToken, dispatched) => requestTokenDirect({ ...creds, refreshToken }, dispatched),
-      (refreshToken, spentRefreshToken) => persistRefreshToken(refreshToken, replaces, spentRefreshToken), 3600, { grantKey, rejectedAccessToken: rejectedToken });
+      (refreshToken, spentRefreshToken, assertUsable) => persistRefreshToken(refreshToken, replaces, spentRefreshToken, assertUsable),
+      3600, { grantKey, getRejectedAccessToken });
   }
   if (creds.refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestTokenDirect(creds);
@@ -575,13 +579,14 @@ export async function getAccessToken(): Promise<string> {
   const replaces = savedRefreshToken;
   const grantRefreshToken = refreshToken;
   const coordinatedGrant = !!renewal && !!refreshToken;
-  const result = await requestToken({
+  const grant = await requestToken({
     host: workdayHost,
     tenant: workdayTenant,
     clientId,
     clientSecret,
     refreshToken,
-  }, rejectedAccessToken);
+  }, () => rejectedAccessToken);
+  const result = grant.ok && grant.token.access_token === rejectedAccessToken ? rejectedRefreshGrant : grant;
   if (!result.ok) {
     const { failure } = result;
     switch (failure.kind) {
@@ -603,6 +608,13 @@ export async function getAccessToken(): Promise<string> {
           'The token endpoint returned an unexpected redirect. Verify the configured host is correct.',
         );
       case 'http':
+        if (failure.status === 408 || failure.status === 429 || failure.status >= 500) {
+          throw new WorkdayError(
+            `OAuth token request temporarily unavailable (${failure.status}).`,
+            'TEMPORARY_AUTH_ERROR',
+            'Try again in a moment.',
+          );
+        }
         throw new WorkdayError(
           `OAuth token exchange failed (${failure.status}).`,
           'AUTH_FAILED',

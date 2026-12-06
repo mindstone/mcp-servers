@@ -16,6 +16,7 @@ export class FakeBridge {
   readonly calls: BridgeCall[] = [];
   readonly saves: string[] = [];
   private readonly heads = new Map<string, unknown>();
+  private beforeAdmissionReply?: () => Promise<void>;
   admission = 'permit';
   currentUntilRejected = false;
   publication = 'published';
@@ -26,6 +27,19 @@ export class FakeBridge {
   constructor(directory: string) {
     this.statePath = path.join(directory, 'bridge.json');
     fs.writeFileSync(this.statePath, JSON.stringify({ port: 12345, token: 'fixture-only' }));
+  }
+
+  pauseNextAdmission() {
+    let started!: () => void;
+    let release!: () => void;
+    const pending = new Promise<void>(resolve => { started = resolve; });
+    const pause = new Promise<void>(resolve => { release = resolve; });
+    this.beforeAdmissionReply = () => {
+      this.beforeAdmissionReply = undefined;
+      started();
+      return pause;
+    };
+    return { started: pending, release };
   }
 
   async fetch(url: string, init?: RequestInit): Promise<Response> {
@@ -51,6 +65,7 @@ export class FakeBridge {
       kind: 'permit', permit: { grantId: 'fixture-grant', epoch: 'fixture-epoch', revision: 1, opId: call.grant!.opId },
       tokens: { refreshToken: 'permitted-refresh' },
     } : this.admission === 'current' ? { kind: 'current', tokens: this.current } : { kind: this.admission };
+    await this.beforeAdmissionReply?.();
     return json({ success: true, result });
   }
 }

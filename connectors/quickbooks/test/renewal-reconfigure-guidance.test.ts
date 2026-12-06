@@ -33,14 +33,14 @@ it.each([["", "clientId"], ["", "clientSecret"], ["legacy", "clientId"], ["legac
   expect(provider).toHaveBeenCalledTimes(2);
 });
 
-async function guidance(mode: string, failure: 'rejected' | 'rejected401' | 'timeout' | 'outage', concurrent = false) {
+async function guidance(mode: string, failure: 'rejected' | 'rejected401' | 'timeout' | 'outage' | 'rate_limit', concurrent = false) {
   vi.resetModules();
   const bridge = new FakeBridge(directory); bridge.admission = mode === 'rejected' ? 'needs_re_sign_in' : mode;
   vi.stubEnv('MCP_RENEWAL_COORDINATOR_STATE', mode ? bridge.statePath : '');
   vi.stubEnv('MCP_HOST_BRIDGE_STATE', bridge.statePath);
   const provider = vi.fn(async () => {
     if (failure === 'timeout') throw Object.assign(new Error('fixture timeout'), { name: 'TimeoutError' });
-    return json({ error: failure.startsWith('rejected') ? 'invalid_grant' : 'server_error' }, failure === 'rejected401' ? 401 : failure === 'rejected' ? 400 : 503);
+    return json({ error: 'invalid_grant' }, failure === 'rejected401' ? 401 : failure === 'rejected' ? 400 : failure === 'rate_limit' ? 429 : 503);
   });
   vi.stubGlobal('fetch', (url: string, init?: RequestInit) => url.startsWith('http://127.0.0.1:') ? bridge.fetch(url, init) : provider());
   const auth = await import('../src/auth.js');
@@ -60,8 +60,12 @@ it.each(['legacy', 'permit', 'rejected'])('%s rejection keeps the direct tool re
 });
 
 it.each(['legacy', 'permit'])('%s preserves timeout and transient tool guidance', async mode => {
-  for (const failure of ['timeout', 'outage'] as const) {
+  for (const failure of ['timeout', 'outage', 'rate_limit'] as const) {
     const baseline = await guidance('', failure);
+    if (failure !== 'timeout') {
+      expect(JSON.stringify(baseline)).toMatch(/try again/i);
+      expect(JSON.stringify(baseline)).not.toMatch(/re-configure/i);
+    }
     expect(await guidance(mode, failure)).toEqual(baseline);
   }
 });
@@ -71,7 +75,9 @@ it('an unavailable coordinator keeps the direct timeout retry guidance', async (
 });
 
 it.each(['legacy', 'permit'])('%s keeps the classified HTTP 401 failure on repeated calls', async mode => {
-  expect(await guidance(mode, 'rejected401')).toEqual(await guidance('', 'rejected401'));
+  const baseline = await guidance('', 'rejected401');
+  expect(JSON.stringify(baseline)).toMatch(/re-configure/i);
+  expect(await guidance(mode, 'rejected401')).toEqual(baseline);
 });
 it.each(['legacy', 'permit'])('%s keeps transient guidance for both concurrent callers', async mode => {
   expect(await guidance(mode, 'outage', true)).toEqual(await guidance('', 'outage', true));

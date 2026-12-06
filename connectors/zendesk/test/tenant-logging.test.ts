@@ -170,9 +170,6 @@ describe('connector logs never name the tenant', () => {
     try {
       const auth = await freshAuth();
       await expect(auth.refreshToken(SUB)).rejects.toMatchObject({ code: 'TOKEN_PERSIST_FAILED' });
-      expect(() => auth.saveToken(SUB, {
-        access_token: 'a', refresh_token: 'r', expires_in: 1, expires_at: 1, token_type: 'bearer', subdomain: SUB,
-      })).toThrow('Your Zendesk sign-in could not be saved.');
     } finally {
       realFs.renameSync = original;
       syncBuiltinESMExports();

@@ -141,7 +141,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         return { accessToken: result.access_token, refreshToken: result.refresh_token ?? input.refreshToken,
           expiresAt: Date.now() + 2 * 60 * 60 * 1000,
           instanceUrl: result.instance_url ?? connection.instanceUrl, identityUrl: result.id, oauthResponse: result };
-      }, async tokens => {
+      }, async (tokens, _input, assertUsable) => {
         RefreshMetadata.parse(tokens);
         const baseline = saved.refresh_token;
         const checkStoredSignIn = () => {
@@ -156,6 +156,7 @@ export async function getConnection(accountId?: string): Promise<jsforce.Connect
         };
         const persist = () => {
           checkStoredSignIn();
+          assertUsable();
           saveToken(resolvedId, next);
           saved = next;
         };

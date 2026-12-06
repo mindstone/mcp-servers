@@ -10,7 +10,7 @@ import { http, HttpResponse } from 'msw';
 import { createTempConfig, type TempConfigResult } from '@mindstone/mcp-test-harness';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { mswServer } from './helpers/setup.js';
+import { failCredentialSave, mswServer } from './helpers/setup.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 import { MOCK_INSTANCE_URL } from './helpers/salesforce-mock-api.js';
 
@@ -150,8 +150,7 @@ describe('Salesforce keeps a rotated refresh token', () => {
       callerWaiting();
       return waitRefresh();
     });
-    const credentialsDir = path.join(tempConfig!.configPath, 'credentials');
-    if (code === 'TOKEN_SAVE_FAILED') fs.chmodSync(credentialsDir, 0o500);
+    const refusedSave = code === 'TOKEN_SAVE_FAILED' ? failCredentialSave() : undefined;
     try {
       const first = client.callTool('salesforce_list_objects', {});
       await tokenRequest;
@@ -166,7 +165,7 @@ describe('Salesforce keeps a rotated refresh token', () => {
       ]);
     } finally {
       releaseToken();
-      fs.chmodSync(credentialsDir, 0o700);
+      refusedSave?.();
       waitSpy.mockRestore();
     }
   });
@@ -288,12 +287,11 @@ describe('Salesforce keeps a rotated refresh token', () => {
     const org = rotatingOrg();
     mswServer.use(...org.handlers);
     const client = await startClient();
-    const credentialsDir = path.join(tempConfig!.configPath, 'credentials');
-    fs.chmodSync(credentialsDir, 0o500);
+    const refusedSave = failCredentialSave();
     try {
       expect((await client.callTool('salesforce_list_objects', {})).json.code).toBe('TOKEN_SAVE_FAILED');
     } finally {
-      fs.chmodSync(credentialsDir, 0o700);
+      refusedSave();
     }
     expect(savedRefreshToken()).toBe('refresh-0');
 
@@ -307,9 +305,8 @@ describe('Salesforce keeps a rotated refresh token', () => {
     const org = rotatingOrg();
     mswServer.use(...org.handlers);
     const client = await startClient();
-    const credentialsDir = path.join(tempConfig!.configPath, 'credentials');
     const consoleSpy = vi.spyOn(console, 'error').mockImplementation(() => {});
-    fs.chmodSync(credentialsDir, 0o500);
+    const refusedSave = failCredentialSave();
     let logged: string[] = [];
     try {
       const failed = await client.callTool('salesforce_list_objects', {});
@@ -320,7 +317,7 @@ describe('Salesforce keeps a rotated refresh token', () => {
       expect(org.served()).toBe(1);
     } finally {
       logged = consoleSpy.mock.calls.map((call) => call.map(String).join(' '));
-      fs.chmodSync(credentialsDir, 0o700);
+      refusedSave();
       consoleSpy.mockRestore();
     }
 

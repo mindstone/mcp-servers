@@ -3,6 +3,7 @@ import { CallToolResult } from "@modelcontextprotocol/sdk/types.js";
 import { ToolDefinition } from "../types/tool-definition.js";
 import { ZodRawShapeCompat } from "@modelcontextprotocol/sdk/server/zod-compat.js";
 import { wrapUntrusted } from "../untrusted-content.js";
+import { xeroCall } from "../clients/call-context.js";
 import { formatError } from "./format-error.js";
 
 /**
@@ -37,7 +38,7 @@ export const CreateXeroTool =
     name: name,
     description: description,
     schema: schema,
-    handler: (async (args, extra) => {
+    handler: ((args, extra) => xeroCall.run({}, async () => {
       try {
         return envelopToolResult(await handler(args, extra), `xero.${name}`);
       } catch (error) {
@@ -53,5 +54,5 @@ export const CreateXeroTool =
           `xero.${name}`,
         );
       }
-    }) as ToolCallback<Args>,
+    })) as ToolCallback<Args>,
   });

@@ -50,6 +50,7 @@ const renewal = new ConnectorRenewal(process.env.MCP_RENEWAL_COORDINATOR_STATE, 
  * credentials, scope or refresh token permit another attempt.
  */
 const deadRefreshTokens = new Map<string, string>();
+const rejectedAccessTokens = new Map<string, string>();
 
 /** The token fields a refresh renews. */
 type RenewedFields = Pick<TokenData, 'access_token' | 'refresh_token' | 'expires_in' | 'expires_at' | 'token_type'>;
@@ -267,8 +268,10 @@ function writeFileAtomic(target: string, text: string, canReplace?: () => boolea
   if (existing?.isSymbolicLink()) {
     throw Object.assign(new Error('refusing to replace a symbolic link'), { code: 'ELOOP' });
   }
+  const directory = path.dirname(target);
+  if (process.platform !== 'win32') fs.chmodSync(directory, 0o700);
   const tmp = path.join(
-    path.dirname(target),
+    directory,
     `.${path.basename(target)}.${process.pid}.${randomBytes(6).toString('hex')}.tmp`,
   );
   let fd: number | undefined;
@@ -305,22 +308,6 @@ export class TokenPersistFailedError extends ZendeskError {
   constructor(message: string, resolution: string) {
     super(message, 'TOKEN_PERSIST_FAILED', resolution);
     this.name = 'TokenPersistFailedError';
-  }
-}
-
-export function saveToken(subdomain: string, tokenData: TokenData): void {
-  const credentialsDir = path.join(CONFIG_PATH, 'credentials');
-  try {
-    if (!fs.existsSync(credentialsDir)) {
-      fs.mkdirSync(credentialsDir, { recursive: true, mode: 0o700 });
-    }
-    writeFileAtomic(tokenFilePath(subdomain), JSON.stringify(tokenData, null, 2));
-  } catch (error) {
-    console.error(`[Zendesk] Failed to save the sign-in for the Zendesk account (${errorName(error)})`);
-    throw new TokenPersistFailedError(
-      'Your Zendesk sign-in could not be saved.',
-      "Try signing in again from your app's Zendesk connector settings.",
-    );
   }
 }
 
@@ -433,7 +420,12 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
   const diskAccess = nonEmptyString(onDisk.access_token);
   const diskRefresh = nonEmptyString(onDisk.refresh_token);
   const diskExpiresAt = typeof onDisk.expires_at === 'number' ? onDisk.expires_at : NaN;
-  if (diskAccess && diskAccess !== rejectedAccessToken && diskRefresh && diskRefresh !== memory?.refreshToken
+  if (rejectedAccessToken && (diskAccess === rejectedAccessToken || memory?.accessToken === rejectedAccessToken)) {
+    rejectedAccessTokens.set(subdomain, rejectedAccessToken);
+  }
+  const getRejectedAccessToken = () => rejectedAccessTokens.get(subdomain) ?? rejectedAccessToken;
+  if (diskAccess && diskAccess !== getRejectedAccessToken() && diskRefresh
+    && (diskRefresh !== memory?.refreshToken || rejectedAccessToken !== undefined)
     && !(coordinated && hasUnsavedRenewal(subdomain))
     && diskExpiresAt > Date.now() + TOKEN_REFRESH_BUFFER_MS) {
     if (memory) {
@@ -442,6 +434,7 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
       memory.expiresAt = diskExpiresAt;
       delete memory.authIssue;
     }
+    rejectedAccessTokens.delete(subdomain);
     console.error('[Zendesk] Using the token renewed elsewhere for the Zendesk account');
     return { ok: true, accessToken: diskAccess, expiresAt: diskExpiresAt };
   }
@@ -473,6 +466,7 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
   if (!coordinated && deadRefreshTokens.get(subdomain) === grantKey) return reconnect;
 
   try {
+    let storedRefreshToken = fileData.refresh_token;
     const tokens = await renewal.refresh(
       { provider: 'zendesk', relativePath: `credentials/${subdomain}.token.json` },
       { accessToken: diskAccess ?? memory?.accessToken, refreshToken: refreshTokenToSpend,
@@ -520,7 +514,7 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
         return { accessToken, refreshToken: nonEmptyString(tokenResponse.refresh_token) ?? input.refreshToken,
           expiresAt: expiresIn !== undefined ? Date.now() + expiresIn * 1000 : NON_EXPIRING_MS,
           expiresIn, tokenType: nonEmptyString(tokenResponse.token_type) ?? nonEmptyString(onDisk.token_type) ?? 'bearer' };
-      }, async tokens => {
+      }, async (tokens, _input, assertUsable) => {
         const accessToken = tokens.accessToken;
         const newRefreshToken = tokens.refreshToken!;
         const expiresAt = tokens.expiresAt ?? NON_EXPIRING_MS;
@@ -535,7 +529,9 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
           token_type: tokenType,
         };
         // Keep client_id, scope, email, subdomain and any other stored fields.
-        const outcome = replaceTokenFileAtomic(subdomain, fileData.refresh_token, { ...onDisk, ...renewed });
+        assertUsable();
+        const outcome = replaceTokenFileAtomic(subdomain, storedRefreshToken, { ...onDisk, ...renewed });
+        if (outcome.status === 'written') storedRefreshToken = newRefreshToken;
         const current = accounts.get(subdomain);
         if (coordinated && (outcome.status === 'absent' || outcome.status === 'changed')) {
           console.error(outcome.status === 'absent'
@@ -579,7 +575,9 @@ async function runRefresh(subdomain: string, rejectedAccessToken?: string): Prom
         }
         if (coordinated && outcome.status === 'failed') throw new Error('Renewed Zendesk sign-in could not be saved');
         console.error(`[Zendesk] Token refreshed for the Zendesk account${expiresIn !== undefined ? `, expires in ${expiresIn}s` : ''}`);
-      }, undefined, { grantKey, rejectedAccessToken });
+      }, undefined, { grantKey, getRejectedAccessToken });
+    if (tokens.accessToken === getRejectedAccessToken()) return reconnect;
+    rejectedAccessTokens.delete(subdomain);
     // Report the failed save to every caller sharing this renewal, after retaining the renewed token.
     if (!coordinated && hasUnsavedRenewal(subdomain)) throw new RenewalSaveError();
     return { ok: true, accessToken: tokens.accessToken, expiresAt: tokens.expiresAt ?? NON_EXPIRING_MS };
@@ -644,7 +642,8 @@ export async function getAccount(subdomain?: string): Promise<ZendeskAccount | u
 
   if (!account) return undefined;
 
-  if (!account.authIssue && (tokenNeedsRefresh(account) || coordinated && hasUnsavedRenewal(account.subdomain))) {
+  const tokenWasRejected = () => rejectedAccessTokens.get(account.subdomain) === account.accessToken;
+  if (!account.authIssue && (tokenWasRejected() || tokenNeedsRefresh(account) || coordinated && hasUnsavedRenewal(account.subdomain))) {
     console.error(`[Zendesk] Token for the Zendesk account needs refresh (expires at ${formatExpiry(account.expiresAt) ?? 'an unknown time'})`);
     // `account` is this call's own object (loadAccounts rebuilds the map), so
     // the result is applied to it directly.
@@ -655,7 +654,7 @@ export async function getAccount(subdomain?: string): Promise<ZendeskAccount | u
       delete account.authIssue;
     } else if (result.reason !== 'transient') {
       account.authIssue = result.reason;
-    } else if (account.expiresAt <= Date.now()) {
+    } else if (tokenWasRejected() || account.expiresAt <= Date.now()) {
       // Inside the refresh buffer the current token still works; once it
       // has expired, fail the call instead of sending it.
       account.authIssue = 'transient';
@@ -704,6 +703,7 @@ function removeAccountLocally(subdomain: string): void {
     throw error;
   }
   accountsConfig = nextConfig;
+  rejectedAccessTokens.delete(subdomain);
 
   try {
     fs.unlinkSync(tokenFilePath(subdomain));

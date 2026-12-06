@@ -174,11 +174,16 @@ When the host supplies `MCP_RENEWAL_COORDINATOR_STATE`, OAuth refreshes ask
 that host for permission before using a refresh token. Renewed credentials are
 saved before the result is published. If saving fails, the connector reports
 the save error and keeps the renewed sign-in in memory. The next renewal call
-retries the save and publishes after it succeeds without refreshing again. If the coordinator cannot be reached,
+in the same running process retries the save, then publishes the result.
+If the retained access token has expired, that call can report a temporary
+failure. Try the request again.
+After a restart, the host must hand over the pending renewal or you may need
+to reconnect. Calls that join the same renewal share its result, including errors.
+If the coordinator cannot be reached,
 no refresh request is sent. Without this host-supplied variable, refreshes run
 locally with the request bounds described below.
 
-After the service rejects an access token, the next call requests a fresh one when the host coordinates renewal.
+After Workday rejects an access token, the next call requests a fresh one in both standalone and host-coordinated mode.
 
 Even when this variable is unset, token requests retain their 30-second limit
 through the response body. Error responses are now read within that limit to

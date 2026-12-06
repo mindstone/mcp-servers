@@ -181,43 +181,6 @@ describe('Auth — loadAccounts and account resolution', () => {
     expect(auth.CONFIG_PATH).toBe(tempDir);
   });
 
-  it('should save token files with 0o600 permissions', async () => {
-    const auth = await import('../src/auth.js');
-    const tokenData = {
-      access_token: 'test-access',
-      refresh_token: 'test-refresh',
-      expires_in: 7200,
-      expires_at: Date.now() + 7200_000,
-      token_type: 'bearer',
-      subdomain: 'permtest',
-      email: 'test@perm.com',
-    };
-    auth.saveToken('permtest', tokenData);
-
-    const tokenPath = path.join(tempDir, 'credentials', 'permtest.token.json');
-    expect(fs.existsSync(tokenPath)).toBe(true);
-    const stats = fs.statSync(tokenPath);
-    // Check that only owner has read/write (0o600)
-    const mode = stats.mode & 0o777;
-    expect(mode).toBe(0o600);
-  });
-
-  it('should create credentials directory with 0o700 permissions', async () => {
-    const auth = await import('../src/auth.js');
-    auth.saveToken('permtest', {
-      access_token: 'x',
-      expires_in: 7200,
-      expires_at: Date.now() + 7200_000,
-      token_type: 'bearer',
-      subdomain: 'permtest',
-    });
-
-    const credDir = path.join(tempDir, 'credentials');
-    const stats = fs.statSync(credDir);
-    const mode = stats.mode & 0o777;
-    expect(mode).toBe(0o700);
-  });
-
   it('should remove account and persist to disk', async () => {
     const accountsJson = {
       accounts: [

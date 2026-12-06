@@ -59,7 +59,7 @@ export type TokenGrantFailure =
   | { kind: "malformed"; status: number };
 
 export type TokenGrantResult =
-  | { ok: true; token: TokenResponse }
+  | { ok: true; token: TokenResponse; adoptedHostSignIn?: boolean }
   | { ok: false; failure: TokenGrantFailure };
 
 export interface ClientKeys {
@@ -94,7 +94,8 @@ async function oauthErrorCode(response: Response): Promise<OAuthErrorCode | unde
 }
 
 let rejectedGrant: { key: string; result: TokenGrantResult } | undefined;
-export async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string) {
+export async function persistRefreshToken(refreshToken: string, baseline: string, spentRefreshToken: string, assertUsable?: () => void) {
+  assertUsable?.();
   const result = await bridgeRequest('/bundled/xero/update-refresh-token', { refreshToken, replaces: [...new Set([baseline, spentRefreshToken])] });
   const superseded = !result.success && result.code === 'superseded';
   if (superseded) console.error('Xero: renewed sign-in was replaced by a newer sign-in; nothing was saved.');
@@ -105,8 +106,9 @@ export async function persistRefreshToken(refreshToken: string, baseline: string
 export async function requestRefreshGrant(
   keys: ClientKeys,
   refreshToken: string,
-  save: (token: string, spentRefreshToken: string) => Promise<{ success: boolean; superseded?: boolean }> = (token, spentRefreshToken) => persistRefreshToken(token, refreshToken, spentRefreshToken),
-  rejectedAccessToken?: string,
+  save: (token: string, spentRefreshToken: string, assertUsable: () => void) => Promise<{ success: boolean; superseded?: boolean }> =
+    (token, spentRefreshToken, assertUsable) => persistRefreshToken(token, refreshToken, spentRefreshToken, assertUsable),
+  getRejectedAccessToken?: () => string | undefined,
 ): Promise<TokenGrantResult> {
   const grantKey = renewalGrantKey(keys.clientId, keys.clientSecret, refreshToken);
   const renewal = getRenewalCoordinator();
@@ -114,7 +116,7 @@ export async function requestRefreshGrant(
     return coordinateRefreshGrant(renewal,
       { catalogId: 'xero', envKey: 'XERO_REFRESH_TOKEN' }, refreshToken,
       (token, dispatched) => requestRefreshGrantDirect(keys, token, dispatched),
-      save, 1800, { grantKey, rejectedAccessToken });
+      save, 1800, { grantKey, getRejectedAccessToken });
   }
   if (refreshToken && rejectedGrant?.key === grantKey) return rejectedGrant.result;
   const result = await requestRefreshGrantDirect(keys, refreshToken);
