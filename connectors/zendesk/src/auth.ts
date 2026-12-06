@@ -1,3 +1,4 @@
+import { postToBridge } from './bridge-reader.js';
 import { ConnectorRenewal, RenewalAttemptError, RenewalRejectedError, renewalFailureOutcome } from './vendor/renewalCoordinatorClient.js';
 import * as fs from 'fs';
 import * as path from 'path';
@@ -638,13 +639,26 @@ export async function getAccount(subdomain?: string): Promise<ZendeskAccount | u
   return account;
 }
 
-export function removeAccount(subdomain: string): void {
+export function removeAccount(subdomain: string): void | Promise<void> {
   // The subdomain is joined into a credentials file path and unlinked below,
   // so validate it like every other subdomain sink BEFORE any mutation: a
   // traversal value (e.g. "../../slack/credentials/team") must never reach
   // writeFileAtomic/unlinkSync, where it would delete another connector's
   // stored credentials outside the Zendesk config root.
   assertValidSubdomain(subdomain);
+  if (coordinated) {
+    return postToBridge('/bundled/zendesk/remove-account', { subdomain },
+    { connector: 'Zendesk', timeoutMs: REQUEST_TIMEOUT_MS, statePath: process.env.REBEL_RENEWAL_COORDINATOR_STATE }).then(reply => {
+      // Older hosts do not coordinate this connector and have no removal adapter.
+      const unsupported = reply.error && /\b(not found|unknown (?:op|operation|route)|unsupported (?:identity|op|operation|route))\b/i.test(reply.error);
+      if (!reply.success && !unsupported) throw new Error('Could not disconnect the saved sign-in. Please try again.');
+      if (unsupported) console.error('[Zendesk] Host account removal unsupported; removing the local sign-in');
+      removeAccountLocally(subdomain);
+    });
+  }
+  removeAccountLocally(subdomain);
+}
+function removeAccountLocally(subdomain: string): void {
   const idx = accountsConfig.accounts.findIndex(a => a?.subdomain === subdomain);
   if (idx >= 0) {
     accountsConfig.accounts.splice(idx, 1);
