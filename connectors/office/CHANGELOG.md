@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-07
+
+### Changed
+
+- Word: replaceSelection is refused when nothing is selected; new replaceParagraph and cursor locations
+
 ### Added
 
 - Word can now change what one paragraph or list item says (`insert_text` with location `replaceParagraph`), keeping the paragraph's style and list numbering.
