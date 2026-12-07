@@ -8,6 +8,7 @@ type Fixture = {
   identity: unknown;
   refresh(): Promise<unknown>;
   directRefresh?(): Promise<unknown>;
+  reportsTimeoutFailure?: boolean;
   saved(): { accessToken?: string; refreshToken?: string };
   providerUrl: string;
   requestRefreshToken(init?: RequestInit): string | null | undefined;
@@ -143,7 +144,8 @@ export function renewalContractTests(api: TestApi,
         response.text = () => pending;
         return response;
       };
-      await fixture.refresh().catch(() => undefined);
+      const result = await fixture.refresh().catch(() => undefined);
+      if (fixture.reportsTimeoutFailure) expect(result).toMatchObject({ ok: false, failure: { kind: 'timeout' } });
       expect(aborted).toBe(true);
       expect(providerCalls).toHaveLength(1);
       expect(bridge.calls.at(-1)?.publication?.outcome.kind).toBe('uncertain');

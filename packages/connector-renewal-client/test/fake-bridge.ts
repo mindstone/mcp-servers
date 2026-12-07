@@ -24,6 +24,7 @@ export class FakeBridge {
   persistedRefreshToken?: string;
   private readonly heads = new Map<string, unknown>();
   private beforeAdmissionReply?: () => Promise<void>;
+  beforeAdmission = () => {};
   admission = 'permit';
   currentUntilRejected = false;
   permitRefreshToken = 'permitted-refresh';
@@ -104,6 +105,7 @@ export class FakeBridge {
       return json({ success: true, result: this.publication });
     }
     if (this.admission === 'unreachable') throw new Error('Fixture bridge unavailable');
+    this.beforeAdmission();
     if (this.strictRenewals && this.admission === 'permit') {
       const { identity, tokens, opId } = call.grant!;
       const key = JSON.stringify(identity);

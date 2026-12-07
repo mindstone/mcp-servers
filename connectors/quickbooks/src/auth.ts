@@ -256,6 +256,7 @@ export async function requestTokenDirect(creds: TokenGrantCredentials, dispatche
   try {
     data = await response.json();
   } catch {
+    if (signal.aborted) return { ok: false, failure: { kind: 'timeout' } };
     return { ok: false, failure: { kind: 'malformed', status: response.status } };
   }
   const parsed = tokenResponseSchema.safeParse(data);
@@ -304,7 +305,7 @@ export async function getAccessToken(): Promise<string> {
         throw new QuickBooksError(
           'OAuth token request timed out',
           'TIMEOUT',
-          'The request took too long. Check your network connectivity.',
+          'Try again in a moment. If requests keep timing out, check your network connection.',
         );
       case 'network':
         throw failure.error;

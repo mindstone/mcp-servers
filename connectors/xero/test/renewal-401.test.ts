@@ -157,8 +157,10 @@ it.each([false, true])('recovers after publication conflict with the correct com
   await xeroClient.authenticate();
   await xeroClient.accountingApi.getOrganisations(xeroClient.tenantId);
   expect(companies).toEqual([replacement ? 'replacement-company' : 'original-company']);
-  expect(submitted).toEqual(['company-refresh', replacement ? 'company-refresh' : 'first-rotation']);
-  expect(spent).toEqual([replacement ? 'replacement-refresh' : 'company-refresh', 'first-rotation']);
+  // The replacement was saved before the conflicting reply. The earlier input
+  // now follows that save to its usable tip without spending another grant.
+  expect(submitted).toEqual(replacement ? ['company-refresh'] : ['company-refresh', 'first-rotation']);
+  expect(spent).toEqual(replacement ? ['replacement-refresh'] : ['company-refresh', 'first-rotation']);
 });
 
 it('keeps its own saved refresh token when a legacy renewal returns the refused bearer', async () => {

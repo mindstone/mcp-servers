@@ -10,6 +10,7 @@ renewalContractTests(testing, async (_directory, bridge) => {
       return result;
     },
     directRefresh: () => auth.requestTokenDirect({ clientId: 'client', clientSecret: 'fixture', refreshToken: 'old-refresh', host: 'wd5-services1.workday.com', tenant: 'acme' }),
+    reportsTimeoutFailure: true,
     saved: () => ({ refreshToken: bridge.saves.at(-1) }),
     providerUrl: 'https://wd5-services1.workday.com/ccx/oauth2/acme/token',
     requestRefreshToken: init => new URLSearchParams(String(init?.body)).get('refresh_token'),

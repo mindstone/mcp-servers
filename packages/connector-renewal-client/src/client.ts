@@ -140,25 +140,25 @@ type SavedRenewal = { tokens: RenewalTokens; superseded?: boolean; adopted?: boo
 type Rotation = SavedRenewal & {
   baseline: RenewalAdoptionTokens;
   input: RenewalAdoptionTokens;
-  saved?: boolean;
+  saveState: 'pending' | 'finished' | 'refused';
 };
 type FailedOutcome = Exclude<RenewalOutcome, { kind: 'success' }>;
 type Report = {
   permit: RenewalPermit;
-  result: { rotation: Rotation } | { outcome: FailedOutcome };
+  input: RenewalAdoptionTokens;
+  result: { rotation: Rotation } | { outcome: FailedOutcome; rejection?: RenewalRejectedError };
   bytes?: string;
 };
-type Settled = { value: SavedRenewal } | { error: unknown };
 type SignIn = {
   rejected: Map<string, number>;
   lastRejected?: string;
   rejectionSources: Set<() => string | undefined>;
-  spent: Map<string, 'rotated' | RenewalRejectedError>;
-  flight?: Promise<RenewalTokens>;
-  latest?: Settled;
-  rotation?: Rotation;
-  admissionId?: string;
-  report?: Report;
+  rejectedGrants: Map<string, { input: RenewalAdoptionTokens; error: RenewalRejectedError }>;
+  next: Map<string, SavedRenewal | Rotation>;
+  pendingSaves: number;
+  flight?: { input: RenewalAdoptionTokens; promise: Promise<RenewalTokens> };
+  admissions: Map<string, string>;
+  outbox: Set<Report>;
 };
 
 function rememberRejection(signIn: SignIn, token: string) {
@@ -178,12 +178,41 @@ function isExpired(tokens: RenewalAdoptionTokens) {
   return tokens.expiresAt != null && tokens.expiresAt <= Date.now();
 }
 
-function sameSignIn(a: RenewalAdoptionTokens, b: RenewalAdoptionTokens) {
-  if (a.refreshToken !== undefined || b.refreshToken !== undefined) return a.refreshToken === b.refreshToken;
-  return a.accessToken === b.accessToken;
+const tokenSetKey = (tokens: RenewalAdoptionTokens) => renewalGrantKey(tokens.refreshToken ?? '', tokens.accessToken ?? '');
+const pendingSaveKey = (tokens: RenewalAdoptionTokens) => `pending-save:${tokenSetKey(tokens)}`;
+function outgoing(record: SignIn, tokens: RenewalAdoptionTokens) {
+  return record.next.get(tokenSetKey(tokens))
+    ?? (tokens.refreshToken === undefined ? undefined : record.next.get(renewalGrantKey(tokens.refreshToken)));
 }
 
-/** One record per identity, including receipts whose acknowledgements were lost. */
+function lineageTip(record: SignIn, tokens: RenewalAdoptionTokens) {
+  let tip: SavedRenewal | Rotation | undefined;
+  const seen = new Set<SavedRenewal>();
+  for (let edge = outgoing(record, tokens); edge && !seen.has(edge); edge = outgoing(record, edge.tokens)) {
+    seen.add(edge);
+    tip = edge;
+  }
+  return tip;
+}
+
+function inLineage(record: SignIn, a: RenewalAdoptionTokens, b: RenewalAdoptionTokens) {
+  return tokenSetKey(lineageTip(record, a)?.tokens ?? a) === tokenSetKey(lineageTip(record, b)?.tokens ?? b);
+}
+
+function link(record: SignIn, input: RenewalAdoptionTokens, result: SavedRenewal) {
+  const key = tokenSetKey(input);
+  if (key === tokenSetKey(result.tokens)) return;
+  record.next.set(key, result);
+  if (input.refreshToken !== undefined && result.tokens.refreshToken !== undefined && result.tokens.refreshToken !== input.refreshToken) {
+    record.next.set(renewalGrantKey(input.refreshToken), result);
+  }
+}
+
+function pendingSave(result: SavedRenewal): result is Rotation {
+  return 'saveState' in result && result.saveState === 'pending';
+}
+
+/** One record per identity, including reports whose acknowledgements were lost. */
 export class ConnectorRenewal {
   private readonly client;
   private readonly signIns = new Map<string, SignIn>();
@@ -192,9 +221,10 @@ export class ConnectorRenewal {
   }
 
   hasPendingSave(identity: Identity): boolean {
-    const signIn = this.signIns.get(identityKey(identity));
-    return !!(signIn?.report && 'rotation' in signIn.report.result
-      || signIn?.rotation && !signIn.rotation.saved && !signIn.rotation.superseded);
+    const record = this.signIns.get(identityKey(identity));
+    if (!record) return false;
+    for (const report of record.outbox) if ('rotation' in report.result) return true;
+    return record.pendingSaves > 0;
   }
 
   refresh(identity: Identity, tokens: RenewalAdoptionTokens,
@@ -202,74 +232,75 @@ export class ConnectorRenewal {
     save: Save,
     legacy?: (tokens: RenewalAdoptionTokens) => Promise<RenewalTokens>, options?: RefreshOptions): Promise<RenewalTokens> {
     const key = identityKey(identity);
-    let signIn = this.signIns.get(key);
-    if (!signIn) {
-      signIn = { rejected: new Map(), rejectionSources: new Set(), spent: new Map() };
-      this.signIns.set(key, signIn);
+    let record = this.signIns.get(key);
+    if (!record) {
+      record = { rejected: new Map(), rejectionSources: new Set(), rejectedGrants: new Map(),
+        next: new Map(), pendingSaves: 0, admissions: new Map(), outbox: new Set() };
+      this.signIns.set(key, record);
     }
-    if (options?.rejectedAccessToken !== undefined) rememberRejection(signIn, options.rejectedAccessToken);
-    if (options?.getRejectedAccessToken) signIn.rejectionSources.add(options.getRejectedAccessToken);
-    readRejections(signIn);
-    if (signIn.flight) return signIn.flight;
+    const running = record.flight;
+    if (running && !inLineage(record, tokens, running.input)) {
+      const retry = () => this.refresh(identity, tokens, refresh, save, legacy, options);
+      return running.promise.then(retry, retry);
+    }
+    if (options?.rejectedAccessToken !== undefined) rememberRejection(record, options.rejectedAccessToken);
+    if (options?.getRejectedAccessToken) record.rejectionSources.add(options.getRejectedAccessToken);
+    readRejections(record);
+    if (running) return running.promise;
 
-    const record = signIn;
+    const signIn = record;
     const run = async () => {
-      const known = readRejections(record).size;
-      const first = await this.perform(record, identity, tokens, refresh, save, legacy, options?.grantKey);
-      const refusal = readRejections(record).get(first.tokens.accessToken);
-      if (first.superseded || record.report || refusal === undefined || refusal < known) return first;
+      const known = readRejections(signIn).size;
+      const first = await this.perform(signIn, identity, tokens, refresh, save, legacy, options?.grantKey);
+      const refusal = readRejections(signIn).get(first.tokens.accessToken);
+      if (first.superseded || refusal === undefined || refusal < known
+        || [...signIn.outbox].some(report => inLineage(signIn, first.tokens, report.input))) return first;
       first.tokens.expiresAt = 0;
-      return this.perform(record, identity, first.tokens, refresh, save, legacy, options?.grantKey, first.adopted);
+      return this.perform(signIn, identity, first.tokens, refresh, save, legacy, options?.grantKey, first.adopted);
     };
-    return record.flight = new Promise((resolve, reject) => {
-      const finish = (settled: Settled, complete: () => void) => {
-        record.latest = settled;
-        record.rejectionSources.clear();
-        // Resolve or reject the callers' promise and remove it in this same turn.
+    const promise = new Promise<RenewalTokens>((resolve, reject) => {
+      const finish = (complete: () => void) => {
+        signIn.rejectionSources.clear();
+        // Clear the flight in the same turn as its callers settle.
         complete();
-        record.flight = undefined;
+        signIn.flight = undefined;
       };
-      const fail = (error: unknown) => finish({ error }, () => reject(error));
+      const fail = (error: unknown) => finish(() => reject(error));
       void Promise.resolve().then(run).then(value => {
         try {
-          if (readRejections(record).has(value.tokens.accessToken)) {
-            value.tokens.expiresAt = 0;
-            throw new RenewalWaitError();
-          }
+          if (readRejections(signIn).has(value.tokens.accessToken)) value.tokens.expiresAt = 0;
           if (isExpired(value.tokens)) throw new RenewalWaitError();
           const result = structuredClone(value.tokens);
           if (value.adopted) hostSignIns.add(result);
-          finish({ value }, () => resolve(result));
+          finish(() => resolve(result));
         } catch (error) {
           fail(error);
         }
       }, fail);
     });
+    signIn.flight = { input: tokens, promise };
+    return promise;
   }
 
   private async perform(record: SignIn, identity: Identity, tokens: RenewalAdoptionTokens,
     refresh: (tokens: RenewalAdoptionTokens, dispatched: () => void) => Promise<RenewalTokens>,
     save: Save, legacy: ((tokens: RenewalAdoptionTokens) => Promise<RenewalTokens>) | undefined,
     grantKey: RefreshOptions['grantKey'], adopted = false): Promise<SavedRenewal> {
+    const usable = (input: RenewalAdoptionTokens): input is RenewalTokens =>
+      input.accessToken !== undefined && !readRejections(record).has(input.accessToken) && !isExpired(input);
     const expire = (result: RenewalTokens) => {
       if (readRejections(record).has(result.accessToken)) result.expiresAt = 0;
       return result.expiresAt;
     };
-    const grantKeyFor = (token: string) => (typeof grantKey === 'function' ? grantKey(token) : grantKey)
-      ?? renewalGrantKey(token);
-    const spent = (token?: string) => token === undefined ? undefined
-      : record.spent.get(renewalGrantKey(token)) ?? record.spent.get(grantKeyFor(token));
-    const replaySpent = (used: NonNullable<ReturnType<typeof spent>>): SavedRenewal => {
-      if (used !== 'rotated') throw used;
-      if (record.latest && 'value' in record.latest) return record.latest.value;
-      if (record.latest && 'error' in record.latest) throw record.latest.error;
-      throw new RenewalWaitError();
-    };
-    const saveTokens = async (result: SavedRenewal, input: RenewalAdoptionTokens) => {
+    const grantKeyFor = (token: string) => typeof grantKey === 'function' ? grantKey(token)
+      : grantKey === undefined ? renewalGrantKey(token) : renewalGrantKey(grantKey, token);
+    const rejectedGrant = (token?: string) => token === undefined ? undefined : record.rejectedGrants.get(grantKeyFor(token));
+    const saveTokens = async (result: SavedRenewal, input: RenewalAdoptionTokens, baseline = input) => {
       expire(result.tokens);
       try {
         const saved = await save(result.tokens, input, () => expire(result.tokens));
         result.superseded = saved?.superseded === true;
+        if (!result.superseded) link(record, baseline, result);
       } catch (error) {
         if (error instanceof RenewalAttemptError) throw error;
         const code = error instanceof Error && 'code' in error ? error.code : undefined;
@@ -281,35 +312,42 @@ export class ConnectorRenewal {
       }
     };
     const attemptGrant = async (input: RenewalAdoptionTokens, request: () => Promise<RenewalTokens>, hostAdoption: boolean) => {
-      let result: RenewalTokens;
       try {
-        result = Tokens.parse(await request());
+        const rotation: Rotation = { tokens: Tokens.parse(await request()), input, baseline: tokens,
+          adopted: hostAdoption, saveState: 'pending' };
+        record.pendingSaves++;
+        link(record, input, rotation);
+        record.next.set(pendingSaveKey(rotation.tokens), rotation);
+        return rotation;
       } catch (error) {
         if (input.refreshToken !== undefined && (error instanceof RenewalRejectedError
           || error instanceof RenewalAttemptError && error.outcome === 'rejected')) {
-          record.spent.set(grantKeyFor(input.refreshToken), new RenewalRejectedError(error.failure, { cause: error }));
+          record.rejectedGrants.set(grantKeyFor(input.refreshToken),
+            { input: tokens, error: new RenewalRejectedError(error.failure, { cause: error }) });
         }
         throw error;
       }
-      if (input.refreshToken !== undefined && result.refreshToken !== undefined && result.refreshToken !== input.refreshToken) {
-        record.spent.set(renewalGrantKey(input.refreshToken), 'rotated');
-      }
-      const rotation = { tokens: result, input, baseline: tokens, adopted: hostAdoption };
-      record.rotation = rotation;
-      return rotation;
+    };
+    const finishSave = (rotation: Rotation, state: 'finished' | 'refused', key = pendingSaveKey(rotation.tokens)) => {
+      rotation.saveState = state;
+      if (state === 'refused') rotation.tokens.expiresAt = 0;
+      record.next.delete(key);
+      record.pendingSaves--;
     };
     const saveRotation = async (rotation: Rotation) => {
+      if (rotation.saveState !== 'pending') return;
+      const key = pendingSaveKey(rotation.tokens);
       try {
-        await saveTokens(rotation, rotation.input);
-        rotation.saved = !rotation.superseded;
+        await saveTokens(rotation, rotation.input, rotation.baseline);
+        finishSave(rotation, 'finished', key);
       } catch (error) {
-        if (error instanceof RenewalAttemptError) record.rotation = undefined;
+        if (error instanceof RenewalAttemptError) finishSave(rotation, 'refused', key);
         throw error;
       }
     };
     const runLocal = async () => {
-      const used = spent(tokens.refreshToken);
-      if (used) return replaySpent(used);
+      const used = rejectedGrant(tokens.refreshToken)?.error;
+      if (used) throw used;
       const rotation = await attemptGrant(tokens, () => legacy ? legacy(tokens) : refresh(tokens, () => {}), adopted);
       try { await saveRotation(rotation); }
       catch (error) {
@@ -328,102 +366,88 @@ export class ConnectorRenewal {
         const outcome = 'rotation' in kept ? { kind: 'success', tokens: kept.rotation.tokens } : kept.outcome;
         return report.bytes = JSON.stringify({ op: 'publishRefresh', identity, publication: { ...report.permit, outcome } });
       });
-      if (result !== 'wait') record.report = undefined;
+      if (result !== 'wait') record.outbox.delete(report);
       return result;
     };
-    const publishRotation = async (report: Report, rotation: Rotation) => {
-      if (!rotation.saved) {
+    const enqueue = (report: Report) => {
+      record.outbox.add(report);
+      return report;
+    };
+    const publishRotation = async (report: Report, rotation: Rotation, maySave: boolean) => {
+      if (rotation.saveState === 'pending' && !maySave) {
+        finishSave(rotation, 'refused');
+      } else {
         try { await saveRotation(rotation); }
-        catch (error) {
-          if (!(error instanceof RenewalAttemptError)) throw error;
-          report.result = { outcome: { kind: 'uncertain' } };
-          await publish(report);
-          throw new RenewalWaitError();
-        }
+        catch (error) { if (!(error instanceof RenewalAttemptError)) throw error; }
       }
-      if (rotation.superseded) report.result = { outcome: { kind: 'uncertain' } };
-      const result = await publish(report);
-      if (!rotation.superseded) {
-        if (result === 'needs_re_sign_in') throw new RenewalRejectedError();
-        if (result === 'conflict' || result === 'invalid') throw new RenewalWaitError();
+      if (rotation.superseded || rotation.saveState === 'refused') {
+        report.result = { outcome: { kind: 'uncertain' } };
       }
-      return result;
+      return publish(report);
     };
-    const usableInput = () => {
-      if (!tokens.accessToken) throw new RenewalWaitError();
-      return { tokens: Tokens.parse(tokens), adopted };
-    };
-    const belongsTo = (rotation: Rotation) => sameSignIn(tokens, rotation.baseline)
-      || sameSignIn(tokens, rotation.input) || sameSignIn(tokens, rotation.tokens);
-    let report = record.report;
-    if (report) {
-      if ('rotation' in report.result) {
-        const rotation = report.result.rotation;
-        if (belongsTo(rotation)) {
-          const result = await publishRotation(report, rotation);
-          expire(rotation.tokens);
-          if (result === 'wait' || rotation.superseded || !isExpired(rotation.tokens)) return rotation;
-          tokens = rotation.tokens;
-          adopted ||= !!rotation.adopted;
-        } else {
-          // A saved replacement cannot acknowledge the old success. The host can
-          // still take over its reservation if it has not already moved on.
-          record.report = undefined;
-          record.rotation = undefined;
-          if (!report.bytes) {
-            report.result = { outcome: { kind: 'uncertain' } };
-            await publish(report);
-          }
-        }
-      } else {
-        const { outcome } = report.result;
-        const result = await publish(report);
-        if (outcome.kind === 'rejected' || result === 'needs_re_sign_in') throw new RenewalRejectedError();
-        if (result === 'conflict' || result === 'invalid') throw new RenewalWaitError();
-        if (result === 'wait') return usableInput();
-      }
-    } else if (record.rotation && !record.rotation.saved && !record.rotation.superseded) {
-      const rotation = record.rotation;
-      if (belongsTo(rotation)) {
-        await saveRotation(rotation);
-        expire(rotation.tokens);
-        if (rotation.superseded || !isExpired(rotation.tokens)) return rotation;
-        tokens = rotation.tokens;
-        adopted ||= !!rotation.adopted;
-      } else {
-        record.rotation = undefined;
+
+    const original = tokens;
+    const hadReports = record.outbox.size > 0;
+    let awaiting = false;
+    let acknowledged: Rotation | undefined;
+    let restoredSaveRefused = false;
+    let rejection: RenewalRejectedError | undefined;
+    for (const report of record.outbox) {
+      const rotation = 'rotation' in report.result ? report.result.rotation : undefined;
+      // An env-var caller can acknowledge its persisted refresh token without a bearer.
+      const refreshOnly = 'envKey' in identity && original.accessToken === undefined
+        && original.refreshToken !== undefined && original.refreshToken === rotation?.tokens.refreshToken;
+      const matches = inLineage(record, original, report.input) || refreshOnly
+        || !!rotation && pendingSave(rotation) && tokenSetKey(original) === tokenSetKey(rotation.baseline);
+      const result = rotation ? await publishRotation(report, rotation, matches) : await publish(report);
+      if (result === 'wait') awaiting = true;
+      if (!matches) continue;
+      if (rotation?.saveState === 'finished') acknowledged = rotation;
+      if (rotation?.saveState === 'refused') restoredSaveRefused = true;
+      if (result === 'needs_re_sign_in' || result === 'published' && 'outcome' in report.result
+        && report.result.outcome.kind === 'rejected') {
+        rejection = 'outcome' in report.result ? report.result.rejection ?? new RenewalRejectedError() : new RenewalRejectedError();
       }
     }
 
+    if (restoredSaveRefused && !awaiting) throw new RenewalWaitError();
+    const tip = lineageTip(record, original) ?? record.next.get(pendingSaveKey(original)) ?? acknowledged;
+    if (tip && pendingSave(tip)) await saveRotation(tip);
+    if (tip && usable(tip.tokens) && !awaiting) return tip;
+    if (tip) {
+      tokens = tip.tokens;
+      adopted ||= !!tip.adopted;
+    }
+    if (!awaiting && rejection) throw rejection;
     if (!client) return runLocal();
-    // A definitive refusal still allows the host to supply a replacement sign-in.
-    const used = spent(tokens.refreshToken);
-    if (used === 'rotated') return replaySpent(used);
+
+    const used = rejectedGrant(tokens.refreshToken)?.error;
     const rejected = readRejections(record);
     const namedRejection = tokens.accessToken && rejected.has(tokens.accessToken)
       ? tokens.accessToken : record.lastRejected;
-    const opId = record.admissionId ??= randomUUID();
-    const admission = await client.beforeRefresh({ identity, tokens, opId }, namedRejection);
+    const inputKey = tokenSetKey(tokens);
+    const opId = record.admissions.get(inputKey) ?? randomUUID();
+    record.admissions.set(inputKey, opId);
+    const { accessToken, refreshToken, expiresAt } = tokens;
+    const admission = await client.beforeRefresh({ identity, tokens: { accessToken, refreshToken, expiresAt }, opId }, namedRejection);
+    const usableInput = () => {
+      if (!usable(tokens)) throw new RenewalWaitError();
+      return { tokens: Tokens.parse(tokens), adopted };
+    };
     if (admission.kind === 'wait') {
       if (admission.publication) {
         const { outcome, ...permit } = admission.publication;
-        record.admissionId = undefined;
-        if (outcome.kind !== 'success') record.report = { permit, result: { outcome } };
+        record.admissions.delete(inputKey);
+        if (outcome.kind !== 'success') enqueue({ permit, input: tokens, result: { outcome } });
       }
       if (used) throw used;
       return usableInput();
     }
-    record.admissionId = undefined;
-    if (admission.kind === 'needs_re_sign_in') throw new RenewalRejectedError(used?.failure, { cause: used });
+    record.admissions.delete(inputKey);
     if (admission.kind === 'current') {
+      if (usable(tokens) || outgoing(record, admission.tokens)) return usableInput();
       const current = { ...admission.tokens, refreshToken: admission.tokens.refreshToken ?? tokens.refreshToken };
-      const rotation = record.rotation;
-      // The host may still be serving the pre-renewal head after our save.
-      if (rotation?.saved && belongsTo(rotation) && (
-        spent(current.refreshToken) === 'rotated'
-        || current.accessToken === rotation.input.accessToken && current.accessToken !== rotation.tokens.accessToken
-          && sameSignIn(current, rotation.input)
-      )) return rotation;
+      if (outgoing(record, current)) return usableInput();
       const result = { tokens: current, adopted: true };
       try { await saveTokens(result, tokens); }
       catch (error) {
@@ -432,14 +456,23 @@ export class ConnectorRenewal {
       }
       return result;
     }
-    if (admission.kind === 'legacy') return runLocal();
+    if (admission.kind === 'needs_re_sign_in') {
+      if (hadReports && usable(tokens)) return usableInput();
+      throw new RenewalRejectedError(used?.failure, { cause: used });
+    }
+    if (admission.kind === 'legacy') return hadReports && usable(tokens) ? usableInput() : runLocal();
 
     const grantInput = { ...tokens, ...admission.tokens };
-    const permittedUsed = spent(grantInput.refreshToken);
-    if (!admission.tokens.refreshToken || permittedUsed) {
-      record.report = { permit: admission.permit, result: { outcome: { kind: 'not_dispatched' } } };
-      await publish(record.report);
-      if (permittedUsed) return replaySpent(permittedUsed);
+    const permittedTip = lineageTip(record, grantInput);
+    const permittedRejection = rejectedGrant(grantInput.refreshToken);
+    const reportOnly = hadReports && usable(tokens);
+    if (!admission.tokens.refreshToken || permittedTip || permittedRejection || reportOnly) {
+      await publish(enqueue({ permit: admission.permit, input: tokens, result: { outcome: { kind: 'not_dispatched' } } }));
+      if (reportOnly) return usableInput();
+      if (permittedTip && inLineage(record, tokens, grantInput) && usable(permittedTip.tokens)) return permittedTip;
+      if (permittedRejection && (inLineage(record, tokens, grantInput) || inLineage(record, tokens, permittedRejection.input))) {
+        throw permittedRejection.error;
+      }
       throw new RenewalWaitError();
     }
 
@@ -451,17 +484,18 @@ export class ConnectorRenewal {
     } catch (error) {
       const attempt = error instanceof RenewalAttemptError ? error : undefined;
       if (attempt) outcome = { kind: attempt.outcome };
-      record.report = { permit: admission.permit, result: { outcome } };
-      const result = await publish(record.report);
-      if (result === 'needs_re_sign_in' && outcome.kind !== 'rejected') throw new RenewalRejectedError();
+      const refusal = outcome.kind === 'rejected' ? new RenewalRejectedError(attempt?.failure, { cause: attempt }) : undefined;
+      const result = await publish(enqueue({ permit: admission.permit, input: tokens, result: { outcome, rejection: refusal } }));
+      if (result === 'needs_re_sign_in' && !refusal) throw new RenewalRejectedError();
       if (result === 'conflict' || result === 'invalid') throw new RenewalWaitError();
-      if (outcome.kind === 'rejected') {
-        throw new RenewalRejectedError(attempt?.failure, { cause: attempt });
-      }
-      throw new RenewalWaitError(attempt?.failure, { cause: attempt });
+      throw refusal ?? new RenewalWaitError(attempt?.failure, { cause: attempt });
     }
-    report = record.report = { permit: admission.permit, result: { rotation } };
-    await publishRotation(report, rotation);
+    const report = enqueue({ permit: admission.permit, input: grantInput, result: { rotation } });
+    const result = await publishRotation(report, rotation, true);
+    if (!rotation.superseded) {
+      if (result === 'needs_re_sign_in') throw new RenewalRejectedError();
+      if (result === 'conflict' || result === 'invalid') throw new RenewalWaitError();
+    }
     return rotation;
   }
 }

@@ -23,8 +23,8 @@ are maintained manually as part of the PR review checklist.
 - Failed sign-in renewals keep reconnect and retry guidance when the host manages renewal.
 - If the coordinating host is temporarily unavailable, try again.
 - A renewal already in progress no longer saves over a newer sign-in that has its own refresh token.
-- Rejected refresh tokens are not sent repeatedly. Failed coordinated saves retain the renewed sign-in for retry and return a plain error without exposing storage details.
-- If the service times out, is busy or is temporarily unavailable, try again. If the connector times out waiting for a response, check your connection.
+- With a coordinating host, the connector won't resend a refresh token it knows was rejected or replaced. Failed coordinated saves retain the renewed sign-in for retry and return a plain error without exposing storage details.
+- If the service times out, is busy or is temporarily unavailable, try again. If requests keep timing out, check your network connection.
 - If a renewed access token is refused, the connector keeps the renewed sign-in so it can get a fresh access token on a later request.
 
 ## [0.5.0] - 2026-11-24

@@ -62,10 +62,8 @@ it.each(['legacy', 'permit', 'rejected'])('%s rejection keeps the direct tool re
 it.each(['legacy', 'permit'])('%s preserves timeout and transient tool guidance', async mode => {
   for (const failure of ['timeout', 'outage', 'rate_limit'] as const) {
     const baseline = await guidance('', failure);
-    if (failure !== 'timeout') {
-      expect(JSON.stringify(baseline)).toMatch(/try again/i);
-      expect(JSON.stringify(baseline)).not.toMatch(/re-configure/i);
-    }
+    expect(JSON.stringify(baseline)).toMatch(/try again/i);
+    expect(JSON.stringify(baseline)).not.toMatch(/re-configure/i);
     expect(await guidance(mode, failure)).toEqual(baseline);
   }
 });

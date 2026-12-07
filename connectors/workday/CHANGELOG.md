@@ -22,8 +22,8 @@ are maintained manually as part of the PR review checklist.
 - Correcting sign-in settings retries a previously rejected renewal without restarting.
 - Failed sign-in renewals keep reconnect and retry guidance when the host manages renewal.
 - A renewal already in progress no longer saves over a newer sign-in that has its own refresh token.
-- Rejected refresh tokens are not sent repeatedly. A refresh token returned by a client-credentials grant is saved even when a renewal coordinator is configured.
-- If Workday or the coordinating host is temporarily unavailable, or a token request times out, try again.
+- With a coordinating host, the connector won't resend a refresh token it knows was rejected or replaced. A refresh token returned by a client-credentials grant is saved even when a renewal coordinator is configured.
+- If the coordinating host is temporarily unavailable, or Workday's token endpoint times out, is busy or returns a server error, try again.
 - If a renewed access token is refused, the connector keeps the renewed sign-in so it can get a fresh access token on a later request.
 
 ### Security

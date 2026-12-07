@@ -8,10 +8,11 @@ import { FakeBridge } from './fake-bridge.js';
 
 type Tail<T extends readonly unknown[]> = T extends readonly [unknown, ...infer Rest] ? Rest : never;
 type RenewalClient<Client> = new (statePath: string | undefined, logPrefix: string) => Client;
+type InvalidGrantFailure = { kind: 'http'; code: 'invalid_grant'; status: 401 };
 
 export function testRejectionTiming<Client extends Pick<ConnectorRenewal, 'refresh'>>(api: Pick<typeof Vitest, 'afterEach' | 'beforeEach' | 'expect' | 'it' | 'vi'>,
   Renewal: RenewalClient<Client>, coordinate: (renewal: Client, ...args: Tail<Parameters<typeof coordinateRefreshGrant>>) => Promise<unknown>,
-  InvalidGrant: new (outcome: 'rejected') => Error) {
+  InvalidGrant: new (outcome: 'rejected', failure?: InvalidGrantFailure) => Error) {
   const { afterEach, beforeEach, expect, it, vi } = api;
   const identity = { provider: 'fixture', relativePath: 'credentials/fixture.json' };
   const input = { accessToken: 'original', refreshToken: 'initial', expiresAt: 0 };
@@ -57,6 +58,174 @@ export function testRejectionTiming<Client extends Pick<ConnectorRenewal, 'refre
   const requestTokens = (grant: ReturnType<typeof rotations>) => grant.mock.calls.map(([tokens]) => tokens.refreshToken);
   const admit = () => bridge.calls.filter(call => call.op === 'beforeRefresh');
   const reports = () => bridge.calls.filter(call => call.op === 'publishRefresh').map(call => call.publication!);
+  const replacement = { accessToken: 'replacement-access', refreshToken: 'replacement-refresh', expiresAt: 0 };
+
+  it.each(['permit', 'legacy', 'standalone'])('T1 follows the spent input to its own lineage tip (%s)', async mode => {
+    bridge.admission = mode;
+    if (mode === 'standalone') renewal = new Renewal(undefined, '[fixture]');
+    const grant = vi.fn(async () => fresh).mockResolvedValueOnce(rejected);
+    const save = vi.fn();
+    await renewal.refresh(identity, input, grant, save);
+    bridge.replaceSignIn(identity, replacement);
+    await renewal.refresh(identity, replacement, grant, save);
+    await expect(renewal.refresh(identity, input, grant, save)).resolves.toEqual(rejected);
+    expect(grant).toHaveBeenCalledTimes(2);
+  });
+
+  it.each(['legacy', 'standalone'])('T1 renews an unusable tip in the original lineage (%s)', async mode => {
+    bridge.admission = mode;
+    if (mode === 'standalone') renewal = new Renewal(undefined, '[fixture]');
+    const grant = vi.fn(async (_tokens: { refreshToken?: string }) => last)
+      .mockResolvedValueOnce(rejected).mockResolvedValueOnce(fresh);
+    const save = vi.fn();
+    await renewal.refresh(identity, input, grant, save);
+    await renewal.refresh(identity, replacement, grant, save);
+    await expect(renewal.refresh(identity, { ...input, accessToken: 'stale-access' }, grant, save, undefined,
+      { rejectedAccessToken: rejected.accessToken })).resolves.toEqual(last);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, replacement.refreshToken, rejected.refreshToken]);
+  });
+
+  it('T2 asks for current from an unusable tip after a superseded save', async () => {
+    const grant = vi.fn(async () => rejected);
+    const save = vi.fn().mockResolvedValueOnce({ superseded: true });
+    await renewal.refresh(identity, input, grant, save);
+    bridge.admission = 'current';
+    rejection = rejected.accessToken;
+    for (let call = 0; call < 3; call++) {
+      await expect(renewal.refresh(identity, input, grant, save, undefined, options)).resolves.toEqual(bridge.current);
+    }
+    expect(admit()[1].grant?.tokens).toMatchObject(rejected);
+    expect(grant).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([false, true])('T3 keeps a waiting report and leaves the usable disk tokens when the host returns stale current (same refresh: %s)', async sameRefresh => {
+    bridge.publication = 'wait';
+    const caller = { ...replacement, refreshToken: sameRefresh ? rejected.refreshToken : replacement.refreshToken,
+      expiresAt: Date.now() + 60_000 };
+    const grant = vi.fn(async () => rejected);
+    const save = vi.fn();
+    await renewal.refresh(identity, input, grant, save);
+    bridge.admission = 'current';
+    Object.assign(bridge.current, { ...(sameRefresh ? rejected : input), expiresAt: caller.expiresAt });
+    await expect(renewal.refresh(identity, caller, grant, save)).resolves.toEqual(caller);
+    expect(bridge.publicationBodies).toEqual([bridge.publicationBodies[0], bridge.publicationBodies[0]]);
+    bridge.publication = sameRefresh ? 'conflict' : 'published';
+    await expect(renewal.refresh(identity, caller, grant, save)).resolves.toEqual(caller);
+    expect(bridge.publicationBodies).toHaveLength(3);
+    expect(new Set(bridge.publicationBodies).size).toBe(1);
+    expect(save).toHaveBeenCalledOnce();
+    expect(grant).toHaveBeenCalledOnce();
+  });
+
+  it('T3 publishes a non-dispatch for a spent permit while the original report is waiting', async () => {
+    bridge.strictRenewals = false;
+    bridge.permitRefreshToken = input.refreshToken;
+    bridge.publication = 'wait';
+    const grant = vi.fn(async () => rejected);
+    const save = vi.fn();
+    await renewal.refresh(identity, input, grant, save);
+    await expect(renewal.refresh(identity, replacement, grant, save))
+      .rejects.toMatchObject({ code: 'TEMPORARY_AUTH_ERROR' });
+    expect(publications()).toEqual([
+      { kind: 'success', tokens: rejected }, { kind: 'success', tokens: rejected }, { kind: 'not_dispatched' },
+    ]);
+    expect(grant).toHaveBeenCalledOnce();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it('C5 fences a predecessor after saving a host current', async () => {
+    bridge.admission = 'current';
+    const adopted = { ...bridge.current };
+    const grant = vi.fn();
+    const save = vi.fn();
+    await expect(renewal.refresh(identity, input, grant, save)).resolves.toEqual(adopted);
+    Object.assign(bridge.current, { ...input, expiresAt: adopted.expiresAt });
+    await expect(renewal.refresh(identity, adopted, grant, save, undefined,
+      { rejectedAccessToken: adopted.accessToken })).rejects.toMatchObject({ code: 'TEMPORARY_AUTH_ERROR' });
+    expect(grant).not.toHaveBeenCalled();
+    expect(save).toHaveBeenCalledOnce();
+  });
+
+  it("T5 admits the replacement on its first call after losing a rejection report's acknowledgement", async () => {
+    bridge.loseNextAcknowledgement = true;
+    const grant = vi.fn(async (_tokens: { refreshToken?: string }) => fresh)
+      .mockRejectedValueOnce(new InvalidGrant('rejected'));
+    const save = vi.fn();
+    await expect(renewal.refresh(identity, input, grant, save)).rejects.toThrow('invalid_grant');
+    bridge.replaceSignIn(identity, replacement);
+    await expect(renewal.refresh(identity, replacement, grant, save)).resolves.toEqual(fresh);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, replacement.refreshToken]);
+  });
+
+  it('keeps the original HTTP rejection status when acknowledging a report again', async () => {
+    bridge.loseNextAcknowledgement = true;
+    const failure = { kind: 'http', code: 'invalid_grant', status: 401 } as const;
+    const grant = vi.fn(async () => { throw new InvalidGrant('rejected', failure); });
+    const save = vi.fn();
+    await expect(renewal.refresh(identity, input, grant, save)).rejects.toMatchObject({ failure });
+    await expect(renewal.refresh(identity, input, grant, save)).rejects.toMatchObject({ failure });
+    expect(grant).toHaveBeenCalledOnce();
+    expect(bridge.publicationBodies).toEqual([bridge.publicationBodies[0], bridge.publicationBodies[0]]);
+  });
+
+  it('T6 serializes a different sign-in without giving it the running flight result', async () => {
+    renewal = new Renewal(undefined, '[fixture]');
+    let start!: () => void;
+    let release!: () => void;
+    const entered = new Promise<void>(resolve => { start = resolve; });
+    const paused = new Promise<void>(resolve => { release = resolve; });
+    const grant = vi.fn(async (_tokens: { refreshToken?: string }) => fresh).mockImplementationOnce(async () => {
+      start();
+      await paused;
+      return rejected;
+    });
+    const save = vi.fn();
+    const first = renewal.refresh(identity, input, grant, save);
+    await entered;
+    const second = renewal.refresh(identity, replacement, grant, save, undefined,
+      { rejectedAccessToken: replacement.accessToken });
+    release();
+    await expect(Promise.all([first, second])).resolves.toEqual([rejected, fresh]);
+    expect(requestTokens(grant)).toEqual([input.refreshToken, replacement.refreshToken]);
+  });
+
+  it('T8 reaches admission with an owed sign-in, then clears the old report after the epoch changes', async () => {
+    bridge.publication = 'wait';
+    const grant = vi.fn(async () => fresh).mockResolvedValueOnce(rejected);
+    const save = vi.fn();
+    await renewal.refresh(identity, input, grant, save);
+    bridge.beforeAdmission = () => {
+      if (admit().length !== 2) return;
+      bridge.replaceSignIn(identity, replacement);
+      bridge.persistedRefreshToken = undefined;
+      bridge.publication = 'published';
+    };
+    await expect(renewal.refresh(identity, replacement, grant, save)).resolves.toEqual(fresh);
+    // The old report still awaited acknowledgement while the new success was published.
+    bridge.admission = 'current';
+    await expect(renewal.refresh(identity, fresh, grant, save)).resolves.toEqual(fresh);
+    expect(reports().map(report => report.opId)).toEqual([
+      reports()[0].opId, reports()[0].opId, reports()[2].opId, reports()[0].opId,
+    ]);
+  });
+
+  it('F6 scopes string grant keys to the refresh token', async () => {
+    renewal = new Renewal(undefined, '[fixture]');
+    const grant = vi.fn(async () => fresh).mockRejectedValueOnce(new InvalidGrant('rejected'));
+    const save = vi.fn();
+    const opts = { grantKey: 'fixture-client' };
+    await expect(renewal.refresh(identity, input, grant, save, undefined, opts)).rejects.toThrow();
+    await expect(renewal.refresh(identity, replacement, grant, save, undefined, opts)).resolves.toEqual(fresh);
+  });
+
+  it('F7 sends only token fields in a retry admission', async () => {
+    const grant = vi.fn(async (): Promise<RenewalTokens> => fresh)
+      .mockResolvedValueOnce({ ...rejected, oauthResponse: { fixture: true } });
+    const save = vi.fn(() => { rejection = rejected.accessToken; });
+    await expect(renewal.refresh(identity, input, grant, save, undefined, options)).resolves.toEqual(fresh);
+    expect(admit()[1].grant?.tokens).toEqual({ ...rejected, expiresAt: 0 });
+  });
 
   it.each(['permit', 'legacy', 'standalone'])('saves an expired bearer and renews with the rotated grant (%s)', async mode => {
     bridge.admission = mode;
@@ -220,7 +389,9 @@ export function testRejectionTiming<Client extends Pick<ConnectorRenewal, 'refre
     bridge.replaceSignIn(identity, replacement);
     await expect(renewal.refresh(identity, replacement, grant, save)).resolves.toEqual(last);
     expect(requestTokens(grant)).toEqual([input.refreshToken, replacement.refreshToken]);
-    expect(publications()).toEqual([{ kind: 'success', tokens: fresh }, { kind: 'success', tokens: last }]);
+    expect(publications()).toEqual([
+      { kind: 'success', tokens: fresh }, { kind: 'success', tokens: fresh }, { kind: 'success', tokens: last },
+    ]);
   });
 
   it('does not save a stale current reply over a rotation with a lost acknowledgement', async () => {

@@ -9,6 +9,7 @@ renewalContractTests(testing, async (_directory, bridge) => {
       return result;
     },
     directRefresh: () => auth.requestTokenDirect({ clientId: 'client', clientSecret: 'fixture', refreshToken: 'old-refresh' }),
+    reportsTimeoutFailure: true,
     saved: () => ({ refreshToken: bridge.saves.at(-1) }),
     providerUrl: 'https://oauth.platform.intuit.com/oauth2/v1/tokens/bearer',
     requestRefreshToken: init => new URLSearchParams(String(init?.body)).get('refresh_token'),
