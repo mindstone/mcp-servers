@@ -1152,11 +1152,11 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
     isEmpty: false,
     text: 'selected words',
     load: vi.fn(),
-    insertInlinePictureFromBase64: () => { write('picture:Replace'); return {}; },
-    insertText: () => {
-      write('paragraph:Replace');
+    insertInlinePictureFromBase64: (_base64: string, location: string) => { write(`picture:${location}`); return {}; },
+    insertText: (_text: string, location: string) => {
+      write(`paragraph:${location}`);
       const paragraph = makeParagraph('');
-      bodyItems.splice(0, 1, paragraph);
+      if (location === 'Replace') bodyItems.splice(0, 1, paragraph);
       return { text: '', font: {}, paragraphs: { getFirst: () => paragraph, getLast: () => paragraph }, insertText: paragraph.insertText };
     },
   };
@@ -1827,8 +1827,8 @@ describe('a Word edit lands only where it was aimed (FOX-7780 Stage 8 Windows FA
   });
 
   it.each([
-    ['insert_text', { text: 'Hello' }, 'paragraph:Replace'],
-    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' } }, 'picture:Replace'],
+    ['insert_text', { text: 'Hello' }, 'paragraph:End'],
+    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' } }, 'picture:End'],
   ] as const)('%s with location "cursor" still writes at the person\'s own cursor', async (action, params, written) => {
     const model = makeWordInsertContext('Normal', offsite);
     model.selectionRange.isEmpty = true;
@@ -1836,6 +1836,20 @@ describe('a Word edit lands only where it was aimed (FOX-7780 Stage 8 Windows FA
     expect(await mustGet(getWordCommandHandler(action), action)({ ...params, location: 'cursor' }))
       .toMatchObject({ success: true });
     expect(model.batches.flat()).toContain(written);
+  });
+
+  it.each([
+    ['insert_text', { text: 'Hello' }, 'paragraph:End'],
+    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' } }, 'picture:End'],
+  ] as const)('%s with location "cursor" keeps text the person has selected and writes after it', async (action, params, written) => {
+    // Typing at the cursor is not permission to delete what is selected (adversarial security review of 0.4.7).
+    const model = makeWordInsertContext('Normal', offsite);
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler(action), action)({ ...params, location: 'cursor' }))
+      .toMatchObject({ success: true });
+    expect(model.batches.flat()).toContain(written);
+    expect(model.batches.flat().filter(w => w.endsWith(':Replace'))).toEqual([]);
+    expect(model.bodyParagraphs().map(textOf)).toEqual(offsite);
   });
 
   it('the image refusal names locations insert_image has', async () => {

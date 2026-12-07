@@ -1475,7 +1475,7 @@ registerTool(TOOL_NAMES.insertText, {
     'To change what a paragraph or list item says, use location "replaceParagraph" with its paragraphIndex: ' +
     'it keeps the paragraph\'s style and list numbering (unless you pass style or a # heading), so give only the new words (no "2." for a numbered item). ' +
     'Location "replaceSelection" replaces only text the user has selected, and is refused when nothing is selected. ' +
-    'Location "cursor" types where the user\'s cursor is; use it only when they ask for that.\n\n' +
+    'Location "cursor" types where the user\'s cursor is, after any selected text, which it keeps; use it only when they ask for that.\n\n' +
     'Text can include basic markdown-style formatting that gets converted to Word formatting. ' +
     'When track changes is enabled in the document, insertions appear as tracked additions.\n\n' +
     'Common use cases: adding new paragraphs, appending content, replacing selected text, ' +
@@ -1848,7 +1848,7 @@ registerTool(TOOL_NAMES.insertImage, {
           "cursor"
         ],
         "default": "end",
-        "description": "Where to insert the image. \"replaceSelection\" replaces what the user has selected, and is refused when nothing is selected; \"cursor\" puts it where the user's cursor is, only when they ask for that."
+        "description": "Where to insert the image. \"replaceSelection\" replaces what the user has selected, and is refused when nothing is selected; \"cursor\" puts it where the user's cursor is, after any selected text, which it keeps, only when they ask for that."
       },
       "paragraphIndex": {
         "type": "integer",

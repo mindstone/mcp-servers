@@ -14,7 +14,7 @@ are maintained manually as part of the PR review checklist.
 ### Added
 
 - Word can now change what one paragraph or list item says (`insert_text` with location `replaceParagraph`), keeping the paragraph's style and list numbering.
-- `insert_text` and `insert_image` take location `cursor`, to write where the person's cursor is when they ask for that.
+- `insert_text` and `insert_image` take location `cursor`, to write where the person's cursor is when they ask for that; anything they have selected is kept, and the new content goes after it.
 
 ### Fixed
 

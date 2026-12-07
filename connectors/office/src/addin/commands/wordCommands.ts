@@ -373,11 +373,11 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
 
       case 'replaceSelection':
       case 'cursor': {
-        // "cursor" is the person's own caret, asked for by them; "replaceSelection" needs a selection.
-        const selection = location === 'cursor'
-          ? context.document.getSelection()
-          : await selectedRange(context, TEXT_SELECTION_ALTERNATIVES);
-        let cursor = selection.insertText('', Word.InsertLocation.replace);
+        // "cursor" is the person's own caret, asked for by them: it writes after anything selected and keeps it.
+        // "replaceSelection" needs a selection, and replaces it.
+        let cursor = location === 'cursor'
+          ? context.document.getSelection().insertText('', Word.InsertLocation.end)
+          : (await selectedRange(context, TEXT_SELECTION_ALTERNATIVES)).insertText('', Word.InsertLocation.replace);
         for (const [index, parsed] of parsedLines.entries()) {
           if (index > 0) cursor = cursor.insertText('\n', Word.InsertLocation.after);
           cursor = insertMarkdownParagraph(parsed, cursor, style, formatting);
@@ -1010,10 +1010,10 @@ async function insertImage(params: Record<string, unknown>): Promise<CommandResu
     let anchor: ReturnType<typeof anchorOf> | undefined;
 
     if (location === 'replaceSelection' || location === 'cursor') {
-      const selection = location === 'cursor'
-        ? context.document.getSelection()
-        : await selectedRange(context, IMAGE_SELECTION_ALTERNATIVES);
-      image = selection.insertInlinePictureFromBase64(base64Data, Word.InsertLocation.replace);
+      // As for text: "cursor" keeps anything selected and puts the picture after it.
+      image = location === 'cursor'
+        ? context.document.getSelection().insertInlinePictureFromBase64(base64Data, Word.InsertLocation.end)
+        : (await selectedRange(context, IMAGE_SELECTION_ALTERNATIVES)).insertInlinePictureFromBase64(base64Data, Word.InsertLocation.replace);
     } else if (location === 'afterParagraph') {
       if (typeof params['paragraphIndex'] !== 'number') {
         fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "afterParagraph".');
