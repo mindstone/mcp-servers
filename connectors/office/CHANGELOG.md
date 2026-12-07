@@ -11,6 +11,15 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Added
+
+- Word can now change what one paragraph or list item says (`insert_text` with location `replaceParagraph`), keeping the paragraph's style and list numbering.
+- `insert_text` and `insert_image` take location `cursor`, to write where the person's cursor is when they ask for that.
+
+### Fixed
+
+- A Word write aimed at the selection (`insert_text` or `insert_image` with `replaceSelection`) is refused when nothing is selected, instead of writing wherever the cursor is. On Windows, a request to reword a list item put the new text into the document's heading.
+
 ## [0.4.6] - 2026-12-04
 
 ### Changed

@@ -227,12 +227,33 @@ interface DeferredInsertFormatting {
   runs: Array<{ range: Word.Range; segment: MarkdownLine['segments'][number] }>;
 }
 
+/**
+ * A write aimed at the person's selection needs one. With nothing selected, Word would write at the
+ * cursor, wherever it happens to be: on Windows it sat at the start of the heading, and a "replaced"
+ * list item was typed into the heading instead (FOX-7780).
+ */
+async function selectedRange(context: Word.RequestContext, alternatives: string): Promise<Word.Range> {
+  const selection = context.document.getSelection();
+  // Range.isEmpty is WordApi 1.3; older hosts can only tell from the text (a selected picture alone reads as empty there).
+  const canTellEmpty = Office.context.requirements.isSetSupported('WordApi', '1.3');
+  selection.load(canTellEmpty ? 'isEmpty' : 'text');
+  await context.sync();
+  if (canTellEmpty ? selection.isEmpty : !selection.text) {
+    fail('NO_SELECTION', `Nothing is selected in Word, so there is nothing to replace. ${alternatives}`);
+  }
+  return selection;
+}
+
+const TEXT_SELECTION_ALTERNATIVES = 'To change what a paragraph says, use location "replaceParagraph" with its paragraphIndex; to add new content, use "afterParagraph" or "end"; to type where the person\'s cursor is, only when they ask for that, use "cursor".';
+const IMAGE_SELECTION_ALTERNATIVES = 'Use location "afterParagraph" with its paragraphIndex, or "end"; to put it where the person\'s cursor is, only when they ask for that, use "cursor".';
+
 /** Defer styles and marks until all text and paragraph breaks have been inserted. */
 function insertMarkdownParagraph(
   parsed: MarkdownLine,
   target: Word.Paragraph | Word.Range,
   explicitStyle: string | undefined,
   formatting: DeferredInsertFormatting,
+  firstLocation: 'End' | 'Replace' = 'End',
 ): Word.Range {
   const style = explicitStyle ?? (parsed.headingLevel > 0 ? HEADING_STYLES[parsed.headingLevel] : undefined);
   let cursor: Word.Range | undefined;
@@ -240,7 +261,7 @@ function insertMarkdownParagraph(
   for (const segment of parsed.segments) {
     const range: Word.Range = cursor
       ? cursor.insertText(segment.text, Word.InsertLocation.after)
-      : target.insertText(segment.text, Word.InsertLocation.end);
+      : target.insertText(segment.text, firstLocation === 'Replace' ? Word.InsertLocation.replace : Word.InsertLocation.end);
     runs.push({ range, segment });
     cursor = range;
   }
@@ -255,8 +276,8 @@ function insertMarkdownParagraph(
  * insert_text — Insert text at a location in the document.
  * Params:
  *   text           (string, required) — supports basic markdown: **bold**, *italic*, # headings
- *   location       ("end" | "start" | "afterParagraph" | "beforeParagraph" | "replaceSelection", default "end")
- *   paragraphIndex (number, optional) — target paragraph for afterParagraph/beforeParagraph
+ *   location       ("end" | "start" | "afterParagraph" | "beforeParagraph" | "replaceParagraph" | "replaceSelection" | "cursor", default "end")
+ *   paragraphIndex (number, optional) — target paragraph for afterParagraph/beforeParagraph/replaceParagraph
  *   style          (string, optional) — Word style name (e.g., "Heading 1", "Quote")
  */
 async function insertText(params: Record<string, unknown>): Promise<CommandResult> {
@@ -328,8 +349,34 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
         break;
       }
 
-      case 'replaceSelection': {
-        const selection = context.document.getSelection();
+      case 'replaceParagraph': {
+        const idx = params['paragraphIndex'];
+        if (typeof idx !== 'number') {
+          fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "replaceParagraph".');
+        }
+        const [first, ...rest] = parsedLines;
+        if (!first) fail('INVALID_ARGUMENT', 'The "text" parameter has only line breaks; give the words the paragraph should say.');
+        const paragraphs = context.document.body.paragraphs;
+        paragraphs.load('items/text');
+        await context.sync();
+
+        // The first line replaces the paragraph's text; its mark keeps the style and list numbering.
+        let anchor = paragraphAt(paragraphs, idx);
+        target = anchorOf(anchor, idx);
+        insertMarkdownParagraph(first, anchor, style, formatting, 'Replace');
+        for (const parsed of rest) {
+          anchor = anchor.insertParagraph('', Word.InsertLocation.after);
+          insertMarkdownParagraph(parsed, anchor, style, formatting);
+        }
+        break;
+      }
+
+      case 'replaceSelection':
+      case 'cursor': {
+        // "cursor" is the person's own caret, asked for by them; "replaceSelection" needs a selection.
+        const selection = location === 'cursor'
+          ? context.document.getSelection()
+          : await selectedRange(context, TEXT_SELECTION_ALTERNATIVES);
         let cursor = selection.insertText('', Word.InsertLocation.replace);
         for (const [index, parsed] of parsedLines.entries()) {
           if (index > 0) cursor = cursor.insertText('\n', Word.InsertLocation.after);
@@ -340,7 +387,7 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
 
       default:
         fail('INVALID_ARGUMENT',
-          `Unsupported insert location: "${location}". Use "end", "start", "afterParagraph", "beforeParagraph", or "replaceSelection".`,
+          `Unsupported insert location: "${location}". Use "end", "start", "afterParagraph", "beforeParagraph", "replaceParagraph", "replaceSelection", or "cursor".`,
         );
     }
 
@@ -962,8 +1009,10 @@ async function insertImage(params: Record<string, unknown>): Promise<CommandResu
     let image: Word.InlinePicture;
     let anchor: ReturnType<typeof anchorOf> | undefined;
 
-    if (location === 'replaceSelection') {
-      const selection = context.document.getSelection();
+    if (location === 'replaceSelection' || location === 'cursor') {
+      const selection = location === 'cursor'
+        ? context.document.getSelection()
+        : await selectedRange(context, IMAGE_SELECTION_ALTERNATIVES);
       image = selection.insertInlinePictureFromBase64(base64Data, Word.InsertLocation.replace);
     } else if (location === 'afterParagraph') {
       if (typeof params['paragraphIndex'] !== 'number') {

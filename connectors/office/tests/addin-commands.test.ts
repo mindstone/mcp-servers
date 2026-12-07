@@ -1071,8 +1071,9 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
       set style(value: string) { write(`style:${value}`); paragraphStyle = value; },
       runs,
       pictures: [],
-      insertText: (value: string, _location: string): InsertRange => {
+      insertText: (value: string, location: string): InsertRange => {
         write(`text:${value}`);
+        if (location === 'Replace') runs.length = 0;
         if (value === '\n') {
           const next = paragraph.insertParagraph('', 'After');
           let runStyle: string | undefined;
@@ -1148,6 +1149,10 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
     return paragraph;
   });
   const selectionRange = {
+    isEmpty: false,
+    text: 'selected words',
+    load: vi.fn(),
+    insertInlinePictureFromBase64: () => { write('picture:Replace'); return {}; },
     insertText: () => {
       write('paragraph:Replace');
       const paragraph = makeParagraph('');
@@ -1339,7 +1344,8 @@ describe('one Word insert undo step', () => {
       expect(result.success).toBe(true);
       expect(batches.filter(batch => batch.length > 0)).toHaveLength(1);
       expect(batches.slice(0, -1).every(batch => batch.length === 0)).toBe(true);
-      expect(context.sync).toHaveBeenCalledTimes(['afterParagraph', 'beforeParagraph'].includes(location) ? 2 : 1);
+      // Paragraph targets and the selection are read once before the one writing sync.
+      expect(context.sync).toHaveBeenCalledTimes(['afterParagraph', 'beforeParagraph', 'replaceSelection'].includes(location) ? 2 : 1);
       const paragraphs = insertedParagraphs();
       const first = paragraphs.find(p => p.runs.map(r => r.text).join('') === 'same same slant');
       expect(first).toBeDefined();
@@ -1445,7 +1451,7 @@ describe('one Word insert undo step', () => {
       .toMatchObject({ success: true });
     expect(insertedParagraphs().map(p => p.style)).toEqual(['Heading 1', originalStyle]);
     expect(batches.filter(batch => batch.length)).toHaveLength(1);
-    expect(context.sync).toHaveBeenCalledOnce();
+    expect(context.sync).toHaveBeenCalledTimes(2);
   });
 
   it.each([
@@ -1794,5 +1800,99 @@ describe('powerpoint placed-shape bounds', () => {
     pageSetup.load.mockImplementation(() => { throw new Error('pageSetup unavailable'); });
     expect(await mustGet(getPowerpointCommandHandler('add_text_box'), 'add_text_box')({ slideIndex: 1, text: 'Note', position }))
       .toMatchObject({ success: true, data: { shapeId: 'shape-42', slideSize: null } });
+  });
+});
+
+describe('a Word edit lands only where it was aimed (FOX-7780 Stage 8 Windows FAIL)', () => {
+  function install(context: unknown) {
+    mockOfficeApp('Word', context);
+    Object.assign(g.Word as object, { InsertLocation: { start: 'Start', end: 'End', after: 'After', before: 'Before', replace: 'Replace' } });
+  }
+  const textOf = (paragraph: ReturnType<typeof makeWordInsertContext>['baselineParagraphs'][number]) =>
+    paragraph.runs.map(run => run.text).join('');
+  const offsite = ['Offsite plan', 'Book the venue.', 'Set the budget this week.', 'Send the invites.'];
+
+  it.each([
+    ['insert_text', { text: '2. Set the **budget** this week.' }],
+    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' } }],
+  ] as const)('%s refuses replaceSelection when nothing is selected, and writes nothing', async (action, params) => {
+    // Seen on Windows: the cursor sat at the start of the heading, and the "replacement" was typed into it.
+    const model = makeWordInsertContext('Normal', offsite);
+    model.selectionRange.isEmpty = true;
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler(action), action)({ ...params, location: 'replaceSelection' }))
+      .toMatchObject({ success: false, code: 'NO_SELECTION', error: expect.stringContaining('Nothing is selected') });
+    expect(model.batches.flat()).toEqual([]);
+    expect(model.bodyParagraphs().map(textOf)).toEqual(offsite);
+  });
+
+  it.each([
+    ['insert_text', { text: 'Hello' }, 'paragraph:Replace'],
+    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' } }, 'picture:Replace'],
+  ] as const)('%s with location "cursor" still writes at the person\'s own cursor', async (action, params, written) => {
+    const model = makeWordInsertContext('Normal', offsite);
+    model.selectionRange.isEmpty = true;
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler(action), action)({ ...params, location: 'cursor' }))
+      .toMatchObject({ success: true });
+    expect(model.batches.flat()).toContain(written);
+  });
+
+  it('the image refusal names locations insert_image has', async () => {
+    const model = makeWordInsertContext('Normal', offsite);
+    model.selectionRange.isEmpty = true;
+    install(model.context);
+    const result = await mustGet(getWordCommandHandler('insert_image'), 'insert_image')({
+      source: { type: 'base64', base64: 'aGVsbG8=' }, location: 'replaceSelection',
+    });
+    expect(result).toMatchObject({ code: 'NO_SELECTION' });
+    expect(JSON.stringify(result)).not.toContain('replaceParagraph');
+  });
+
+  it.each([
+    ['', false],
+    ['selected words', true],
+  ])('before WordApi 1.3, a selection with text %j is %s taken as a selection', async (text, accepted) => {
+    const isSetSupported = vi.fn(() => false);
+    const model = makeWordInsertContext('Normal', offsite);
+    model.selectionRange.text = text;
+    install(model.context);
+    g.Office = { context: { requirements: { isSetSupported } } };
+    const result = await mustGet(getWordCommandHandler('insert_text'), 'insert_text')({ text: 'Hello', location: 'replaceSelection' });
+    expect(isSetSupported).toHaveBeenCalledWith('WordApi', '1.3');
+    expect(result).toMatchObject(accepted ? { success: true } : { success: false, code: 'NO_SELECTION' });
+  });
+
+  it('replaceParagraph changes one list item in place, with only the marked word bold', async () => {
+    const model = makeWordInsertContext('Normal', offsite);
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler('insert_text'), 'insert_text')({
+      text: 'Set the **budget** this week.', location: 'replaceParagraph', paragraphIndex: 2,
+    })).toMatchObject({ success: true, data: { anchor: { index: 2, number: 3, opening: 'Set the budget this week.' } } });
+    expect(model.bodyParagraphs()).toEqual(model.baselineParagraphs);
+    expect(model.bodyParagraphs().map(textOf)).toEqual(offsite);
+    expect(model.baselineParagraphs[2]!.runs.map(run => [run.text, run.font]))
+      .toEqual([['Set the ', {}], ['budget', { bold: true }], [' this week.', {}]]);
+    expect(model.baselineParagraphs.map(p => p.style)).toEqual(['Normal', 'Normal', 'Normal', 'Normal']);
+    expect(model.batches).toHaveLength(2);
+    expect(model.batches[0]).toEqual([]);
+  });
+
+  it('replaceParagraph puts further lines in new paragraphs after the replaced one', async () => {
+    const model = makeWordInsertContext('Normal', offsite);
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler('insert_text'), 'insert_text')({
+      text: 'Set the budget.\nAgree the menu.', location: 'replaceParagraph', paragraphIndex: 2,
+    })).toMatchObject({ success: true, data: { paragraphsInserted: 2 } });
+    expect(model.bodyParagraphs().map(textOf))
+      .toEqual(['Offsite plan', 'Book the venue.', 'Set the budget.', 'Agree the menu.', 'Send the invites.']);
+  });
+
+  it('replaceParagraph needs a paragraph index, and writes nothing without one', async () => {
+    const model = makeWordInsertContext('Normal', offsite);
+    install(model.context);
+    expect(await mustGet(getWordCommandHandler('insert_text'), 'insert_text')({ text: 'New', location: 'replaceParagraph' }))
+      .toMatchObject({ success: false, code: 'INVALID_ARGUMENT' });
+    expect(model.bodyParagraphs().map(textOf)).toEqual(offsite);
   });
 });

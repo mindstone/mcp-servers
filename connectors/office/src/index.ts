@@ -1471,7 +1471,11 @@ registerTool(TOOL_NAMES.insertText, {
   title: 'Insert text',
   description:
     'Insert text into the document at a specified location. Can insert at the beginning, end, ' +
-    'before/after a specific paragraph, or replace the current selection.\n\n' +
+    'before/after a specific paragraph, replace what one paragraph says, or replace the current selection.\n\n' +
+    'To change what a paragraph or list item says, use location "replaceParagraph" with its paragraphIndex: ' +
+    'it keeps the paragraph\'s style and list numbering (unless you pass style or a # heading), so give only the new words (no "2." for a numbered item). ' +
+    'Location "replaceSelection" replaces only text the user has selected, and is refused when nothing is selected. ' +
+    'Location "cursor" types where the user\'s cursor is; use it only when they ask for that.\n\n' +
     'Text can include basic markdown-style formatting that gets converted to Word formatting. ' +
     'When track changes is enabled in the document, insertions appear as tracked additions.\n\n' +
     'Common use cases: adding new paragraphs, appending content, replacing selected text, ' +
@@ -1493,7 +1497,9 @@ registerTool(TOOL_NAMES.insertText, {
           "start",
           "afterParagraph",
           "beforeParagraph",
-          "replaceSelection"
+          "replaceParagraph",
+          "replaceSelection",
+          "cursor"
         ],
         "default": "end",
         "description": "Where to insert the text."
@@ -1501,7 +1507,7 @@ registerTool(TOOL_NAMES.insertText, {
       "paragraphIndex": {
         "type": "integer",
         "minimum": 0,
-        "description": `Target paragraph (required for afterParagraph/beforeParagraph). ${wordParagraphTarget}`
+        "description": `Target paragraph (required for afterParagraph/beforeParagraph/replaceParagraph). ${wordParagraphTarget}`
       },
       "style": {
         "type": "string",
@@ -1838,10 +1844,11 @@ registerTool(TOOL_NAMES.insertImage, {
         "enum": [
           "end",
           "afterParagraph",
-          "replaceSelection"
+          "replaceSelection",
+          "cursor"
         ],
         "default": "end",
-        "description": "Where to insert the image."
+        "description": "Where to insert the image. \"replaceSelection\" replaces what the user has selected, and is refused when nothing is selected; \"cursor\" puts it where the user's cursor is, only when they ask for that."
       },
       "paragraphIndex": {
         "type": "integer",
