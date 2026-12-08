@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-08
+
+### Changed
+
+- Word read_document reports formatting that varies within a paragraph as "mixed" and lists the bold and italic words, so the AI can check an edit instead of repeating it.
+
 ## [0.4.7] - 2026-12-07
 
 ### Changed
