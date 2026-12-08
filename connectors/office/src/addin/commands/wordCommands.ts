@@ -70,12 +70,51 @@ interface ParagraphInfo {
   style: string;
   index: number;
   formatting?: {
-    fontName?: string;
-    fontSize?: number;
-    bold?: boolean;
-    italic?: boolean;
-    color?: string;
+    fontName?: string | 'mixed';
+    fontSize?: number | 'mixed';
+    bold?: boolean | 'mixed';
+    italic?: boolean | 'mixed';
+    color?: string | 'mixed';
+    /** When bold is mixed: the wholly bold words, runs of them joined with a space. */
+    boldText?: string[];
+    /** When bold is mixed: words that are themselves only partly bold. */
+    partlyBoldText?: string[];
+    /** When italic is mixed: the wholly italic words, runs of them joined with a space. */
+    italicText?: string[];
+    /** When italic is mixed: words that are themselves only partly italic. */
+    partlyItalicText?: string[];
+    /** Why the word lists are missing although bold or italic is mixed. */
+    wordDetail?: 'unavailable' | 'skipped';
   };
+}
+
+/** The most mixed paragraphs one read_document call reads word by word. */
+const MAX_WORD_DETAIL_PARAGRAPHS = 50;
+
+/** Word gives `null` for a font property that varies within the range; say so instead. */
+function orMixed<T>(value: T | null | undefined): T | 'mixed' | undefined {
+  if (value === null) return 'mixed';
+  return value;
+}
+
+/**
+ * Word-level detail for a mixed bold or italic: `whole` lists the words wholly carrying it, adjacent
+ * ones joined with a space; `partly` lists words Word says are themselves mixed (`null`).
+ */
+function wordsCarrying(words: Array<{ text: string; value: boolean | null }>): { whole: string[]; partly: string[] } {
+  const whole: string[] = [];
+  const partly: string[] = [];
+  let run: string[] = [];
+  for (const w of words) {
+    if (w.value === true && w.text) {
+      run.push(w.text);
+      continue;
+    }
+    if (run.length) { whole.push(run.join(' ')); run = []; }
+    if (w.value === null && w.text) partly.push(w.text);
+  }
+  if (run.length) whole.push(run.join(' '));
+  return { whole, partly };
 }
 
 /**
@@ -108,6 +147,11 @@ async function readDocument(params: Record<string, unknown>): Promise<CommandRes
 
     const result: ParagraphInfo[] = [];
     const endIdx = Math.min(paragraphs.items.length, startParagraph + maxParagraphs);
+    // Paragraphs whose bold or italic is mixed: read their words in one more sync, so the
+    // read-back can say which words carry it (a markdown write can then be confirmed).
+    const wordReads: Array<{ info: ParagraphInfo; words: Word.RangeCollection; bold: boolean; italic: boolean }> = [];
+    // Paragraph.getTextRanges is WordApi 1.3; below it, the paragraph still says "mixed".
+    const canReadWords = includeFormatting && Office.context.requirements.isSetSupported('WordApi', '1.3');
 
     for (let i = startParagraph; i < endIdx; i++) {
       const p = paragraphs.items[i]!;
@@ -115,15 +159,45 @@ async function readDocument(params: Record<string, unknown>): Promise<CommandRes
 
       if (includeFormatting) {
         info.formatting = {
-          fontName: p.font.name,
-          fontSize: p.font.size,
-          bold: p.font.bold,
-          italic: p.font.italic,
-          color: p.font.color,
+          fontName: orMixed(p.font.name),
+          fontSize: orMixed(p.font.size),
+          bold: orMixed(p.font.bold),
+          italic: orMixed(p.font.italic),
+          color: orMixed(p.font.color),
         };
+        const bold = info.formatting.bold === 'mixed';
+        const italic = info.formatting.italic === 'mixed';
+        if (bold || italic) {
+          if (!canReadWords) {
+            info.formatting.wordDetail = 'unavailable';
+          } else if (wordReads.length >= MAX_WORD_DETAIL_PARAGRAPHS) {
+            info.formatting.wordDetail = 'skipped';
+          } else {
+            const words = p.getTextRanges([' '], true);
+            words.load('text,font/bold,font/italic');
+            wordReads.push({ info, words, bold, italic });
+          }
+        }
       }
 
       result.push(info);
+    }
+
+    if (wordReads.length) {
+      await context.sync();
+      for (const { info, words, bold, italic } of wordReads) {
+        const formatting = info.formatting!;
+        if (bold) {
+          const { whole, partly } = wordsCarrying(words.items.map(w => ({ text: w.text, value: w.font.bold })));
+          formatting.boldText = whole;
+          if (partly.length) formatting.partlyBoldText = partly;
+        }
+        if (italic) {
+          const { whole, partly } = wordsCarrying(words.items.map(w => ({ text: w.text, value: w.font.italic })));
+          formatting.italicText = whole;
+          if (partly.length) formatting.partlyItalicText = partly;
+        }
+      }
     }
 
     return {

@@ -250,7 +250,7 @@ it('says every Word paragraph position is 0-based, and target positions say how 
 it('keeps the public tool names and input schemas unchanged', async () => {
   const { createHash } = await import('node:crypto');
   const surface = [...hooks.registeredTools].map(([name, tool]) => ({ name, inputSchema: tool.inputSchema }));
-  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"47f344135aa4336db61758e4f6f69fdacc01f695e45ffc403ac20e5dfabe99f6"`);
+  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"0571d031f7158071c449e1ba094daccc249d73bb1f00e2b8aee4deb764ebe949"`);
 });
 
 it('leaves permission decisions to the host and keeps undo-limited tools destructive', async () => {

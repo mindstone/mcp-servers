@@ -1296,7 +1296,7 @@ registerTool(TOOL_NAMES.status, {
 
 // Word paragraph positions are 0-based everywhere; people count from 1 (Stage 23, W1).
 const wordParagraphIndex = '0-based: the first paragraph is 0, so a person\'s "paragraph 4" is index 3.';
-const wordParagraphTarget = wordParagraphIndex + ' If the person\'s number doesn\'t match the document but their description matches exactly one paragraph, use that paragraph, make the edit and say which paragraph you used; ask only if no paragraph or several match.';
+const wordParagraphTarget = wordParagraphIndex + ' If the person\'s number doesn\'t match the document but their description matches exactly one paragraph, use that paragraph, make the edit and say which paragraph you used. To find it, look beyond the paragraphs near the number: search for distinctive words from the description, or page through the document with includeFormatting off until hasMore is false; ask only if no paragraph or several match.';
 
 // 1. rebel_office_word_read_document
 registerTool(TOOL_NAMES.readDocument, {
@@ -1325,7 +1325,7 @@ registerTool(TOOL_NAMES.readDocument, {
       "includeFormatting": {
         "type": "boolean",
         "default": false,
-        "description": "Include font/style metadata per paragraph."
+        "description": "Include font/style metadata per paragraph. A property that varies within the paragraph reads \"mixed\" (part of it has the property, part not). When bold or italic is mixed, boldText / italicText list the words wholly bold or italic and partlyBoldText / partlyItalicText the words only partly so; use them to check a **bold** or *italic* write before formatting again. wordDetail \"skipped\" means too many mixed paragraphs were read at once (read fewer); \"unavailable\" means this Word cannot list words."
       },
       "startParagraph": {
         "type": "integer",

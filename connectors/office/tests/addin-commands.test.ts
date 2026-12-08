@@ -1910,3 +1910,140 @@ describe('a Word edit lands only where it was aimed (FOX-7780 Stage 8 Windows FA
     expect(model.bodyParagraphs().map(textOf)).toEqual(offsite);
   });
 });
+
+// ---------------------------------------------------------------------------
+// Word — read_document says when formatting is mixed (FOX-7780 Stage 27)
+// ---------------------------------------------------------------------------
+
+type FakeFont = { name: string | null; size: number | null; bold: boolean | null; italic: boolean | null; color: string | null };
+
+function makeWordFormattingContext(paragraphs: Array<{ text: string; font: FakeFont; words?: Array<{ text: string; bold: boolean | null; italic: boolean | null }> }>) {
+  const getTextRanges = vi.fn();
+  const wordsLoad = vi.fn();
+  const items = paragraphs.map((p) => ({
+    text: p.text,
+    style: 'List Paragraph',
+    font: p.font,
+    getTextRanges: (delims: string[], trim: boolean) => {
+      getTextRanges(delims, trim);
+      return { items: (p.words ?? []).map((w) => ({ text: w.text, font: { bold: w.bold, italic: w.italic } })), load: wordsLoad };
+    },
+  }));
+  const context = {
+    document: { body: { paragraphs: { items, load: vi.fn() } } },
+    sync: vi.fn(async () => {}),
+  };
+  return { context, getTextRanges, wordsLoad };
+}
+
+const plainFont: FakeFont = { name: 'Aptos', size: 12, bold: false, italic: false, color: '#000000' };
+
+describe('Word read-back says when formatting is mixed (FOX-7780 Stage 27)', () => {
+  const read = () => mustGet(getWordCommandHandler('read_document'), 'read_document');
+
+  it('a paragraph with one bold word reads bold "mixed" and names the bold word', async () => {
+    const { context } = makeWordFormattingContext([{
+      text: 'Set the budget this week.',
+      font: { ...plainFont, bold: null },
+      words: [
+        { text: 'Set', bold: false, italic: false },
+        { text: 'the', bold: false, italic: false },
+        { text: 'budget', bold: true, italic: false },
+        { text: 'this', bold: false, italic: false },
+        { text: 'week.', bold: false, italic: false },
+      ],
+    }]);
+    mockOfficeApp('Word', context);
+    const result = await read()({ includeFormatting: true });
+    expect(result.success).toBe(true);
+    const p = (result as { data: { paragraphs: Array<{ formatting: Record<string, unknown> }> } }).data.paragraphs[0]!;
+    expect(p.formatting['bold']).toBe('mixed');
+    expect(p.formatting['boldText']).toEqual(['budget']);
+    expect(p.formatting['italic']).toBe(false);
+    expect(p.formatting).not.toHaveProperty('italicText');
+  });
+
+  it('joins adjacent bold or italic words into one stretch', async () => {
+    const { context } = makeWordFormattingContext([{
+      text: 'A very big budget now',
+      font: { ...plainFont, bold: null, italic: null },
+      words: [
+        { text: 'A', bold: false, italic: true },
+        { text: 'very', bold: true, italic: false },
+        { text: 'big', bold: true, italic: false },
+        { text: 'budget', bold: false, italic: false },
+        { text: 'now', bold: true, italic: true },
+      ],
+    }]);
+    mockOfficeApp('Word', context);
+    const result = await read()({ includeFormatting: true });
+    const f = (result as { data: { paragraphs: Array<{ formatting: Record<string, unknown> }> } }).data.paragraphs[0]!.formatting;
+    expect(f['boldText']).toEqual(['very big', 'now']);
+    expect(f['italicText']).toEqual(['A', 'now']);
+  });
+
+  it('reports any other property Word cannot give one value for as "mixed"', async () => {
+    const { context } = makeWordFormattingContext([{ text: 'Two fonts', font: { name: null, size: null, bold: false, italic: false, color: null } }]);
+    mockOfficeApp('Word', context);
+    const result = await read()({ includeFormatting: true });
+    const f = (result as { data: { paragraphs: Array<{ formatting: Record<string, unknown> }> } }).data.paragraphs[0]!.formatting;
+    expect(f).toMatchObject({ fontName: 'mixed', fontSize: 'mixed', color: 'mixed', bold: false, italic: false });
+  });
+
+  it('reads no words for a paragraph whose bold and italic are uniform', async () => {
+    const { context, getTextRanges } = makeWordFormattingContext([{ text: 'Plain', font: plainFont }]);
+    mockOfficeApp('Word', context);
+    await read()({ includeFormatting: true });
+    expect(getTextRanges).not.toHaveBeenCalled();
+    expect(context.sync).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps a partly bold word out of boldText and lists it apart, so a half-applied bold is not confirmed', async () => {
+    const { context } = makeWordFormattingContext([{
+      text: 'Set the budget now',
+      font: { ...plainFont, bold: null },
+      words: [
+        { text: 'Set', bold: false, italic: false },
+        { text: 'budget', bold: null, italic: false },
+        { text: 'now', bold: true, italic: false },
+      ],
+    }]);
+    mockOfficeApp('Word', context);
+    const result = await read()({ includeFormatting: true });
+    const f = (result as { data: { paragraphs: Array<{ formatting: Record<string, unknown> }> } }).data.paragraphs[0]!.formatting;
+    expect(f['boldText']).toEqual(['now']);
+    expect(f['partlyBoldText']).toEqual(['budget']);
+  });
+
+  it('reads the words of several mixed paragraphs in one extra sync, loading text and emphasis', async () => {
+    const mixed = { text: 'x', font: { ...plainFont, bold: null }, words: [{ text: 'x', bold: true, italic: false }] };
+    const { context, wordsLoad } = makeWordFormattingContext([mixed, { text: 'Plain', font: plainFont }, mixed]);
+    mockOfficeApp('Word', context);
+    await read()({ includeFormatting: true });
+    expect(context.sync).toHaveBeenCalledTimes(2);
+    expect(wordsLoad).toHaveBeenCalledTimes(2);
+    expect(wordsLoad).toHaveBeenCalledWith('text,font/bold,font/italic');
+  });
+
+  it('says "unavailable" and reads no words where Word lacks WordApi 1.3', async () => {
+    const { context, getTextRanges } = makeWordFormattingContext([{ text: 'x', font: { ...plainFont, italic: null } }]);
+    mockOfficeApp('Word', context);
+    g.Office = { context: { requirements: { isSetSupported: vi.fn(() => false) } } };
+    const result = await read()({ includeFormatting: true });
+    const f = (result as { data: { paragraphs: Array<{ formatting: Record<string, unknown> }> } }).data.paragraphs[0]!.formatting;
+    expect(f).toMatchObject({ italic: 'mixed', wordDetail: 'unavailable' });
+    expect(f).not.toHaveProperty('italicText');
+    expect(getTextRanges).not.toHaveBeenCalled();
+  });
+
+  it('reads words for at most 50 mixed paragraphs and marks the rest "skipped"', async () => {
+    const mixed = { text: 'x', font: { ...plainFont, bold: null }, words: [{ text: 'x', bold: true, italic: false }] };
+    const { context, getTextRanges } = makeWordFormattingContext(Array.from({ length: 51 }, () => mixed));
+    mockOfficeApp('Word', context);
+    const result = await read()({ includeFormatting: true });
+    const ps = (result as { data: { paragraphs: Array<{ formatting: Record<string, unknown> }> } }).data.paragraphs;
+    expect(getTextRanges).toHaveBeenCalledTimes(50);
+    expect(ps[49]!.formatting['boldText']).toEqual(['x']);
+    expect(ps[50]!.formatting).toMatchObject({ bold: 'mixed', wordDetail: 'skipped' });
+  });
+});
