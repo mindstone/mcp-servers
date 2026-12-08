@@ -24,6 +24,7 @@ import {
 } from '../helpers.js';
 import { notConnectedJson } from './auth.js';
 import { wrapUntrusted } from '../untrusted-content.js';
+import { runWithToolCallSignal } from '../rateLimitHold.js';
 
 const RESPONSE_FORMAT_ENUM = z.enum(['concise', 'detailed']).optional();
 
@@ -790,98 +791,99 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
         openWorldHint: true,
       },
     },
-    async (args): Promise<CallToolResult> => {
-      const target = typeof args.target === 'string' ? args.target.trim() : '';
-      const text = typeof args.text === 'string' ? args.text : '';
-      if (target.length === 0 || text.trim().length === 0) {
-        throw new McpError(
-          ErrorCode.InvalidParams,
-          'compose_slack_message requires a non-empty "target" (channel or person) and "text". Provide both so the editable draft has content for the user to review.',
-        );
-      }
+    // Under the call context, so a cancelled draft stops waiting on a held lookup.
+    async (args, extra): Promise<CallToolResult> => runWithToolCallSignal(extra.signal, async () => {
+        const target = typeof args.target === 'string' ? args.target.trim() : '';
+        const text = typeof args.text === 'string' ? args.text : '';
+        if (target.length === 0 || text.trim().length === 0) {
+          throw new McpError(
+            ErrorCode.InvalidParams,
+            'compose_slack_message requires a non-empty "target" (channel or person) and "text". Provide both so the editable draft has content for the user to review.',
+          );
+        }
 
-      // A DM draft is bound to a person through the same resolver the send
-      // uses (and the same client), so it is refused here, before the user
-      // writes anything, if it could not be sent. The person's name is only a
-      // label the form shows; the form sends their user ID.
-      let people: DmRecipient[] | undefined;
-      if (isPersonTarget(target) || target.startsWith('D')) {
-        const refused = (refusal: string): CallToolResult => ({
-          content: [{ type: 'text', text: refusal }],
-          isError: true,
-        });
-        try {
-          const userClient = await getSlackUserClient();
-          if (!userClient) {
+        // A DM draft is bound to a person through the same resolver the send
+        // uses (and the same client), so it is refused here, before the user
+        // writes anything, if it could not be sent. The person's name is only a
+        // label the form shows; the form sends their user ID.
+        let people: DmRecipient[] | undefined;
+        if (isPersonTarget(target) || target.startsWith('D')) {
+          const refused = (refusal: string): CallToolResult => ({
+            content: [{ type: 'text', text: refusal }],
+            isError: true,
+          });
+          try {
+            const userClient = await getSlackUserClient();
+            if (!userClient) {
+              return refused(
+                errorJson({
+                  error: 'Sending messages requires user authorization.',
+                  action_required: 'Reconnect Slack via authenticate_slack_workspace to grant chat:write.',
+                  next_step: 'authenticate_slack_workspace',
+                }),
+              );
+            }
+            const resolution = await resolveSendTarget(userClient, target);
+            if (!resolution.ok) return refused(resolution.refusal);
+            people = resolution.people ?? (resolution.person ? [resolution.person] : undefined);
+          } catch (err) {
+            const message = err instanceof Error ? err.message : String(err);
             return refused(
               errorJson({
-                error: 'Sending messages requires user authorization.',
-                action_required: 'Reconnect Slack via authenticate_slack_workspace to grant chat:write.',
-                next_step: 'authenticate_slack_workspace',
+                error: `Could not check who this message is for: ${sanitizeErrorMessage(message)}`,
+                action_required: 'Try again, or use lookup_user_by_email to confirm the person first.',
+                next_step: 'lookup_user_by_email',
               }),
             );
           }
-          const resolution = await resolveSendTarget(userClient, target);
-          if (!resolution.ok) return refused(resolution.refusal);
-          people = resolution.people ?? (resolution.person ? [resolution.person] : undefined);
-        } catch (err) {
-          const message = err instanceof Error ? err.message : String(err);
-          return refused(
-            errorJson({
-              error: `Could not check who this message is for: ${sanitizeErrorMessage(message)}`,
-              action_required: 'Try again, or use lookup_user_by_email to confirm the person first.',
-              next_step: 'lookup_user_by_email',
-            }),
-          );
         }
-      }
 
-      // The name comes from the person's Slack profile, and every carrier of
-      // this result reaches the model, so it stays enveloped everywhere; the
-      // form strips the envelope when it renders the name. The summary and the
-      // fallback name the person by user ID instead of carrying the name.
-      const recipientIds = people?.map((p) => p.user_id).join(',');
-      const recipientLabel = people
-        ? wrapUntrusted(people.map((p) => p.real_name || p.display_name).join(', '), SLACK_USER_PROFILE_SOURCE)
-        : undefined;
-      const structuredContent = people
-        ? { target: recipientIds, text, recipient_label: recipientLabel }
-        : { target, text };
-      const modelVisibleTarget = people ? `${recipientLabel ?? recipientIds} (${recipientIds})` : target;
+        // The name comes from the person's Slack profile, and every carrier of
+        // this result reaches the model, so it stays enveloped everywhere; the
+        // form strips the envelope when it renders the name. The summary and the
+        // fallback name the person by user ID instead of carrying the name.
+        const recipientIds = people?.map((p) => p.user_id).join(',');
+        const recipientLabel = people
+          ? wrapUntrusted(people.map((p) => p.real_name || p.display_name).join(', '), SLACK_USER_PROFILE_SOURCE)
+          : undefined;
+        const structuredContent = people
+          ? { target: recipientIds, text, recipient_label: recipientLabel }
+          : { target, text };
+        const modelVisibleTarget = people ? `${recipientLabel ?? recipientIds} (${recipientIds})` : target;
 
-      const shownTarget = people
-        ? `the ${people.length > 1 ? 'group DM' : 'direct message'} with ${recipientIds}`
-        : target;
-      const viewSummaryTarget = truncateText(sanitizeViewSummaryPart(shownTarget), 120);
-      const viewSummary = truncateText(`Slack message draft to ${viewSummaryTarget || '(no target)'}.`, 280);
-      const fallbackTarget = truncateText(shownTarget, 256);
-      const fallbackText = truncateText(text, 5_000);
+        const shownTarget = people
+          ? `the ${people.length > 1 ? 'group DM' : 'direct message'} with ${recipientIds}`
+          : target;
+        const viewSummaryTarget = truncateText(sanitizeViewSummaryPart(shownTarget), 120);
+        const viewSummary = truncateText(`Slack message draft to ${viewSummaryTarget || '(no target)'}.`, 280);
+        const fallbackTarget = truncateText(shownTarget, 256);
+        const fallbackText = truncateText(text, 5_000);
 
-      return {
-        content: [
-          {
-            type: 'text',
-            text: `Drafting a Slack message to ${modelVisibleTarget}\n\n${JSON.stringify(structuredContent)}\n\n[View: ${COMPOSE_MESSAGE_RESOURCE_URI}]`,
-          },
-        ],
-        _meta: {
-          ui: {
-            resourceUri: COMPOSE_MESSAGE_RESOURCE_URI,
-            presentation: 'primary',
-            viewSummary,
-            viewRoleLabel: 'Slack message',
-            send: buildComposeSend(structuredContent),
-            structuredFallback: {
-              kind: 'plain',
-              payload: {
-                markdown: `Message to ${fallbackTarget}:\n\n${fallbackText}`,
+        return {
+          content: [
+            {
+              type: 'text',
+              text: `Drafting a Slack message to ${modelVisibleTarget}\n\n${JSON.stringify(structuredContent)}\n\n[View: ${COMPOSE_MESSAGE_RESOURCE_URI}]`,
+            },
+          ],
+          _meta: {
+            ui: {
+              resourceUri: COMPOSE_MESSAGE_RESOURCE_URI,
+              presentation: 'primary',
+              viewSummary,
+              viewRoleLabel: 'Slack message',
+              send: buildComposeSend(structuredContent),
+              structuredFallback: {
+                kind: 'plain',
+                payload: {
+                  markdown: `Message to ${fallbackTarget}:\n\n${fallbackText}`,
+                },
               },
             },
           },
-        },
-        structuredContent,
-      };
-    },
+          structuredContent,
+        };
+    }),
   );
 
   // ---------------------------------------------------------------------

@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import { ConnectorError, REQUEST_TIMEOUT_MS, SLACK_RETRY_CONFIG, type SlackWorkspace } from './types.js';
 import { SlackTokenProvider } from './tokenProvider.js';
 import { readRegularFileNoFollow, UnsafeTokenFileError } from './safeTokenFileRead.js';
-import { holdMethod, mayWaitForRateLimit, waitForMethod } from './rateLimitHold.js';
+import { holdMethod, isReadMethod, mayWaitForRateLimit, waitForMethod } from './rateLimitHold.js';
 import {
   AUTH_REQUIRED_CODES,
   isMissingScopeError,
@@ -162,12 +162,15 @@ const clientOpts: WebClientOptions = testFetchAdapter
 
 /**
  * A WebClient that follows Slack's advice on HTTP 429: it holds the method for
- * the Retry-After seconds, waits that out, and sends the call once more.
- * Every call to a held method waits for the hold first, so calls made in
- * parallel do not keep using a method Slack asked us to rest. A second
- * refusal reaches the tool as `rate_limited`, and the method stays held.
- * Best-effort calls (`withoutRateLimitWait`) neither wait nor retry.
- * Every Slack method goes through `apiCall`, including pagination.
+ * the Retry-After seconds and, for a method that only reads, waits that out
+ * and sends the call once more. A refused write reaches the tool as
+ * `rate_limited` at once (see `isReadMethod`). Every new call to a held method
+ * waits for the hold first, so calls made in parallel do not keep using a
+ * method Slack asked us to rest; retries already inside the library's own
+ * backoff are not held. A second refusal reaches the tool as `rate_limited`,
+ * and the method stays held. Best-effort calls (`withoutRateLimitWait`)
+ * neither wait nor retry. Every Slack Web API method goes through `apiCall`,
+ * including pagination.
  */
 class RateLimitAwareWebClient extends WebClient {
   override async apiCall(method: string, options?: Record<string, unknown>) {
@@ -175,7 +178,7 @@ class RateLimitAwareWebClient extends WebClient {
     try {
       return await super.apiCall(method, options);
     } catch (error) {
-      if (!holdAfterRateLimit(method, error) || !mayWaitForRateLimit()) throw error;
+      if (!holdAfterRateLimit(method, error) || !isReadMethod(method) || !mayWaitForRateLimit()) throw error;
     }
     await waitForMethod(method);
     try {

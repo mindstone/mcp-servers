@@ -34,6 +34,19 @@ export function withoutRateLimitWait<T>(fn: () => Promise<T>): Promise<T> {
   return callContext.run({ ...callContext.getStore(), wait: false }, fn);
 }
 
+/**
+ * Slack methods that only read: the connector sends these again after a hold.
+ * A write refused with 429 is never sent again by the connector, because an
+ * earlier attempt the library retried after a timeout may already have reached
+ * Slack; the hold still applies to the AI's next call.
+ */
+const READ_METHOD = /^(?:assistant\.)?search\.|\.(?:list|history|replies|info|lookupByEmail|test)$/;
+
+/** True when `method` only reads, so sending it again after a hold changes nothing. */
+export function isReadMethod(method: string): boolean {
+  return READ_METHOD.test(method);
+}
+
 /** True when the current Slack call may wait out a rate limit. */
 export function mayWaitForRateLimit(): boolean {
   return callContext.getStore()?.wait ?? true;

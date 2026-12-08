@@ -2,10 +2,11 @@
  * Rate limits are waited out once, as Slack asks; transient failures end
  * quickly and say why.
  *
- * After an HTTP 429 the connector holds that method for Slack's Retry-After,
- * waits it out and tries once more; a second refusal comes back as a
- * structured `rate_limited` answer carrying the retry-after seconds. Other
- * calls to a held method wait for the hold rather than reach Slack early.
+ * After an HTTP 429 the connector holds that method for Slack's Retry-After;
+ * for a read it waits that out and tries once more, and a refused write is
+ * never sent again. A second refusal comes back as a structured
+ * `rate_limited` answer carrying the retry-after seconds. Other calls to a
+ * held method wait for the hold rather than reach Slack early.
  * Repeated server errors give up after the capped retry policy.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
@@ -127,6 +128,66 @@ describe('Slack calls wait out a rate limit once and end quickly on repeated fai
     expect(hitAt).toHaveLength(3);
     for (const later of hitAt.slice(1)) expect(later - hitAt[0]).toBeGreaterThanOrEqual(990);
     for (const r of results) expect((r.json as Record<string, unknown>).ok).toBe(true);
+  }, 10_000);
+
+  it('never sends a refused write again, but holds the method for the next call', async () => {
+    const hitAt: number[] = [];
+    mswServer.use(
+      http.post(`${SLACK_API_BASE}/reactions.add`, () => {
+        hitAt.push(Date.now());
+        return hitAt.length === 1 ? rateLimitedResponse(1) : HttpResponse.json({ ok: true });
+      }),
+      ...createSlackHandlers(),
+    );
+    const c = await start();
+    const react = { channel: 'C123TEST', timestamp: '1704067200.000100', name: 'eyes' };
+
+    const startedAt = Date.now();
+    const refused = await c.callTool('add_slack_reaction', react);
+
+    expect(hitAt).toHaveLength(1);
+    expect(Date.now() - startedAt).toBeLessThan(900);
+    const j = refused.json as Record<string, unknown>;
+    expect(j.code).toBe('rate_limited');
+    expect(j.retry_after_seconds).toBe(1);
+
+    const again = await c.callTool('add_slack_reaction', react);
+
+    expect(hitAt).toHaveLength(2);
+    expect(hitAt[1] - hitAt[0]).toBeGreaterThanOrEqual(990);
+    expect((again.json as Record<string, unknown>).ok).toBe(true);
+  }, 10_000);
+
+  it('a cancelled draft stops waiting on a held look-up and goes no further', async () => {
+    let lookups = 0;
+    let opened = 0;
+    mswServer.use(
+      http.post(`${SLACK_API_BASE}/users.info`, () => {
+        lookups++;
+        return rateLimitedResponse(1);
+      }),
+      http.post(`${SLACK_API_BASE}/conversations.open`, () => {
+        opened++;
+        return HttpResponse.json({ ok: true, channel: { id: 'D123TEST' } });
+      }),
+      ...createSlackHandlers(),
+    );
+    const c = await start();
+    const controller = new AbortController();
+
+    const draft = c.client.callTool(
+      { name: 'compose_slack_message', arguments: { target: 'U777', text: 'Draft' } },
+      undefined,
+      { signal: controller.signal },
+    );
+    await vi.waitFor(() => expect(lookups).toBe(1));
+    controller.abort();
+    await expect(draft).rejects.toThrow();
+
+    // Past the 1 s hold: an uncancelled wait would have looked the person up again by now.
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(lookups).toBe(1);
+    expect(opened).toBe(0);
   }, 10_000);
 
   it('says rate_limited when looking up a #channel name is rate-limited twice', async () => {
@@ -389,6 +450,13 @@ describe('library rate-limit errors map to the rate_limited answer', () => {
     expect(j.code).toBe('rate_limited');
     expect(j.retry_after_seconds).toBeUndefined();
     expect(String(j.resolution)).not.toContain('holds the call');
+  });
+
+  it('ignores a Retry-After too large to hold for in milliseconds', async () => {
+    const { rateLimitRetryAfterSeconds } = await import('../src/utils.js');
+    const error = { code: 'slack_webapi_rate_limited_error', retryAfter: Number.MAX_VALUE };
+    expect(rateLimitRetryAfterSeconds(error)).toBeUndefined();
+    expect(rateLimitRetryAfterSeconds({ ...error, retryAfter: 30 })).toBe(30);
   });
 });
 

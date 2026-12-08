@@ -510,13 +510,14 @@ export function rateLimitRetryAfterSeconds(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined;
   const e = error as Record<string, unknown>;
   const data = e.data as Record<string, unknown> | undefined;
-  if (isPositiveFinite(e.retryAfter)) return e.retryAfter;
-  if (isPositiveFinite(data?.retry_after)) return data.retry_after;
+  if (isHoldableDelay(e.retryAfter)) return e.retryAfter;
+  if (isHoldableDelay(data?.retry_after)) return data.retry_after;
   return undefined;
 }
 
-function isPositiveFinite(value: unknown): value is number {
-  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+/** Positive, and still finite once turned into milliseconds, so a hold made from it ends. */
+function isHoldableDelay(value: unknown): value is number {
+  return typeof value === 'number' && value > 0 && Number.isFinite(value * 1000);
 }
 
 /**
