@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+
+- Rate limits: after an HTTP 429 the connector holds that Slack method for Slack's Retry-After, waits it out and tries once more, instead of answering `rate_limited` at once. Other calls to a held method wait for the hold; a cancelled tool call stops waiting. A second refusal still answers `rate_limited`, and its guidance now says to call again without pausing. Author-name look-ups never wait.
+
 ## [0.3.12] - 2026-12-05
 
 ### Changed

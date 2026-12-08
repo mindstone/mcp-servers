@@ -6,6 +6,7 @@ import {
   REQUEST_TIMEOUT_MS,
   TOKEN_EXPIRED_REFRESH_DISABLED,
 } from './types.js';
+import { runWithToolCallSignal } from './rateLimitHold.js';
 
 /**
  * Error codes that should be routed to the structured `auth_required`
@@ -110,7 +111,8 @@ export function withErrorHandling<T>(
 ): ToolHandler<T> {
   return async (args, extra) => {
     try {
-      const result = await fn(args, extra);
+      const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+      const result = await runWithToolCallSignal(signal, () => fn(args, extra));
       return { content: [{ type: 'text', text: result }] };
     } catch (error) {
       const tokenRole = (error && typeof error === 'object' ? errorTokenRoles.get(error) : undefined)
@@ -424,10 +426,9 @@ function extractSlackErrorCode(error: unknown): SlackErrorInfo | null {
 
   if (isRateLimitError(error)) {
     const retryAfter = rateLimitRetryAfterSeconds(error);
-    const wait = retryAfter ? `${retryAfter} seconds` : 'a moment';
     return {
       code: 'rate_limited',
-      resolution: `Slack rate-limited the request. Wait ${wait} and retry.`,
+      resolution: rateLimitResolution(retryAfter),
       next_step: 'retry_after_delay',
       retry_after_seconds: retryAfter,
     };
@@ -509,9 +510,25 @@ export function rateLimitRetryAfterSeconds(error: unknown): number | undefined {
   if (!error || typeof error !== 'object') return undefined;
   const e = error as Record<string, unknown>;
   const data = e.data as Record<string, unknown> | undefined;
-  if (typeof e.retryAfter === 'number' && e.retryAfter > 0) return e.retryAfter;
-  if (typeof data?.retry_after === 'number' && data.retry_after > 0) return data.retry_after;
+  if (isPositiveFinite(e.retryAfter)) return e.retryAfter;
+  if (isPositiveFinite(data?.retry_after)) return data.retry_after;
   return undefined;
+}
+
+function isPositiveFinite(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value) && value > 0;
+}
+
+/**
+ * What a `rate_limited` answer tells the AI. With Slack's Retry-After the
+ * connector holds the method, so calling again at once is right; a shell
+ * sleep would only add a model round. Without one there is no hold to lean on.
+ */
+export function rateLimitResolution(retryAfterSeconds: number | undefined): string {
+  if (retryAfterSeconds === undefined) return 'Slack rate-limited the request. Wait a moment and retry.';
+  return `Slack is rate-limiting this kind of request and asked for ${retryAfterSeconds} seconds. ` +
+    'You can call again straight away: the connector holds the call until Slack allows it, so do not pause or sleep first. ' +
+    'Fewer Slack calls in parallel helps.';
 }
 
 /**

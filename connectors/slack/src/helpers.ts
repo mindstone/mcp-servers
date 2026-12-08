@@ -8,6 +8,7 @@ import type { WebClient } from '@slack/web-api';
 import { z } from 'zod';
 import { getSlackReaderClient, getSlackUserClient, getTokenProvider, runSlackRead } from './client.js';
 import { ConnectorError, type DmRecipient } from './types.js';
+import { withoutRateLimitWait } from './rateLimitHold.js';
 import {
   AUTH_REQUIRED_CODES,
   errorJson,
@@ -15,6 +16,7 @@ import {
   isRateLimitError,
   isTokenExpiredError,
   rateLimitRetryAfterSeconds,
+  rateLimitResolution,
   sanitizeErrorMessage,
 } from './utils.js';
 import { wrapUntrusted } from './untrusted-content.js';
@@ -200,7 +202,9 @@ export async function resolveUserIdsToCache(userIds: string[]): Promise<UserName
 
   const lookupPromise = (async (): Promise<UserNamesNote> => {
     try {
-      const resolved = await runSlackRead(async (client) => {
+      // Names are a best-effort extra: a rate limit ends the look-ups at
+      // once rather than holding up the messages already fetched.
+      const resolved = await withoutRateLimitWait(() => runSlackRead(async (client) => {
         const users = new Map<string, CachedUser>();
         let upstreamFailure: { error: unknown } | undefined;
         const CONCURRENCY = 5;
@@ -233,7 +237,7 @@ export async function resolveUserIdsToCache(userIds: string[]): Promise<UserName
           }
         }
         return { users, upstreamFailure };
-      });
+      }));
       for (const [id, user] of resolved?.users ?? []) userCache.set(id, user);
       return userNamesNote(resolved?.upstreamFailure);
     } catch (error) {
@@ -357,11 +361,10 @@ export async function resolveChannelId(channelInput: string): Promise<string> {
     }
     if (isRateLimitError(error)) {
       const retryAfter = rateLimitRetryAfterSeconds(error);
-      const wait = retryAfter ? `in ${retryAfter} seconds` : 'in a moment';
       throw new ConnectorError(
         `Rate limited while searching for channel.`,
         'rate_limited',
-        `Try again ${wait}, or use channel ID directly.`,
+        `${rateLimitResolution(retryAfter)} A channel ID (e.g. C1234567890) needs no lookup.`,
         retryAfter ? { retry_after_seconds: retryAfter } : undefined,
       );
     }

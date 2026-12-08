@@ -1,10 +1,12 @@
 /**
- * Rate limits and transient failures end quickly and say why.
+ * Rate limits are waited out once, as Slack asks; transient failures end
+ * quickly and say why.
  *
- * A Slack call must not sit silently through Slack's Retry-After or an
- * uncapped backoff: an HTTP 429 comes back at once as a structured
- * `rate_limited` answer carrying the retry-after seconds, and repeated
- * server errors give up after the capped retry policy.
+ * After an HTTP 429 the connector holds that method for Slack's Retry-After,
+ * waits it out and tries once more; a second refusal comes back as a
+ * structured `rate_limited` answer carrying the retry-after seconds. Other
+ * calls to a held method wait for the hold rather than reach Slack early.
+ * Repeated server errors give up after the capped retry policy.
  */
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
@@ -23,14 +25,17 @@ const CLIENT_ENV = {
   SLACK_TEAM_ID: 'T123',
 };
 
-function rateLimitedResponse() {
+function rateLimitedResponse(retryAfterSeconds = 1) {
   return HttpResponse.json(
     { ok: false, error: 'ratelimited' },
-    { status: 429, headers: { 'Retry-After': '60' } },
+    { status: 429, headers: { 'Retry-After': String(retryAfterSeconds) } },
   );
 }
 
-describe('Slack calls end quickly on rate limits and repeated failures', () => {
+const historyOk = () =>
+  HttpResponse.json({ ok: true, messages: [{ type: 'message', user: 'U123', text: 'hi', ts: '1704067200.000100' }], has_more: false });
+
+describe('Slack calls wait out a rate limit once and end quickly on repeated failures', () => {
   let client: McpTestClient | undefined;
   let cfg: SlackTestConfig | undefined;
 
@@ -57,12 +62,31 @@ describe('Slack calls end quickly on rate limits and repeated failures', () => {
     vi.resetModules();
   });
 
-  it('answers an HTTP 429 at once with rate_limited and the retry-after seconds', async () => {
+  it('waits out Slack\'s Retry-After once and returns the result', async () => {
+    const hitAt: number[] = [];
+    mswServer.use(
+      http.post(`${SLACK_API_BASE}/conversations.history`, () => {
+        hitAt.push(Date.now());
+        return hitAt.length === 1 ? rateLimitedResponse(1) : historyOk();
+      }),
+      ...createSlackHandlers(),
+    );
+    const c = await start();
+
+    const result = await c.callTool('get_slack_channel_history', { channel: 'C123TEST' });
+
+    expect(hitAt).toHaveLength(2);
+    expect(hitAt[1] - hitAt[0]).toBeGreaterThanOrEqual(990);
+    expect(result.isError).not.toBe(true);
+    expect((result.json as Record<string, unknown>).ok).toBe(true);
+  }, 10_000);
+
+  it('answers rate_limited with the retry-after seconds when Slack refuses again', async () => {
     let hits = 0;
     mswServer.use(
       http.post(`${SLACK_API_BASE}/conversations.history`, () => {
         hits++;
-        return rateLimitedResponse();
+        return rateLimitedResponse(1);
       }),
       ...createSlackHandlers(),
     );
@@ -72,39 +96,60 @@ describe('Slack calls end quickly on rate limits and repeated failures', () => {
     const result = await c.callTool('get_slack_channel_history', { channel: 'C123TEST' });
     const elapsed = Date.now() - startedAt;
 
-    expect(elapsed).toBeLessThan(2_000);
-    expect(hits).toBe(1);
+    expect(hits).toBe(2);
+    expect(elapsed).toBeLessThan(4_000);
     expect(result.isError).toBe(true);
     const j = result.json as Record<string, unknown>;
     expect(j.ok).toBe(false);
     expect(j.code).toBe('rate_limited');
     expect(j.next_step).toBe('retry_after_delay');
-    expect(j.retry_after_seconds).toBe(60);
-    expect(String(j.resolution)).toContain('60 seconds');
+    expect(j.retry_after_seconds).toBe(1);
+    expect(String(j.resolution)).toContain('do not pause or sleep');
   }, 10_000);
 
-  it('says rate_limited when looking up a #channel name is rate-limited', async () => {
-    let hits = 0;
+  it('holds other calls to a rate-limited method until Slack\'s Retry-After has passed', async () => {
+    const hitAt: number[] = [];
     mswServer.use(
-      http.post(`${SLACK_API_BASE}/conversations.list`, () => {
-        hits++;
-        return rateLimitedResponse();
+      http.post(`${SLACK_API_BASE}/conversations.history`, () => {
+        hitAt.push(Date.now());
+        return hitAt.length === 1 ? rateLimitedResponse(1) : historyOk();
       }),
       ...createSlackHandlers(),
     );
     const c = await start();
 
-    const startedAt = Date.now();
-    const result = await c.callTool('get_slack_channel_history', { channel: '#general' });
-    const elapsed = Date.now() - startedAt;
+    const first = c.callTool('get_slack_channel_history', { channel: 'C123TEST' });
+    await vi.waitFor(() => expect(hitAt).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const second = c.callTool('get_slack_channel_history', { channel: 'C123TEST' });
+    const results = await Promise.all([first, second]);
 
-    expect(elapsed).toBeLessThan(2_000);
-    expect(hits).toBe(1);
+    expect(hitAt).toHaveLength(3);
+    for (const later of hitAt.slice(1)) expect(later - hitAt[0]).toBeGreaterThanOrEqual(990);
+    for (const r of results) expect((r.json as Record<string, unknown>).ok).toBe(true);
+  }, 10_000);
+
+  it('says rate_limited when looking up a #channel name is rate-limited twice', async () => {
+    let hits = 0;
+    mswServer.use(
+      http.post(`${SLACK_API_BASE}/conversations.list`, () => {
+        hits++;
+        return rateLimitedResponse(1);
+      }),
+      ...createSlackHandlers(),
+    );
+    const c = await start();
+
+    const result = await c.callTool('get_slack_channel_history', { channel: '#general' });
+
+    expect(hits).toBe(2);
     const j = result.json as Record<string, unknown>;
     expect(j.ok).toBe(false);
     expect(j.code).toBe('rate_limited');
     expect(j.next_step).toBe('retry_after_delay');
-    expect(j.retry_after_seconds).toBe(60);
+    expect(j.retry_after_seconds).toBe(1);
+    expect(String(j.resolution)).toContain('do not pause or sleep');
+    expect(String(j.resolution)).toContain('channel ID');
   }, 10_000);
 
   it('gives up on repeated server errors after the default capped retries', async () => {
@@ -166,6 +211,30 @@ describe('Slack calls end quickly on rate limits and repeated failures', () => {
     expect(userInfoHits).toBeLessThanOrEqual(5);
     expect(String(j.user_names_note)).toContain('rate-limit');
     expect(j.user_names_retry_after_seconds).toBe(30);
+  }, 10_000);
+
+  it('does not hold up the messages for names while users.info is held', async () => {
+    let userInfoHits = 0;
+    mswServer.use(
+      historyWithManyAuthors(),
+      http.post(`${SLACK_API_BASE}/users.info`, () => {
+        userInfoHits++;
+        return rateLimitedResponse(30);
+      }),
+      ...createSlackHandlers(),
+    );
+    const c = await start();
+    await c.callTool('get_slack_channel_history', { channel: 'C123TEST' });
+    const hitsAfterFirst = userInfoHits;
+
+    const startedAt = Date.now();
+    const result = await c.callTool('get_slack_channel_history', { channel: 'C123TEST' });
+
+    expect(Date.now() - startedAt).toBeLessThan(2_000);
+    expect(userInfoHits).toBe(hitsAfterFirst);
+    const j = result.json as Record<string, unknown>;
+    expect(j.ok).toBe(true);
+    expect(j.user_names_retry_after_seconds).toBeGreaterThanOrEqual(28);
   }, 10_000);
 
   it('stops name look-ups after a server failure and still returns the messages', async () => {
@@ -308,5 +377,57 @@ describe('library rate-limit errors map to the rate_limited answer', () => {
     expect(j.next_step).toBe('retry_after_delay');
     expect(j.retry_after_seconds).toBe(30);
     expect(String(j.resolution)).toContain('30 seconds');
+  });
+
+  it('does not promise a hold when Slack gave no Retry-After', async () => {
+    const { withErrorHandling } = await import('../src/utils.js');
+    const handler = withErrorHandling(async () => {
+      throw Object.assign(new Error('ratelimited'), { data: { ok: false, error: 'ratelimited' } });
+    });
+    const result = (await handler({} as never, {} as never)) as { content: Array<{ text: string }> };
+    const j = JSON.parse(result.content[0].text) as Record<string, unknown>;
+    expect(j.code).toBe('rate_limited');
+    expect(j.retry_after_seconds).toBeUndefined();
+    expect(String(j.resolution)).not.toContain('holds the call');
+  });
+});
+
+describe('rate-limit holds', () => {
+  afterEach(() => {
+    vi.resetModules();
+  });
+
+  it('stops waiting when the tool call is cancelled', async () => {
+    const { holdMethod, runWithToolCallSignal, waitForMethod } = await import('../src/rateLimitHold.js');
+    holdMethod('search.messages', 30);
+    const controller = new AbortController();
+    const waiting = runWithToolCallSignal(controller.signal, () => waitForMethod('search.messages'));
+    setTimeout(() => controller.abort(), 50);
+
+    const startedAt = Date.now();
+    await expect(waiting).rejects.toMatchObject({ name: 'AbortError' });
+    expect(Date.now() - startedAt).toBeLessThan(1_000);
+  });
+
+  it('refuses a held method at once for best-effort calls, with the seconds left', async () => {
+    const { holdMethod, waitForMethod, withoutRateLimitWait } = await import('../src/rateLimitHold.js');
+    const { isRateLimitError, rateLimitRetryAfterSeconds } = await import('../src/utils.js');
+    holdMethod('users.info', 30);
+
+    const error = await withoutRateLimitWait(() => waitForMethod('users.info')).catch((e: unknown) => e);
+
+    expect(isRateLimitError(error)).toBe(true);
+    expect(rateLimitRetryAfterSeconds(error)).toBe(30);
+  });
+
+  it('keeps the longer of two holds', async () => {
+    const { holdMethod, waitForMethod, withoutRateLimitWait } = await import('../src/rateLimitHold.js');
+    const { rateLimitRetryAfterSeconds } = await import('../src/utils.js');
+    holdMethod('conversations.history', 30);
+    holdMethod('conversations.history', 5);
+
+    const error = await withoutRateLimitWait(() => waitForMethod('conversations.history')).catch((e: unknown) => e);
+
+    expect(rateLimitRetryAfterSeconds(error)).toBe(30);
   });
 });

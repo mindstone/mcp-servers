@@ -14,7 +14,16 @@ import * as path from 'node:path';
 import { ConnectorError, REQUEST_TIMEOUT_MS, SLACK_RETRY_CONFIG, type SlackWorkspace } from './types.js';
 import { SlackTokenProvider } from './tokenProvider.js';
 import { readRegularFileNoFollow, UnsafeTokenFileError } from './safeTokenFileRead.js';
-import { AUTH_REQUIRED_CODES, isMissingScopeError, isTokenExpiredError, sanitizeErrorMessage, setSlackErrorTokenRole } from './utils.js';
+import { holdMethod, mayWaitForRateLimit, waitForMethod } from './rateLimitHold.js';
+import {
+  AUTH_REQUIRED_CODES,
+  isMissingScopeError,
+  isRateLimitError,
+  isTokenExpiredError,
+  rateLimitRetryAfterSeconds,
+  sanitizeErrorMessage,
+  setSlackErrorTokenRole,
+} from './utils.js';
 
 const SLACK_CONFIG_PATH = process.env.SLACK_CONFIG_PATH;
 const SLACK_TEAM_ID = process.env.SLACK_TEAM_ID;
@@ -135,9 +144,10 @@ const testFetchAdapter: ((config: any) => Promise<any>) | undefined =
  * its request `timeout` and aborts on expiry.
  *
  * `rejectRateLimitedCalls` makes an HTTP 429 fail at once with Slack's
- * retry-after seconds instead of the library sleeping through Retry-After and
- * retrying silently; the tool answer tells the caller how long to wait.
- * `retryConfig` is the explicit capped policy in `SLACK_RETRY_CONFIG`.
+ * retry-after seconds instead of the library pausing every method and
+ * retrying up to `retryConfig` times; `RateLimitAwareWebClient` then waits
+ * out that one method, once. `retryConfig` is the explicit capped policy in
+ * `SLACK_RETRY_CONFIG`.
  */
 const baseClientOpts: WebClientOptions = {
   timeout: REQUEST_TIMEOUT_MS,
@@ -149,6 +159,41 @@ const clientOpts: WebClientOptions = testFetchAdapter
   ? // eslint-disable-next-line @typescript-eslint/no-explicit-any
     ({ ...baseClientOpts, adapter: testFetchAdapter } as any)
   : baseClientOpts;
+
+/**
+ * A WebClient that follows Slack's advice on HTTP 429: it holds the method for
+ * the Retry-After seconds, waits that out, and sends the call once more.
+ * Every call to a held method waits for the hold first, so calls made in
+ * parallel do not keep using a method Slack asked us to rest. A second
+ * refusal reaches the tool as `rate_limited`, and the method stays held.
+ * Best-effort calls (`withoutRateLimitWait`) neither wait nor retry.
+ * Every Slack method goes through `apiCall`, including pagination.
+ */
+class RateLimitAwareWebClient extends WebClient {
+  override async apiCall(method: string, options?: Record<string, unknown>) {
+    await waitForMethod(method);
+    try {
+      return await super.apiCall(method, options);
+    } catch (error) {
+      if (!holdAfterRateLimit(method, error) || !mayWaitForRateLimit()) throw error;
+    }
+    await waitForMethod(method);
+    try {
+      return await super.apiCall(method, options);
+    } catch (error) {
+      holdAfterRateLimit(method, error);
+      throw error;
+    }
+  }
+}
+
+/** Holds `method` when `error` is a rate limit carrying Slack's Retry-After; says whether it did. */
+function holdAfterRateLimit(method: string, error: unknown): boolean {
+  const retryAfter = isRateLimitError(error) ? rateLimitRetryAfterSeconds(error) : undefined;
+  if (retryAfter === undefined) return false;
+  holdMethod(method, retryAfter);
+  return true;
+}
 
 let _botClient: WebClient | null = null;
 let _userClient: WebClient | null = null;
@@ -172,7 +217,7 @@ export async function getSlackClient(): Promise<WebClient | null> {
       const token = await tokenProvider.getBotToken();
       _lastBotTokenError = null;
       if (token !== _lastBotToken) {
-        _botClient = new WebClient(token, clientOpts);
+        _botClient = new RateLimitAwareWebClient(token, clientOpts);
         _lastBotToken = token;
       }
       return _botClient;
@@ -202,7 +247,7 @@ export async function getSlackUserClient(options: { forRead?: boolean } = {}): P
       const token = await tokenProvider.getUserToken({ forRead: options.forRead });
       if (!token) return null;
       if (token !== _lastUserToken) {
-        _userClient = new WebClient(token, clientOpts);
+        _userClient = new RateLimitAwareWebClient(token, clientOpts);
         _lastUserToken = token;
       }
       return _userClient;
