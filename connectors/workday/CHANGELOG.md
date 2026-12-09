@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.3.3] - 2026-12-09
+
+### Changed
+
+- Optional host-coordinated sign-in renewal, so connector processes share one renewal; safer refresh timeouts and retry guidance
+
 ### Changed
 
 - Sign-in refresh requests have a 30-second limit covering the request and its response body, and refuse redirects so credentials stay at the token endpoint.
