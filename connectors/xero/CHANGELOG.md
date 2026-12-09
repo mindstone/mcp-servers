@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-09
+
+### Changed
+
+- Optional host-coordinated sign-in renewal, so connector processes share one renewal; safer refresh timeouts and retry guidance
+
 ### Changed
 
 - Sign-in refresh requests have a 30-second limit covering the request and its response body, and refuse redirects so credentials stay at the token endpoint.
