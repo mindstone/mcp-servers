@@ -247,10 +247,59 @@ it('says every Word paragraph position is 0-based, and target positions say how 
   }
 });
 
+it('says 0-based or 1-based on every number field that picks a place, in every app', () => {
+  // Word counts paragraphs from 0 and PowerPoint counts slides from 1, so a position field that does not
+  // say which lets the AI act one place off. A number that picks no place is listed here by its full path
+  // (a count, a limit, rows to skip, a cell value), or is a size or offset listed with its unit in points;
+  // any other number field, including a new one or one inside anyOf, must name its base.
+  const notAPosition = new Set([
+    'rebel_office_word_read_document.maxParagraphs', 'rebel_office_word_find_text.limit',
+    'rebel_office_word_get_tracked_changes.limit', 'rebel_office_excel_read_range.limit',
+    'rebel_office_excel_read_table.limit', 'rebel_office_excel_read_table.offset',
+    'rebel_office_excel_set_formula.fillDown', 'rebel_office_excel_insert_rows_columns.count',
+    'rebel_office_excel_delete_rows_columns.count', 'rebel_office_powerpoint_get_slides.limit',
+    'rebel_office_excel_write_range.values[][]', 'rebel_office_excel_add_conditional_formatting.rule.values[]',
+    'rebel_office_excel_filter_table.filters[].criteria.value', 'rebel_office_excel_add_data_validation.rule.minimum',
+    'rebel_office_excel_add_data_validation.rule.maximum',
+  ]);
+  const box = (parent: string) => ['left', 'top', 'width', 'height'].map(side => `rebel_office_${parent}.${side}`);
+  const inPoints = new Set([
+    ...box('excel_create_chart.position'), ...box('powerpoint_add_image.position'),
+    ...box('powerpoint_add_shape.position'), ...box('powerpoint_add_text_box.position'),
+    ...box('powerpoint_format_shape.formatting'),
+    'rebel_office_word_insert_image.width', 'rebel_office_word_insert_image.height',
+    'rebel_office_excel_format_range.formatting.fontSize', 'rebel_office_powerpoint_add_text_box.formatting.fontSize',
+    'rebel_office_powerpoint_update_text.formatting.fontSize', 'rebel_office_word_format_text.formatting.fontSize',
+    'rebel_office_powerpoint_add_shape.lineWidth', 'rebel_office_powerpoint_format_shape.formatting.lineWidth',
+  ]);
+  const notInPoints: string[] = [];
+  type Schema = { type?: string; description?: string; properties?: Record<string, Schema>; items?: Schema; anyOf?: Schema[]; oneOf?: Schema[]; allOf?: Schema[] };
+  const positions: { field: string; description: string }[] = [];
+  const exempted = new Set<string>();
+  const walk = (path: string, schema: Schema, inherited: string) => {
+    const description = schema.description ?? inherited;
+    if (schema.type === 'integer' || schema.type === 'number') {
+      if (notAPosition.has(path)) exempted.add(path);
+      else if (inPoints.has(path)) {
+        exempted.add(path);
+        if (!/\bin points\b/.test(description)) notInPoints.push(path);
+      } else positions.push({ field: path, description });
+    }
+    for (const [child, value] of Object.entries(schema.properties ?? {})) walk(`${path}.${child}`, value, '');
+    if (schema.items) walk(`${path}[]`, schema.items, '');
+    for (const option of [...(schema.anyOf ?? []), ...(schema.oneOf ?? []), ...(schema.allOf ?? [])]) walk(path, option, description);
+  };
+  for (const [name, tool] of hooks.registeredTools) walk(name, tool.inputSchema as Schema, '');
+  expect([...notAPosition, ...inPoints].filter(path => !exempted.has(path)), 'listed paths that no longer exist').toEqual([]);
+  expect(notInPoints, 'listed sizes that no longer say "in points"').toEqual([]);
+  expect(positions.length).toBeGreaterThanOrEqual(25);
+  expect(positions.filter(({ description }) => !/\b[01]-based\b/.test(description)).map(({ field }) => field)).toEqual([]);
+});
+
 it('keeps the public tool names and input schemas unchanged', async () => {
   const { createHash } = await import('node:crypto');
   const surface = [...hooks.registeredTools].map(([name, tool]) => ({ name, inputSchema: tool.inputSchema }));
-  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"0571d031f7158071c449e1ba094daccc249d73bb1f00e2b8aee4deb764ebe949"`);
+  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"68870f10125aa96579051cf147f4fe0e8486c0f678fba6af69165a5e43afc70f"`);
 });
 
 it('leaves permission decisions to the host and keeps undo-limited tools destructive', async () => {

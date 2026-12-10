@@ -783,7 +783,8 @@ async function filterTable(params: Record<string, unknown>): Promise<CommandResu
         };
         const operator = f.criteria.operator ?? '';
         if (!Object.prototype.hasOwnProperty.call(operators, operator)) fail('INVALID_ARGUMENT', `Unsupported filter operator "${operator}". Use ${Object.keys(operators).join(', ')}.`);
-        criteria = { filterOn: Excel.FilterOn.custom, criterion1: `${operators[operator]}${f.criteria.value ?? ''}` };
+        if (f.criteria.value === undefined || f.criteria.value === null) fail('INVALID_ARGUMENT', `The condition filter on "${f.column}" needs a value to compare with. To keep only blank cells, give value "".`);
+        criteria = { filterOn: Excel.FilterOn.custom, criterion1: `${operators[operator]}${f.criteria.value}` };
       } else {
         fail('INVALID_ARGUMENT', `Unsupported filter criteria for "${f.column}".`);
       }

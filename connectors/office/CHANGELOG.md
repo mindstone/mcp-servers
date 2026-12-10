@@ -11,6 +11,14 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Fixed
+
+- Word insert_text refuses text that is only line breaks, at every location, instead of reporting success after writing nothing or emptying the selection.
+- Word add_comment and format_text accept a selection that holds only a picture, instead of refusing it as empty.
+- PowerPoint add_shape no longer needs shape formatting support for a plain shape with empty text.
+- Excel filter_table refuses a condition filter with no value, instead of quietly comparing with blank; `equals` with value "" still keeps only blank cells.
+- read_document's formatting description says the word lists cannot show which occurrence of repeated words is formatted.
+
 ## [0.4.8] - 2026-12-08
 
 ### Changed

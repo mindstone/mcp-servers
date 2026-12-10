@@ -103,7 +103,8 @@ is enveloped, including names that look like identifiers and `__proto__`.
 
 Word text inserts add all text and paragraph breaks first, then give heading and
 named styles to the whole paragraph, then add only the requested inline bold or
-italic, preserving the style's formatting.
+italic, preserving the style's formatting. Text that is only line breaks is
+refused with `INVALID_ARGUMENT` before anything in the document changes.
 
 Word `afterParagraph` inserts text or a table immediately after the target
 paragraph, including the last paragraph. An image at `afterParagraph` occupies

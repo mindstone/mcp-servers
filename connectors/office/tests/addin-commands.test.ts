@@ -534,12 +534,65 @@ describe('truthful command results', () => {
 
   it.each(['format_text', 'add_comment', 'apply_style'])('requires selected text for %s', async (action) => {
     const { context, selection } = makeWordParagraphsContext(['p0']);
-    Object.assign(selection, { text: '', load: vi.fn(), font: {}, insertComment: vi.fn() });
+    Object.assign(selection, { text: '', isEmpty: true, load: vi.fn(), font: {}, insertComment: vi.fn() });
     mockOfficeApp('Word', context);
     expect(await mustGet(getWordCommandHandler(action), action)({
       text: 'Comment', style: 'Quote', target: { type: 'selection' }, formatting: { bold: true },
     })).toMatchObject({ success: false, code: 'NO_SELECTION' });
     expect(context.sync).toHaveBeenCalledTimes(1);
+  });
+
+  it.each(['format_text', 'add_comment'])('takes a selection holding only a picture as a selection for %s', async (action) => {
+    // On WordApi 1.3 a selected picture alone has no text but is not empty (late review 261210_040451 stage03 F1).
+    const { context, selection, paragraphs } = makeWordParagraphsContext(['p0']);
+    selection.paragraphs.items = paragraphs;
+    const insertComment = vi.fn(() => ({ id: 'comment-1', load: vi.fn() }));
+    const font: Record<string, unknown> = {};
+    Object.assign(selection, { text: '', isEmpty: false, load: vi.fn(), font, insertComment });
+    mockOfficeApp('Word', context);
+    expect(await mustGet(getWordCommandHandler(action), action)({
+      text: 'Comment', target: { type: 'selection' }, formatting: { bold: true },
+    })).toMatchObject({ success: true });
+    // The write reached the selected range, not just a success flag.
+    if (action === 'add_comment') expect(insertComment).toHaveBeenCalledWith('Comment');
+    else expect(font['bold']).toBe(true);
+  });
+
+  it('adds a plain shape given empty text where shape formatting is not supported', async () => {
+    // The empty text is never written, so it needs no formatting API (late review 261210_040451 stage03 F2).
+    const { context, slide, shape } = makePowerPointContext();
+    const add = vi.fn(() => shape);
+    Object.assign(slide.shapes, { addGeometricShape: add });
+    mockOfficeApp('PowerPoint', context);
+    Object.assign(g.PowerPoint as object, { GeometricShapeType: { rectangle: 'Rectangle' } });
+    g.Office = { context: { requirements: { isSetSupported: vi.fn(() => false) } } };
+    expect(await mustGet(getPowerpointCommandHandler('add_shape'), 'add_shape')({
+      slideIndex: 1, shapeType: 'rectangle', position: { left: 0, top: 0 }, text: '',
+    })).toMatchObject({ success: true });
+    expect(add).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses a condition filter with no value instead of filtering for blanks', async () => {
+    // ">" alone is a comparison with blank in Excel, reported as applied (late review 261210_040451 stage03 F3).
+    const apply = vi.fn();
+    const range = { values: [['Name', 'Count']], load: vi.fn(), getRow: () => range };
+    mockOfficeApp('Excel', { workbook: { worksheets: { getActiveWorksheet: () => ({ getRange: () => range, autoFilter: { apply } }) } }, sync: vi.fn() });
+    Object.assign(g.Excel as object, { FilterOn: { values: 'Values', custom: 'Custom' } });
+    expect(await mustGet(getExcelCommandHandler('filter_table'), 'filter_table')({ range: 'A1:B5', filters: [
+      { column: 'Count', criteria: { type: 'condition', operator: 'greaterThan' } },
+    ] })).toMatchObject({ success: false, code: 'INVALID_ARGUMENT', error: expect.stringContaining('value') });
+    expect(apply).not.toHaveBeenCalled();
+  });
+
+  it('keeps only blank cells for equals with value ""', async () => {
+    const apply = vi.fn();
+    const range = { values: [['Name', 'Count']], load: vi.fn(), getRow: () => range };
+    mockOfficeApp('Excel', { workbook: { worksheets: { getActiveWorksheet: () => ({ getRange: () => range, autoFilter: { apply } }) } }, sync: vi.fn() });
+    Object.assign(g.Excel as object, { FilterOn: { values: 'Values', custom: 'Custom' } });
+    expect(await mustGet(getExcelCommandHandler('filter_table'), 'filter_table')({ range: 'A1:B5', filters: [
+      { column: 'Count', criteria: { type: 'condition', operator: 'equals', value: '' } },
+    ] })).toMatchObject({ success: true });
+    expect(apply).toHaveBeenCalledWith(range, 1, expect.objectContaining({ criterion1: '=' }));
   });
 
   it('rejects a replacement with no matches', async () => {
@@ -1367,6 +1420,21 @@ describe('one Word insert undo step', () => {
     expect(insertedParagraphs().map(p => ({ text: p.runs.map(r => r.text).join(''), style: p.style })))
       .toEqual([{ text: 'Head', style: 'Heading 1' }, { text: 'Body', style: 'Normal' }]);
     expect(batches.filter(batch => batch.length)).toHaveLength(1);
+  });
+
+  it.each(['end', 'start', 'afterParagraph', 'beforeParagraph', 'replaceParagraph', 'replaceSelection', 'cursor'].flatMap(
+    location => ['\n', '\r\n', '\r', '\n\n\r\n'].map(text => [location, text] as const),
+  ))('refuses text of only line breaks at %s (%j) before any sync, so nothing is written or emptied', async (location, text) => {
+    const { context, batches } = makeWordInsertContext();
+    mockOfficeApp('Word', context);
+    Object.assign(g.Word as object, { InsertLocation: { start: 'Start', end: 'End', after: 'After', before: 'Before', replace: 'Replace' } });
+    const run = vi.spyOn(g.Word as { run: (fn: (ctx: unknown) => Promise<unknown>) => Promise<unknown> }, 'run');
+    const result = await mustGet(getWordCommandHandler('insert_text'), 'insert_text')({ text, location, paragraphIndex: 0 });
+    expect(result).toMatchObject({ success: false, code: 'INVALID_ARGUMENT' });
+    expect(result.error).toContain('only line breaks');
+    expect(run).not.toHaveBeenCalled();
+    expect(context.sync).not.toHaveBeenCalled();
+    expect(batches.flat()).toEqual([]);
   });
 
   it.each(['Quote', 'Heading 4'])('leaves plain runs free of direct bold and italic with style %s', async (style) => {

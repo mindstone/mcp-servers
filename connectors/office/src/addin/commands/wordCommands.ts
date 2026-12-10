@@ -306,20 +306,20 @@ interface DeferredInsertFormatting {
  * cursor, wherever it happens to be: on Windows it sat at the start of the heading, and a "replaced"
  * list item was typed into the heading instead (FOX-7780).
  */
-async function selectedRange(context: Word.RequestContext, alternatives: string): Promise<Word.Range> {
+async function selectedRange(context: Word.RequestContext, nothingSelected: string): Promise<Word.Range> {
   const selection = context.document.getSelection();
   // Range.isEmpty is WordApi 1.3; older hosts can only tell from the text (a selected picture alone reads as empty there).
   const canTellEmpty = Office.context.requirements.isSetSupported('WordApi', '1.3');
   selection.load(canTellEmpty ? 'isEmpty' : 'text');
   await context.sync();
   if (canTellEmpty ? selection.isEmpty : !selection.text) {
-    fail('NO_SELECTION', `Nothing is selected in Word, so there is nothing to replace. ${alternatives}`);
+    fail('NO_SELECTION', nothingSelected);
   }
   return selection;
 }
 
-const TEXT_SELECTION_ALTERNATIVES = 'To change what a paragraph says, use location "replaceParagraph" with its paragraphIndex; to add new content, use "afterParagraph" or "end"; to type where the person\'s cursor is, only when they ask for that, use "cursor".';
-const IMAGE_SELECTION_ALTERNATIVES = 'Use location "afterParagraph" with its paragraphIndex, or "end"; to put it where the person\'s cursor is, only when they ask for that, use "cursor".';
+const NOTHING_SELECTED_FOR_TEXT = 'Nothing is selected in Word, so there is nothing to replace. To change what a paragraph says, use location "replaceParagraph" with its paragraphIndex; to add new content, use "afterParagraph" or "end"; to type where the person\'s cursor is, only when they ask for that, use "cursor".';
+const NOTHING_SELECTED_FOR_IMAGE = 'Nothing is selected in Word, so there is nothing to replace. Use location "afterParagraph" with its paragraphIndex, or "end"; to put it where the person\'s cursor is, only when they ask for that, use "cursor".';
 
 /** Defer styles and marks until all text and paragraph breaks have been inserted. */
 function insertMarkdownParagraph(
@@ -364,12 +364,22 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
     };
   }
 
+  // Every location writes one paragraph per line, so text of only line breaks would write nothing
+  // (or, for replaceSelection, empty the selection) and still report success. Refuse it before any sync.
+  const parsedLines = text.split(/\r\n?|\n/).filter((line) => line.length > 0).map(parseMarkdownLine);
+  const [firstLine, ...otherLines] = parsedLines;
+  if (!firstLine) {
+    return {
+      success: false,
+      error: 'The "text" parameter has only line breaks; give the words to insert.',
+      code: 'INVALID_ARGUMENT',
+    };
+  }
+
   const location = typeof params['location'] === 'string' ? params['location'] : 'end';
   const style = typeof params['style'] === 'string' ? params['style'] : undefined;
 
   return executeWordCommand(async (context) => {
-    const lines = (text as string).split(/\r\n?|\n/).filter((line) => line.length > 0);
-    const parsedLines = lines.map(parseMarkdownLine);
     const formatting: DeferredInsertFormatting = { styles: [], runs: [] };
     let target: ReturnType<typeof anchorOf> | undefined;
 
@@ -428,8 +438,6 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
         if (typeof idx !== 'number') {
           fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "replaceParagraph".');
         }
-        const [first, ...rest] = parsedLines;
-        if (!first) fail('INVALID_ARGUMENT', 'The "text" parameter has only line breaks; give the words the paragraph should say.');
         const paragraphs = context.document.body.paragraphs;
         paragraphs.load('items/text');
         await context.sync();
@@ -437,8 +445,8 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
         // The first line replaces the paragraph's text; its mark keeps the style and list numbering.
         let anchor = paragraphAt(paragraphs, idx);
         target = anchorOf(anchor, idx);
-        insertMarkdownParagraph(first, anchor, style, formatting, 'Replace');
-        for (const parsed of rest) {
+        insertMarkdownParagraph(firstLine, anchor, style, formatting, 'Replace');
+        for (const parsed of otherLines) {
           anchor = anchor.insertParagraph('', Word.InsertLocation.after);
           insertMarkdownParagraph(parsed, anchor, style, formatting);
         }
@@ -451,7 +459,7 @@ async function insertText(params: Record<string, unknown>): Promise<CommandResul
         // "replaceSelection" needs a selection, and replaces it.
         let cursor = location === 'cursor'
           ? context.document.getSelection().insertText('', Word.InsertLocation.end)
-          : (await selectedRange(context, TEXT_SELECTION_ALTERNATIVES)).insertText('', Word.InsertLocation.replace);
+          : (await selectedRange(context, NOTHING_SELECTED_FOR_TEXT)).insertText('', Word.InsertLocation.replace);
         for (const [index, parsed] of parsedLines.entries()) {
           if (index > 0) cursor = cursor.insertText('\n', Word.InsertLocation.after);
           cursor = insertMarkdownParagraph(parsed, cursor, style, formatting);
@@ -526,10 +534,7 @@ async function addComment(params: Record<string, unknown>): Promise<CommandResul
 
     switch (targetType) {
       case 'selection':
-        range = context.document.getSelection();
-        range.load('text');
-        await context.sync();
-        if (!range.text) fail('NO_SELECTION', 'Select the text to change first.');
+        range = await selectedRange(context, 'Select the text to change first.');
         break;
 
       case 'paragraph': {
@@ -860,10 +865,7 @@ async function formatText(params: Record<string, unknown>): Promise<CommandResul
 
     switch (target.type) {
       case 'selection':
-        range = context.document.getSelection();
-        range.load('text');
-        await context.sync();
-        if (!range.text) fail('NO_SELECTION', 'Select the text to change first.');
+        range = await selectedRange(context, 'Select the text to change first.');
         break;
 
       case 'paragraphRange': {
@@ -1087,7 +1089,7 @@ async function insertImage(params: Record<string, unknown>): Promise<CommandResu
       // As for text: "cursor" keeps anything selected and puts the picture after it.
       image = location === 'cursor'
         ? context.document.getSelection().insertInlinePictureFromBase64(base64Data, Word.InsertLocation.end)
-        : (await selectedRange(context, IMAGE_SELECTION_ALTERNATIVES)).insertInlinePictureFromBase64(base64Data, Word.InsertLocation.replace);
+        : (await selectedRange(context, NOTHING_SELECTED_FOR_IMAGE)).insertInlinePictureFromBase64(base64Data, Word.InsertLocation.replace);
     } else if (location === 'afterParagraph') {
       if (typeof params['paragraphIndex'] !== 'number') {
         fail('INVALID_ARGUMENT', 'The "paragraphIndex" parameter is required for location "afterParagraph".');

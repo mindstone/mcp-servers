@@ -1325,7 +1325,7 @@ registerTool(TOOL_NAMES.readDocument, {
       "includeFormatting": {
         "type": "boolean",
         "default": false,
-        "description": "Include font/style metadata per paragraph. A property that varies within the paragraph reads \"mixed\" (part of it has the property, part not). When bold or italic is mixed, boldText / italicText list the words wholly bold or italic and partlyBoldText / partlyItalicText the words only partly so; use them to check a **bold** or *italic* write before formatting again. wordDetail \"skipped\" means too many mixed paragraphs were read at once (read fewer); \"unavailable\" means this Word cannot list words."
+        "description": "Include font/style metadata per paragraph. A property that varies within the paragraph reads \"mixed\" (part of it has the property, part not). When bold or italic is mixed, boldText / italicText list the words wholly bold or italic and partlyBoldText / partlyItalicText the words only partly so; use them to check a **bold** or *italic* write before formatting again. The lists name words, not positions: when the same words occur more than once in the paragraph, they cannot show which occurrence is formatted, so do not take them as proof either way. wordDetail \"skipped\" means too many mixed paragraphs were read at once (read fewer); \"unavailable\" means this Word cannot list words."
       },
       "startParagraph": {
         "type": "integer",
@@ -3256,7 +3256,7 @@ registerTool(TOOL_NAMES.excelFilterTable, {
                       "type": "number"
                     }
                   ],
-                  "description": "For condition type: threshold value."
+                  "description": "For condition type: the value to compare with. Required; use \"\" with equals to keep only blank cells."
                 }
               },
               "required": [

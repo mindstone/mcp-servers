@@ -564,7 +564,8 @@ async function addShape(params: Record<string, unknown>): Promise<CommandResult>
     }
 
     const slide = getSlideByIndex(slides, slideIndex);
-    if (['text', 'fillColor', 'lineColor', 'lineWidth'].some((key) => params[key] !== undefined)) requireShapeFormatting();
+    const writesText = typeof params['text'] === 'string' && params['text'].length > 0;
+    if (writesText || ['fillColor', 'lineColor', 'lineWidth'].some((key) => params[key] !== undefined)) requireShapeFormatting();
     const shape = slide.shapes.addGeometricShape(geometricType, {
       left: position.left!,
       top: position.top!,
