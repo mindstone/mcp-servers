@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.9] - 2026-12-10
+
+### Changed
+
+- Bundles ws 8.23.1 (DoS fix). Word refuses line-break-only text; comments and formatting work on a picture selection. Excel condition filters need a value. PowerPoint checks API support first.
+
 ### Fixed
 
 - Word insert_text refuses text that is only line breaks, at every location, instead of reporting success after writing nothing or emptying the selection.
