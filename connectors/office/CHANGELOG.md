@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.10] - 2026-12-10
+
+### Changed
+
+- Excel formulas and comments given a cell range now land on its top-left cell instead of failing. Updates the bundled WebSocket library for two security fixes.
+
 ## [0.4.9] - 2026-12-10
 
 ### Changed
