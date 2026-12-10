@@ -558,18 +558,20 @@ describe('truthful command results', () => {
     else expect(font['bold']).toBe(true);
   });
 
-  it('adds a plain shape given empty text where shape formatting is not supported', async () => {
-    // The empty text is never written, so it needs no formatting API (late review 261210_040451 stage03 F2).
+  it('refuses a plain shape where PowerPoint cannot create shapes', async () => {
+    // addGeometricShape itself is PowerPointApi 1.4, so no option makes it safe on an older host (adversarial review 261210, finding 3).
     const { context, slide, shape } = makePowerPointContext();
     const add = vi.fn(() => shape);
     Object.assign(slide.shapes, { addGeometricShape: add });
     mockOfficeApp('PowerPoint', context);
     Object.assign(g.PowerPoint as object, { GeometricShapeType: { rectangle: 'Rectangle' } });
-    g.Office = { context: { requirements: { isSetSupported: vi.fn(() => false) } } };
+    const isSetSupported = vi.fn(() => false);
+    g.Office = { context: { requirements: { isSetSupported } } };
     expect(await mustGet(getPowerpointCommandHandler('add_shape'), 'add_shape')({
       slideIndex: 1, shapeType: 'rectangle', position: { left: 0, top: 0 }, text: '',
-    })).toMatchObject({ success: true });
-    expect(add).toHaveBeenCalledTimes(1);
+    })).toMatchObject({ success: false, code: 'UNSUPPORTED_OPERATION' });
+    expect(isSetSupported).toHaveBeenCalledWith('PowerPointApi', '1.4');
+    expect(add).not.toHaveBeenCalled();
   });
 
   it('refuses a condition filter with no value instead of filtering for blanks', async () => {
@@ -810,7 +812,7 @@ it.each(['A', 'AC', '1', 'A1'])('rejects invalid or out-of-range sort column %s 
   expect(apply).not.toHaveBeenCalled();
 });
 
-it.each(['add_text_box', 'add_shape'])('checks API support before %s creates a formatted shape', async (action) => {
+it.each(['add_text_box', 'add_shape'])('checks API support before %s creates a shape', async (action) => {
   const { context, slide } = makePowerPointContext();
   const add = vi.fn();
   Object.assign(slide.shapes, { addTextBox: add, addGeometricShape: add });

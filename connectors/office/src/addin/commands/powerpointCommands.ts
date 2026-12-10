@@ -11,9 +11,10 @@ import { executePowerpointCommand, fail, type CommandResult } from '../officeExe
 
 export type PowerpointCommandHandler = (params: Record<string, unknown>) => Promise<CommandResult>;
 
-function requireShapeFormatting(): void {
+// addTextBox and addGeometricShape are themselves PowerPointApi 1.4, so every new shape needs it.
+function requireShapeCreation(): void {
   if (!Office.context.requirements.isSetSupported('PowerPointApi', '1.4')) {
-    fail('UNSUPPORTED_OPERATION', 'Shape formatting requires PowerPointApi 1.4. Update Office before adding a formatted shape.');
+    fail('UNSUPPORTED_OPERATION', 'Adding a shape or text box requires PowerPointApi 1.4. Update Office before adding one.');
   }
 }
 
@@ -406,7 +407,7 @@ async function addTextBox(params: Record<string, unknown>): Promise<CommandResul
     }
 
     const slide = getSlideByIndex(slides, slideIndex);
-    if (formatting && Object.keys(formatting).length > 0) requireShapeFormatting();
+    requireShapeCreation();
     const shape = slide.shapes.addTextBox(text as string, {
       left: position.left!,
       top: position.top!,
@@ -564,8 +565,7 @@ async function addShape(params: Record<string, unknown>): Promise<CommandResult>
     }
 
     const slide = getSlideByIndex(slides, slideIndex);
-    const writesText = typeof params['text'] === 'string' && params['text'].length > 0;
-    if (writesText || ['fillColor', 'lineColor', 'lineWidth'].some((key) => params[key] !== undefined)) requireShapeFormatting();
+    requireShapeCreation();
     const shape = slide.shapes.addGeometricShape(geometricType, {
       left: position.left!,
       top: position.top!,

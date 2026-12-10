@@ -414,7 +414,7 @@ Condition filters accept named operators such as `greaterThan` and Excel symbols
 such as `>`; unknown operators fail before any filter is applied. Sorting rejects
 unknown table headers and resolves worksheet letters such as `AA` within the
 requested range; exclude the header row when passing a range to sort. Unknown shape
-types fail before creating a shape, and formatted shapes require PowerPointApi 1.4
+types fail before creating a shape, and adding any shape or text box requires PowerPointApi 1.4
 before creation. Word alignment applies to every
 paragraph in the target. Reading speaker notes skips the `InvalidArgument`
 text-load error for notes-page shapes without text; other read failures return
