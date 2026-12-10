@@ -10,12 +10,14 @@
  * out-of-range targets.
  */
 
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv-provider.js';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { CommandResult } from '../src/addin/officeExecutor.js';
 import * as executor from '../src/addin/officeExecutor.js';
 import { getWordCommandHandler } from '../src/addin/commands/wordCommands.js';
 import { getExcelCommandHandler } from '../src/addin/commands/excelCommands.js';
 import { getPowerpointCommandHandler } from '../src/addin/commands/powerpointCommands.js';
+import { __test as serverHooks } from '../src/index.js';
 
 const g = globalThis as Record<string, unknown>;
 
@@ -207,7 +209,13 @@ function makeExcelPivotContext() {
   const makeSheet = (name: string) => ({
     name,
     load: vi.fn(),
-    getRange: (address: string) => ({ address }),
+    getRange: (address: string) => ({
+      address,
+      getCell: (row: number, column: number) => {
+        expect([row, column]).toEqual([0, 0]);
+        return { address: address.split(':')[0] };
+      },
+    }),
     pivotTables: {
       add: (pivotName: string, source: unknown, destination: unknown) => {
         calls.pivotAdd(pivotName, source, destination);
@@ -253,12 +261,12 @@ describe('excel create_pivot_table', () => {
     expect(calls.worksheetsAdd).toHaveBeenCalledWith('Summary');
     expect(calls.pivotAdd).toHaveBeenCalledWith(
       'Summary',
-      { address: 'A1:D100' },
+      expect.objectContaining({ address: 'A1:D100' }),
       { address: 'A1' },
     );
   });
 
-  it('places the pivot on the named destination worksheet and cell', async () => {
+  it('places the pivot at the top-left cell of a range on the named destination worksheet', async () => {
     const { context, calls } = makeExcelPivotContext();
     mockOfficeApp('Excel', context);
 
@@ -266,14 +274,14 @@ describe('excel create_pivot_table', () => {
       name: 'Summary',
       sourceRange: 'A1:D100',
       destinationWorksheet: 'Report',
-      destinationCell: 'B3',
+      destinationCell: 'B3:D5',
     });
 
     expect(result.success).toBe(true);
     expect(calls.worksheetsAdd).not.toHaveBeenCalled();
     expect(calls.pivotAdd).toHaveBeenCalledWith(
       'Summary',
-      { address: 'A1:D100' },
+      expect.objectContaining({ address: 'A1:D100' }),
       { address: 'B3' },
     );
     if (result.success) {
@@ -530,16 +538,6 @@ describe('truthful command results', () => {
       target: { type: action === 'add_comment' ? 'paragraph' : 'paragraphRange', paragraphIndex: 8, startParagraph: 8 },
       formatting: { bold: true },
     })).toMatchObject({ success: false, code: 'INVALID_ARGUMENT', error: expect.stringContaining('1 paragraphs; valid indexes are 0 to 0 (0-based)') });
-  });
-
-  it.each(['format_text', 'add_comment', 'apply_style'])('requires selected text for %s', async (action) => {
-    const { context, selection } = makeWordParagraphsContext(['p0']);
-    Object.assign(selection, { text: '', isEmpty: true, load: vi.fn(), font: {}, insertComment: vi.fn() });
-    mockOfficeApp('Word', context);
-    expect(await mustGet(getWordCommandHandler(action), action)({
-      text: 'Comment', style: 'Quote', target: { type: 'selection' }, formatting: { bold: true },
-    })).toMatchObject({ success: false, code: 'NO_SELECTION' });
-    expect(context.sync).toHaveBeenCalledTimes(1);
   });
 
   it.each(['format_text', 'add_comment'])('takes a selection holding only a picture as a selection for %s', async (action) => {
@@ -1065,6 +1063,7 @@ it.each(['accept', 'reject'])('rejects unmatched tracked-change IDs before any %
 
 function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline', 'Following']) {
   const batches: string[][] = [];
+  const writes: string[] = [];
   let pending: string[] = [];
   interface InsertRange {
     text: string;
@@ -1088,7 +1087,10 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
     insertInlinePictureFromBase64(base64: string, location: string): Picture;
   }
   const bodyItems: Array<Paragraph | Table> = [];
-  const write = (value: string) => { pending.push(value); };
+  const write = (value: string) => {
+    pending.push(value);
+    writes.push(value);
+  };
   const requireLocation = (location: string, allowed: string[]) => {
     if (!allowed.includes(location)) throw new Error(`Unsupported mock insert location: ${location}`);
   };
@@ -1207,6 +1209,17 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
     isEmpty: false,
     text: 'selected words',
     load: vi.fn(),
+    paragraphs: { items: baselineParagraphs.slice(0, 1), load: vi.fn() },
+    font: new Proxy({}, {
+      set: (_target, key) => {
+        write(`selection-font:${String(key)}`);
+        return true;
+      },
+    }),
+    insertComment: () => {
+      write('selection-comment');
+      return { id: 'comment-1', load: vi.fn() };
+    },
     insertInlinePictureFromBase64: (_base64: string, location: string) => { write(`picture:${location}`); return {}; },
     insertText: (_text: string, location: string) => {
       write(`paragraph:${location}`);
@@ -1224,7 +1237,7 @@ function makeWordInsertContext(originalStyle = 'Normal', baseline = ['Baseline',
   };
   // Formatting-only tests use a view of the same body, excluding baseline items.
   const insertedParagraphs = () => bodyParagraphs().filter(p => !baselineParagraphs.includes(p));
-  return { context, batches, bodyItems, bodyParagraphs, baselineParagraphs, insertedParagraphs, selectionRange, rangeWrites };
+  return { context, batches, bodyItems, bodyParagraphs, baselineParagraphs, insertedParagraphs, selectionRange, rangeWrites, writes };
 }
 
 describe('Word paragraph-anchor body behavior', () => {
@@ -1765,6 +1778,72 @@ describe('excel write_range starts at the top-left cell (FOX-7780 Stage 23, F4)'
   });
 });
 
+describe('excel set_formula starts at one cell', () => {
+  it.each([
+    { cell: 'E2:F10', sheet: 'Sheet1', fillDown: undefined, writtenCell: 'Sheet1!E2' },
+    { cell: 'E2:F10', sheet: 'Sheet1', fillDown: 3, writtenCell: 'Sheet1!E2:E5' },
+    { cell: "'Quarter 1'!$E$2", sheet: "'Quarter 1'", fillDown: 3, writtenCell: "'Quarter 1'!E2:E5" },
+  ])('writes from $cell with fillDown=$fillDown', async ({ cell, sheet, fillDown, writtenCell }) => {
+    const fillTarget = { address: `${sheet}!E2:E5`, load: vi.fn() };
+    const getAbsoluteResizedRange = vi.fn(() => fillTarget);
+    const start = {
+      address: `${sheet}!E2`,
+      load: vi.fn(),
+      formulas: [] as string[][],
+      autoFill: vi.fn(),
+      getResizedRange: vi.fn(() => ({ getAbsoluteResizedRange })),
+    };
+    const getCell = vi.fn(() => start);
+    const addressedRange = cell.includes(':') ? {
+      getCell,
+      set formulas(_formulas: string[][]) {
+        // Office rejects a 1x1 array assigned to this rectangle.
+        throw Object.assign(new Error('Formula dimensions do not match range'), { code: 'InvalidArgument' });
+      },
+    } : { ...start, getCell };
+    const getRange = vi.fn(() => addressedRange);
+    const sync = vi.fn(async () => {});
+    mockOfficeApp('Excel', {
+      workbook: { worksheets: { getActiveWorksheet: () => ({ getRange }) } },
+      sync,
+    });
+    Object.assign(g.Excel as object, { AutoFillType: { fillDefault: 'FillDefault' } });
+
+    const formula = '=D2*2';
+    expect(await mustGet(getExcelCommandHandler('set_formula'), 'set_formula')({ cell, formula, fillDown }))
+      .toMatchObject({ success: true, data: { cell: writtenCell, formula } });
+    expect(getRange).toHaveBeenCalledWith(cell);
+    expect(getCell).toHaveBeenCalledWith(0, 0);
+    expect(start.formulas).toEqual([[formula]]);
+    if (fillDown) {
+      expect(start.getResizedRange).toHaveBeenCalledWith(fillDown, 0);
+      expect(getAbsoluteResizedRange).toHaveBeenCalledWith(4, 1);
+      expect(start.autoFill).toHaveBeenCalledWith(fillTarget, 'FillDefault');
+    } else {
+      expect(start.autoFill).not.toHaveBeenCalled();
+    }
+    expect((fillDown ? fillTarget : start).load).toHaveBeenCalledBefore(sync);
+    expect((fillDown ? fillTarget : start).load).toHaveBeenCalledWith('address');
+    expect(sync).toHaveBeenCalledTimes(1);
+  });
+});
+
+it('anchors an Excel comment to the top-left cell of a rectangle', async () => {
+  const start = { address: 'B5' };
+  const getCell = vi.fn(() => start);
+  const add = vi.fn(() => ({ id: 'comment-1', load: vi.fn() }));
+  const sheet = { getRange: () => ({ getCell }), comments: { add } };
+  mockOfficeApp('Excel', {
+    workbook: { worksheets: { getActiveWorksheet: () => sheet } },
+    sync: vi.fn(async () => {}),
+  });
+
+  expect(await mustGet(getExcelCommandHandler('add_comment'), 'add_comment')({ cell: 'B5:C7', text: 'Check total' }))
+    .toMatchObject({ success: true, data: { commentId: 'comment-1' } });
+  expect(getCell).toHaveBeenCalledWith(0, 0);
+  expect(add).toHaveBeenCalledWith(start, 'Check total');
+});
+
 // ---------------------------------------------------------------------------
 // PowerPoint — slide size on reads, read-back bounds on placing commands
 // (FOX-7780 Stage 25: a text box at top 620 on a 540-pt slide was reported as placed)
@@ -1882,17 +1961,56 @@ describe('a Word edit lands only where it was aimed (FOX-7780 Stage 8 Windows FA
     paragraph.runs.map(run => run.text).join('');
   const offsite = ['Offsite plan', 'Book the venue.', 'Set the budget this week.', 'Send the invites.'];
 
-  it.each([
-    ['insert_text', { text: '2. Set the **budget** this week.' }],
-    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' } }],
-  ] as const)('%s refuses replaceSelection when nothing is selected, and writes nothing', async (action, params) => {
+  const selectionWrites = [
+    ['insert_text', { text: '2. Set the **budget** this week.', location: 'replaceSelection' }],
+    ['insert_image', { source: { type: 'base64', base64: 'aGVsbG8=' }, location: 'replaceSelection' }],
+    ['format_text', { target: { type: 'selection' }, formatting: { bold: true } }],
+    ['add_comment', { target: { type: 'selection' }, text: 'Comment' }],
+    ['apply_style', { target: { type: 'selection' }, style: 'Quote' }],
+  ] as const;
+  const wordToolPrefix = 'rebel_office_word_';
+
+  it('covers every selection target in advertised Word write schemas', () => {
+    const advertised: string[] = [];
+    const collectSelectionEnums = (schema: unknown, path: string): void => {
+      if (schema === null || typeof schema !== 'object') return;
+      for (const [key, value] of Object.entries(schema)) {
+        if (key === 'enum' && Array.isArray(value)) {
+          for (const option of value) {
+            if (option === 'replaceSelection' || option === 'selection') advertised.push(`${path}=${option}`);
+          }
+        } else {
+          collectSelectionEnums(value, `${path}.${key}`);
+        }
+      }
+    };
+    for (const [name, tool] of serverHooks.registeredTools) {
+      if (!name.startsWith(wordToolPrefix) || !tool.enabled || tool.annotations?.readOnlyHint !== false) continue;
+      collectSelectionEnums(tool.inputSchema, name);
+    }
+    const covered = selectionWrites.map(([action, params]) =>
+      'location' in params
+        ? `${wordToolPrefix}${action}.properties.location=${params.location}`
+        : `${wordToolPrefix}${action}.properties.target.properties.type=${params.target.type}`);
+    expect(covered.sort()).toEqual(advertised.sort());
+  });
+
+  const validator = new AjvJsonSchemaValidator();
+  it.each(selectionWrites)('%s refuses an empty selection and writes nothing', async (action, params) => {
+    const schema = serverHooks.registeredTools.get(`${wordToolPrefix}${action}`).inputSchema;
+    expect(validator.getValidator(schema)(params)).toMatchObject({ valid: true });
     // Seen on Windows: the cursor sat at the start of the heading, and the "replacement" was typed into it.
     const model = makeWordInsertContext('Normal', offsite);
     model.selectionRange.isEmpty = true;
+    model.selectionRange.text = '';
     install(model.context);
-    expect(await mustGet(getWordCommandHandler(action), action)({ ...params, location: 'replaceSelection' }))
-      .toMatchObject({ success: false, code: 'NO_SELECTION', error: expect.stringContaining('Nothing is selected') });
-    expect(model.batches.flat()).toEqual([]);
+    const result = await mustGet(getWordCommandHandler(action), action)(params);
+    expect(result).toMatchObject({ success: false, code: 'NO_SELECTION' });
+    if ('location' in params) {
+      expect(result).toMatchObject({ error: expect.stringContaining('Nothing is selected') });
+    }
+    expect(model.context.sync).toHaveBeenCalledTimes(1);
+    expect(model.writes).toEqual([]);
     expect(model.bodyParagraphs().map(textOf)).toEqual(offsite);
   });
 

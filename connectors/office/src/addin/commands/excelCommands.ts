@@ -58,6 +58,10 @@ function getWorksheet(context: Excel.RequestContext, worksheetName?: string): Ex
     : context.workbook.worksheets.getActiveWorksheet();
 }
 
+function resolveStartCell(sheet: Excel.Worksheet, address: string): Excel.Range {
+  return sheet.getRange(address).getCell(0, 0);
+}
+
 // ---------------------------------------------------------------------------
 // Command implementations
 // ---------------------------------------------------------------------------
@@ -138,7 +142,7 @@ async function writeRange(params: Record<string, unknown>): Promise<CommandResul
     const colCount = Math.max(...rows.map((r) => (r as unknown[]).length));
 
     // Grow from the range's top-left cell, so "A6" and "A6:D6" both fit the data.
-    const startRange = sheet.getRange(rangeAddr as string).getCell(0, 0);
+    const startRange = resolveStartCell(sheet, rangeAddr);
     const targetRange = startRange.getResizedRange(rowCount - 1, colCount - 1);
 
     // Pad rows to uniform column count
@@ -320,9 +324,9 @@ async function createTable(params: Record<string, unknown>): Promise<CommandResu
 }
 
 /**
- * set_formula — Set a formula in one or more cells.
+ * set_formula — Set a formula in one cell or fill it down a column.
  * Params:
- *   cell      (string, required) — A1 notation
+ *   cell      (string, required) — starting cell in A1 notation
  *   formula   (string, required) — formula including leading =
  *   worksheet (string, optional)
  *   fillDown  (number, optional) — rows to fill down
@@ -343,16 +347,19 @@ async function setFormula(params: Record<string, unknown>): Promise<CommandResul
 
   return executeExcelCommand(async (context) => {
     const sheet = getWorksheet(context, worksheetName);
-    const range = sheet.getRange(cell as string);
-    range.formulas = [[formula as string]];
+    const startCell = resolveStartCell(sheet, cell);
+    startCell.formulas = [[formula]];
 
+    let writtenRange = startCell;
     if (fillDown > 0) {
-      const fillRange = range.getResizedRange(fillDown, 0);
-      range.autoFill(fillRange.getAbsoluteResizedRange(fillDown + 1, 1), Excel.AutoFillType.fillDefault);
+      const fillRange = startCell.getResizedRange(fillDown, 0);
+      writtenRange = fillRange.getAbsoluteResizedRange(fillDown + 1, 1);
+      startCell.autoFill(writtenRange, Excel.AutoFillType.fillDefault);
     }
 
+    writtenRange.load('address');
     await context.sync();
-    return { success: true, cell, formula };
+    return { success: true, cell: writtenRange.address, formula };
   });
 }
 
@@ -1216,7 +1223,7 @@ async function addComment(params: Record<string, unknown>): Promise<CommandResul
 
   return executeExcelCommand(async (context) => {
     const sheet = getWorksheet(context, worksheetName);
-    const range = sheet.getRange(cell as string);
+    const range = resolveStartCell(sheet, cell);
     const comment = sheet.comments.add(range, text as string);
     comment.load('id');
     await context.sync();
@@ -1303,7 +1310,7 @@ async function createPivotTable(params: Record<string, unknown>): Promise<Comman
     const pivotTable = destinationSheet.pivotTables.add(
       name as string,
       source,
-      destinationSheet.getRange(destinationCell),
+      resolveStartCell(destinationSheet, destinationCell),
     );
     pivotTable.load(['name']);
     destinationSheet.load(['name']);

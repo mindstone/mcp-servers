@@ -128,9 +128,15 @@ the installation to re-enable it; Settings cannot override that decision.
 - macOS or Windows with Microsoft 365 Word, Excel, and/or PowerPoint installed
 - A trusted local certificate for Office; your computer may ask you to approve it when it is first created or renewed
 
-On first setup, your computer may also ask whether Mindstone Rebel can access
-data from other apps. Choose Allow so Rebel can connect. If it asked and you chose Don't Allow, quit and reopen Rebel, then
-choose Allow if it asks again. Reopening may not bring the question back.
+If macOS blocks setup, open **System Settings → Privacy & Security → Files &
+Folders**. For the managed connector in Rebel, find **Mindstone Rebel** and
+turn on access for Word, Excel and PowerPoint, then choose **Try again** in
+Rebel. For a standalone connector, the listed application can differ by host.
+Use the application named in the macOS notice; macOS can also block without a
+notice, so if none appeared, find the application that runs the connector (for
+example, your terminal or AI app) in that list. Then run `rebel_office_setup`
+again. If macOS asks whether the application can access data from other apps,
+choose **Allow**.
 
 On Windows, the helper registers the generated manifest under the current user's
 `HKCU\Software\Microsoft\Office\16.0\WEF\Developer` registry key so the add-in appears
@@ -407,6 +413,7 @@ Sidecar lifecycle, port allocation, manifest sideloading, and the byte-compatibl
 An action succeeds only when the requested work completes. Missing targets and
 search matches return `ITEM_NOT_FOUND`; invalid indexes return `INVALID_ARGUMENT`.
 Word formatting, comments and styles need selected text or an explicit target.
+Excel writes that take a starting cell use the top-left cell if given a range.
 PowerPoint reports `UNSUPPORTED_OPERATION` when it cannot apply requested
 formatting, text, fill or line properties. Text alignment and Excel range filter
 criteria are applied, including checks for unknown filter headers before writing.

@@ -2718,10 +2718,10 @@ registerTool(TOOL_NAMES.excelCreateTable, {
 registerTool(TOOL_NAMES.excelSetFormula, {
   title: 'Set formula',
   description:
-    'Set a formula in one or more cells. Supports standard Excel formulas (SUM, VLOOKUP, IF, etc.), ' +
+    'Set a formula in one cell, or fill down a column with `fillDown`. If `cell` is a range, ' +
+    'its top-left cell is the starting cell. Supports standard Excel formulas (SUM, VLOOKUP, IF, etc.), ' +
     'array formulas, and dynamic array formulas. The formula is entered exactly as provided — ' +
     'include the leading `=`.\n\n' +
-    'For bulk formulas applied to a column, use the `fillDown` option.\n\n' +
     'Common use cases: adding calculated columns, creating summary formulas, building dashboards.',
   inputSchema: {
     "type": "object",
@@ -2729,7 +2729,7 @@ registerTool(TOOL_NAMES.excelSetFormula, {
       "cell": {
         "type": "string",
         "minLength": 1,
-        "description": "Cell in A1 notation (e.g., \"E2\")."
+        "description": "Starting cell in A1 notation (e.g., \"E2\"). If given a range, uses its top-left cell."
       },
       "formula": {
         "type": "string",

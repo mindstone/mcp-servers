@@ -47,3 +47,12 @@ can reach the model (security invariant #6; `sidecarRequest` at
 Do not "modernize" the registration or validation layer as part of unrelated
 work. When the dedicated SDK-upgrade pass happens, migrate to the root
 convention and delete this section.
+
+## Reviewing Office tools
+
+When fixing a handler, check sibling handlers that share the same assumption
+and cover any affected path. For a new tool, check that its position arguments
+state the index base and that a write result shows where the edit acted. Use the
+existing position-base test in `tests/tool-definitions.test.ts`. When a read
+feeds verification after a write, check how it reports mixed, unknown and
+unavailable values so they cannot be mistaken for confirmation.

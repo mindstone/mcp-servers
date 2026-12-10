@@ -299,7 +299,7 @@ it('says 0-based or 1-based on every number field that picks a place, in every a
 it('keeps the public tool names and input schemas unchanged', async () => {
   const { createHash } = await import('node:crypto');
   const surface = [...hooks.registeredTools].map(([name, tool]) => ({ name, inputSchema: tool.inputSchema }));
-  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"68870f10125aa96579051cf147f4fe0e8486c0f678fba6af69165a5e43afc70f"`);
+  expect(createHash('sha256').update(JSON.stringify(surface)).digest('hex')).toMatchInlineSnapshot(`"327177b1717fd07728fdceb907566f03be911918d0a525179b89ba847afa2183"`);
 });
 
 it('leaves permission decisions to the host and keeps undo-limited tools destructive', async () => {

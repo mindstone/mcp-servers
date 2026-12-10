@@ -46,7 +46,6 @@ Rebel's main process and this sidecar CLI):
 - `src/shared/sidecar/stateFile.ts`
 - `src/shared/sidecar/readySignal.ts`
 - `src/shared/sidecar/constantTime.ts`
-- `src/shared/sidecar/errorMessages.ts`
 
 **Vendored from Rebel's `src/core/appBridge/`** (minimum slice needed for the
 sidecar bundle; ~1,444 LOC across four files plus the intent wire schema):
@@ -62,6 +61,12 @@ sidecar bundle; ~1,444 LOC across four files plus the intent wire schema):
 - `src/shared/intentClient/{client,clientTypes,diagnosticBuffer,diagnostics,errors,index,intentTransportAdapter,persistence,safeEmit,sse,types}.ts`
 - `src/shared/chatController/{controller,index,offlineProbe,reconnect,types}.ts` (React adapters intentionally omitted: `react.ts`, `useChatController.ts`)
 - `src/shared/chatUI/{copy,format,index,safeText,viewModels}.ts`
+
+### Intentional drift in sidecar error handling
+
+The connector's `src/shared/sidecar/errorMessages.ts` keeps only the shared
+error codes and the install-failure classifier. Rebel owns the error messages
+and their formatting.
 
 ### Intentional browser-only drift retained in the vendored appBridge slice
 
