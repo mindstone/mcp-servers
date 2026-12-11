@@ -1969,30 +1969,54 @@ describe('a Word edit lands only where it was aimed (FOX-7780 Stage 8 Windows FA
     ['apply_style', { target: { type: 'selection' }, style: 'Quote' }],
   ] as const;
   const wordToolPrefix = 'rebel_office_word_';
-
-  it('covers every selection target in advertised Word write schemas', () => {
+  const collectSelectionTargets = (schema: unknown, path: string): string[] => {
     const advertised: string[] = [];
-    const collectSelectionEnums = (schema: unknown, path: string): void => {
-      if (schema === null || typeof schema !== 'object') return;
-      for (const [key, value] of Object.entries(schema)) {
-        if (key === 'enum' && Array.isArray(value)) {
-          for (const option of value) {
-            if (option === 'replaceSelection' || option === 'selection') advertised.push(`${path}=${option}`);
+    const visit = (value: unknown, currentPath: string): void => {
+      if (value === null || typeof value !== 'object') return;
+      for (const [key, nested] of Object.entries(value)) {
+        if (key === 'enum' && Array.isArray(nested)) {
+          for (const option of nested) {
+            if (option === 'replaceSelection' || option === 'selection') advertised.push(`${currentPath}=${option}`);
           }
+        } else if (key === 'const' && (nested === 'replaceSelection' || nested === 'selection')) {
+          advertised.push(`${currentPath}=${nested}`);
         } else {
-          collectSelectionEnums(value, `${path}.${key}`);
+          visit(nested, `${currentPath}.${key}`);
         }
       }
     };
+    visit(schema, path);
+    return advertised;
+  };
+  const uncoveredSelectionTargets = (advertised: string[], covered: string[]): string[] =>
+    advertised.filter(target => !covered.includes(target));
+
+  it('covers every selection target in advertised Word write schemas', () => {
+    const advertised: string[] = [];
     for (const [name, tool] of serverHooks.registeredTools) {
       if (!name.startsWith(wordToolPrefix) || !tool.enabled || tool.annotations?.readOnlyHint !== false) continue;
-      collectSelectionEnums(tool.inputSchema, name);
+      advertised.push(...collectSelectionTargets(tool.inputSchema, name));
     }
     const covered = selectionWrites.map(([action, params]) =>
       'location' in params
         ? `${wordToolPrefix}${action}.properties.location=${params.location}`
         : `${wordToolPrefix}${action}.properties.target.properties.type=${params.target.type}`);
+    expect(uncoveredSelectionTargets(advertised, covered)).toEqual([]);
     expect(covered.sort()).toEqual(advertised.sort());
+  });
+
+  it('reports uncovered selection targets advertised by const and enum', () => {
+    const advertised = collectSelectionTargets({
+      properties: {
+        coveredTarget: { properties: { type: { enum: ['selection'] } } },
+        constTarget: { anyOf: [{ properties: { type: { const: 'selection' } } }] },
+      },
+    }, 'rebel_office_word_test');
+    const covered = ['rebel_office_word_test.properties.coveredTarget.properties.type=selection'];
+
+    expect(uncoveredSelectionTargets(advertised, covered)).toEqual([
+      'rebel_office_word_test.properties.constTarget.anyOf.0.properties.type=selection',
+    ]);
   });
 
   const validator = new AjvJsonSchemaValidator();
