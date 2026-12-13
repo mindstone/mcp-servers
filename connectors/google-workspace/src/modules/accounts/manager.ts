@@ -2,11 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'fs/promises';
 import fsSync from 'fs';
 import path from 'path';
-import { Account, AccountsConfig, AccountError, AccountModuleConfig, TokenRenewalResult } from './types.js';
+import { Account, AccountsConfig, AccountError, AccountModuleConfig, TokenRenewalResult, isSurfacedAccountError } from './types.js';
 import { scopeRegistry } from '../tools/scope-registry.js';
 import { TokenManager } from './token.js';
 import { atomicCredentialWrite, sweepStaleTemps } from '../../utils/atomicCredentialWrite.js';
 import { GoogleOAuthClient } from './oauth.js';
+import type { AuthMode } from './authMode.js';
 import {
   CREDENTIAL_FILE_REFUSED_RESOLUTION,
   CredentialFileRefusedError,
@@ -51,12 +52,12 @@ export class AccountManager {
       try {
         renewalResult = await this.tokenManager.autoRenewToken(account.email);
       } catch (error) {
-        if (!(error instanceof AccountError && error.code === 'CREDENTIAL_FILE_REFUSED')) throw error;
-        // One refused sign-in file must not fail the whole list.
+        if (!isSurfacedAccountError(error)) throw error;
+        // One refused, damaged or unreadable sign-in file must not fail the whole list.
         account.auth_status = {
           valid: false,
           status: 'ERROR',
-          reason: CREDENTIAL_FILE_REFUSED_RESOLUTION
+          reason: error.resolution
         };
         continue;
       }
@@ -199,7 +200,7 @@ export class AccountManager {
 
   private async loadAccounts(): Promise<void> {
     try {
-      logger.debug(`Loading accounts from ${this.accountsPath}`);
+      logger.debug('Loading accounts (ACCOUNTS_PATH)');
       // Ensure directory exists with restrictive permissions
       await fs.mkdir(path.dirname(this.accountsPath), { recursive: true, mode: 0o700 });
       
@@ -509,6 +510,11 @@ export class AccountManager {
 
   async getAuthClient() {
     return this.oauthClient.getAuthClient();
+  }
+
+  /** The sign-in mode resolved once at start-up. */
+  get authMode(): AuthMode {
+    return this.oauthClient.authMode;
   }
 
   // Token related methods

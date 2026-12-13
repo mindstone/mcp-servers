@@ -6,18 +6,17 @@ import { fileURLToPath, pathToFileURL } from 'node:url';
 import { afterEach, describe, expect, it } from 'vitest';
 import { Client } from '@modelcontextprotocol/sdk/client/index.js';
 import { StdioClientTransport } from '@modelcontextprotocol/sdk/client/stdio.js';
+import { allTools } from '../src/tools/definitions/index.js';
 
 const LIVE_ENABLED = process.env.MCP_GOOGLE_WORKSPACE_LIVE_PROBE === '1';
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 // Live-probe configuration is driven entirely by env vars so no developer-specific
 // paths or account identities are committed. Defaults are neutral placeholders; a dev
 // running the probe (MCP_GOOGLE_WORKSPACE_LIVE_PROBE=1) sets these to their real values.
-const hostRoot = process.env.MCP_GW_LIVE_HOST_ROOT ?? path.join(os.homedir(), 'MindstoneRebel');
+// The client comes from GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET; the account files from
+// MCP_GW_LIVE_INSTANCE_ROOT, by default the connector's own standalone folder.
 const liveAccount = process.env.MCP_GW_LIVE_ACCOUNT ?? 'jane-example-com';
-const instanceRoot = path.join(
-  os.homedir(),
-  `Library/Application Support/mindstone-rebel/google-workspace-mcp/GoogleWorkspace-${liveAccount}`,
-);
+const instanceRoot = process.env.MCP_GW_LIVE_INSTANCE_ROOT ?? path.join(os.homedir(), '.google-workspace-mcp');
 const accountsPath = path.join(instanceRoot, 'accounts.json');
 const credentialsPath = path.join(instanceRoot, 'credentials');
 const tokenFileName = `${liveAccount}.token.json`;
@@ -63,14 +62,10 @@ type ProbeClient = {
 let tempRoots: string[] = [];
 let activeClients: ProbeClient[] = [];
 
-function readEmbeddedGoogleOAuthCredentials(): { clientId: string; clientSecret: string } {
-  const source = fs.readFileSync(path.join(hostRoot, 'src/core/services/oauthCredentials.ts'), 'utf8');
-  const googleBlock = source.match(/google:\s*{([\s\S]*?)}/)?.[1] ?? '';
-  const clientId = googleBlock.match(/clientId:\s*'([^']+)'/)?.[1];
-  const clientSecret = googleBlock.match(/clientSecret:\s*'([^']+)'/)?.[1];
-  if (!clientId || !clientSecret) {
-    throw new Error('Unable to locate embedded Google OAuth credentials');
-  }
+function readGoogleOAuthCredentials(): { clientId: string; clientSecret: string } {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) throw new Error('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the live probe');
   return { clientId, clientSecret };
 }
 
@@ -102,8 +97,12 @@ function preparePackedServer(): { entryPoint: string; tarballName: string; works
   };
 }
 
-async function spawnProbeClient(entryPoint: string, workspacePath: string, extraEnv: Record<string, string> = {}): Promise<ProbeClient> {
-  const credentials = readEmbeddedGoogleOAuthCredentials();
+type ProbeInstance = { accounts: string; credentials: string; workspace: string };
+
+// Every probe client runs on a temporary copy holding only the chosen account (copyCredentialInstance),
+// so it can never read or change another account listed in the real index.
+async function spawnProbeClient(entryPoint: string, instance: ProbeInstance, extraEnv: Record<string, string> = {}): Promise<ProbeClient> {
+  const credentials = readGoogleOAuthCredentials();
   const transport = new StdioClientTransport({
     command: process.execPath,
     args: [entryPoint],
@@ -112,9 +111,9 @@ async function spawnProbeClient(entryPoint: string, workspacePath: string, extra
       PATH: process.env.PATH ?? '',
       GOOGLE_CLIENT_ID: credentials.clientId,
       GOOGLE_CLIENT_SECRET: credentials.clientSecret,
-      ACCOUNTS_PATH: accountsPath,
-      CREDENTIALS_PATH: credentialsPath,
-      MCP_WORKSPACE_PATH: workspacePath,
+      ACCOUNTS_PATH: instance.accounts,
+      CREDENTIALS_PATH: instance.credentials,
+      MCP_WORKSPACE_PATH: instance.workspace,
       ...extraEnv,
     },
     stderr: 'pipe',
@@ -231,7 +230,11 @@ function copyCredentialInstance(backdate: boolean): { accounts: string; credenti
   fs.mkdirSync(targetCredentials, { mode: 0o700 });
   const targetAccounts = path.join(instance, 'accounts.json');
   const targetToken = path.join(targetCredentials, tokenFileName);
-  fs.copyFileSync(accountsPath, targetAccounts);
+  // Only the chosen account: tools called without an email use the first account in the index.
+  const index = JSON.parse(fs.readFileSync(accountsPath, 'utf8')) as { accounts?: Array<{ email: string }> };
+  const chosen = (index.accounts ?? []).filter(account => account.email.replace(/[^a-zA-Z0-9]/g, '-') === liveAccount);
+  if (chosen.length !== 1) throw new Error(`accounts.json must list the account MCP_GW_LIVE_ACCOUNT names exactly once (found ${chosen.length})`);
+  fs.writeFileSync(targetAccounts, `${JSON.stringify({ ...index, accounts: chosen }, null, 2)}\n`, { mode: 0o600 });
   fs.copyFileSync(tokenPath, targetToken);
   fs.chmodSync(targetToken, 0o600);
   if (backdate) {
@@ -263,7 +266,7 @@ afterEach(async () => {
     const report: LiveReport = {
       generatedAt: new Date().toISOString(),
       initialize: { ok: false },
-      toolList: { ok: false, expected: 105 },
+      toolList: { ok: false, expected: allTools.length },
       readOnly: [],
       writes: [],
       scratchResources: {
@@ -283,7 +286,7 @@ afterEach(async () => {
 
       const packed = preparePackedServer();
       report.packageTarball = packed.tarballName;
-      const probe = await spawnProbeClient(packed.entryPoint, packed.workspacePath);
+      const probe = await spawnProbeClient(packed.entryPoint, { ...copyCredentialInstance(false), workspace: packed.workspacePath });
       report.initialize = {
         ok: true,
         serverVersion: probe.client.getServerVersion(),
@@ -308,7 +311,7 @@ afterEach(async () => {
         expect(tool?.annotations?.openWorldHint).toBe(openWorldOverrides.default[name]);
         return { tool: name, annotations: tool?.annotations };
       });
-      expect(tools.tools).toHaveLength(105);
+      expect(tools.tools.map(tool => tool.name).sort()).toEqual(allTools.map(tool => tool.name).sort());
 
       await callTool(probe, report, 'local', 'list_workspace_accounts', {});
       await callTool(probe, report, 'gmail', 'search_workspace_emails', { query: 'rebel-oss-live-probe', max_results: 5, return_json: true });
@@ -459,9 +462,7 @@ afterEach(async () => {
       }
 
       const refreshEnabled = copyCredentialInstance(true);
-      const refreshProbe = await spawnProbeClient(packed.entryPoint, refreshEnabled.workspace, {
-        ACCOUNTS_PATH: refreshEnabled.accounts,
-        CREDENTIALS_PATH: refreshEnabled.credentials,
+      const refreshProbe = await spawnProbeClient(packed.entryPoint, refreshEnabled, {
         GOOGLE_WORKSPACE_DISABLE_REFRESH: '0',
       });
       await callTool(refreshProbe, report, 'calendar', 'list_workspace_calendar_events', { calendar_id: 'primary', max_results: 1, return_json: true }, { allowError: false });
@@ -477,9 +478,7 @@ afterEach(async () => {
 
       const refreshDisabled = copyCredentialInstance(true);
       const originalDisabledToken = fs.readFileSync(refreshDisabled.token, 'utf8');
-      const disabledProbe = await spawnProbeClient(packed.entryPoint, refreshDisabled.workspace, {
-        ACCOUNTS_PATH: refreshDisabled.accounts,
-        CREDENTIALS_PATH: refreshDisabled.credentials,
+      const disabledProbe = await spawnProbeClient(packed.entryPoint, refreshDisabled, {
         GOOGLE_WORKSPACE_DISABLE_REFRESH: '1',
       });
       const disabledResult = await callTool(
@@ -509,7 +508,7 @@ afterEach(async () => {
       const nonSkippedFailures = [...report.readOnly, ...report.writes].filter(result => !result.ok && !result.skipped);
       report.finalExitStatus = nonSkippedFailures.length === 0 && report.errors.length === 0 ? 'pass' : 'partial';
       expect(report.initialize.ok).toBe(true);
-      expect(report.toolList.count).toBe(105);
+      expect(report.toolList.count).toBe(allTools.length);
     } catch (error) {
       report.errors.push(error instanceof Error ? error.message : String(error));
       report.finalExitStatus = 'fail';

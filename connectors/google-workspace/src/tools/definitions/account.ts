@@ -30,13 +30,21 @@ export const accountTools: ToolMetadata[] = [
     "REFRESH_FAILED" with a temporary-error reason) keeps it true; anything else that isn't a live
     grant sets it false — a revoked/invalid grant ("AUTH_REQUIRED"), a missing token ("NO_TOKEN"),
     an unusable token ("INVALID"), or a hard error ("ERROR"). Read status/reason for detail.
+    An "ERROR" reason says its own remedy (for example: update this server, fix file access, or reconnect).
+
+    Top level: authMode is "bridge" or "unconfigured". This server serves the first account listed
+    (tools refuse any other email), so connected, action_required and next_step describe that account;
+    another listed account is reached through its own server instance (its package_id).
+    action_required "configure" means the server itself is not set up: tell the user what next_step says,
+    whatever the accounts below show, because no Google tool works until then.
 
     Common Response Patterns:
     - Valid account exists (auth_status.valid true) → Proceed with requested operation (use its package_id)
     - Multiple accounts exist → Ask user which to use; fall back to default_package_id if user has no preference
     - Token expired → Proceed normally (auto-refresh occurs)
     - Transient refresh failure (auth_status.valid true, status "REFRESH_FAILED", reason mentions a temporary error) → Proceed / retry the operation; do NOT tell the user to reconnect — the grant is still valid, the refresh just hit a temporary network blip
-    - Reconnect required (auth_status.valid false, e.g. status "AUTH_REQUIRED", "NO_TOKEN", "INVALID", or "ERROR") → Start authentication flow
+    - Reconnect required (auth_status.valid false, status "AUTH_REQUIRED", "NO_TOKEN" or "INVALID") → Start authentication flow
+    - Hard error (status "ERROR") → Tell the user what its reason says; start authentication only if the reason says to reconnect
     - No accounts exist → Start authentication flow
 
     Example Usage:

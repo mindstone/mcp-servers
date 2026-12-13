@@ -84,8 +84,8 @@ This server is designed to run alongside a host application that performs the Go
 
 | Variable | Description |
 | --- | --- |
-| `GOOGLE_CLIENT_ID` | Google OAuth client ID. |
-| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret. |
+| `GOOGLE_CLIENT_ID` | Google OAuth client ID. Without it the server starts unconfigured (see [Sign-in mode and status](#sign-in-mode-and-status)). |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth client secret. Without it the server starts unconfigured. |
 | `ACCOUNTS_PATH` | Path to `accounts.json` (host-written index of authenticated accounts). |
 | `CREDENTIALS_PATH` | Directory containing per-account Google OAuth token files. |
 
@@ -94,6 +94,7 @@ This server is designed to run alongside a host application that performs the Go
 | Variable | Default | Description |
 | --- | --- | --- |
 | `GOOGLE_WORKSPACE_REQUEST_TIMEOUT_MS` | `60000` | Outbound Google API request timeout in milliseconds (max `300000` = 5 min). |
+| `LOG_MODE` | `normal` | `strict` sends every log line to stderr, keeping stdout for MCP messages only; use it for stdio hosts. In `normal` mode, informational lines go to stdout. |
 
 `GOOGLE_WORKSPACE_DISABLE_REFRESH=1` may be injected by a host to make the connector return `auth_required` instead of refreshing tokens. It is intentionally not a user-facing setup variable.
 
@@ -114,6 +115,36 @@ This server is designed to run alongside a host application that performs the Go
 
 The connector does not run a callback server and does not generate OAuth URLs. The MCP host computes the Google OAuth URL and handles the callback. Once the host has written the account's token file under `CREDENTIALS_PATH/` and an entry into `ACCOUNTS_PATH`, the next tool call succeeds.
 
+### Sign-in mode and status
+
+The server decides its sign-in mode once, at start-up, and logs it to stderr:
+
+- **`bridge`**: `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET` are set. The host signs in and writes the token files; the server reads them and uses the client to refresh them.
+- **`unconfigured`**: either value is missing. The server still starts and lists its tools. `list_workspace_accounts` reports the mode, and every other tool returns an error result, `{"ok": false, "action_required": …, "next_step": …}`, whose `next_step` says to set the two values and restart, without calling Google.
+
+`list_workspace_accounts` reports the server's state before the account list:
+
+| Field | Meaning |
+| --- | --- |
+| `authMode` | `bridge` or `unconfigured`. |
+| `connected` | `true` when the sign-in of the account this server serves is valid. That is the first account in `accounts.json`; tools refuse any other email, so a host with several accounts runs one server for each. |
+| `capabilities` | `["read", "write"]` in `bridge` mode, `[]` when unconfigured. |
+| `tokenSource` | `disk` when a token file was found for any account, otherwise `none`. |
+| `action_required`, `next_step` | Present only when that account is not usable. `action_required` is `configure` (set the client values; this comes first, whatever the accounts show) or `authenticate` (connect the account). When the account has status `ERROR`, there is instead a `next_step` pointing to its `auth_status.reason`, which says its own fix. |
+
+### Saved sign-in files
+
+Token files under `CREDENTIALS_PATH` carry a `schemaVersion` (currently `1`). A file without one is read as version 1 and left as it is until the next save. If a later version of this server changes the format, it first copies an older file to `<file>.v<old>.bak` and then saves it in the new format. A file this server cannot read (from a newer version, damaged or unreadable) is not overwritten by a token refresh, including one that was already running when the file changed: the server checks the file just before saving and reports the problem instead. The check and the save are separate steps, so a host should still write the file atomically.
+
+Each account's problem is reported separately, with its own fix: in `list_workspace_accounts` as that account's `auth_status` (`status: "ERROR"`, with the fix in `reason`), and in any other tool's result as `ok: false` with the fix in `next_step`. The codes below appear in the server's log, not in tool results:
+
+| Log code | When | What to do |
+| --- | --- | --- |
+| (no error) | No token file yet | Connect the account. |
+| `TOKEN_CORRUPT` | The file is not valid JSON, or its `schemaVersion` is not a whole number | Reconnect the account. The file is not deleted, because the host may be writing it. |
+| `TOKEN_PERMISSION_DENIED` | The server may not read the file | Give the user running the server access to the file. |
+| `TOKEN_SCHEMA_UNSUPPORTED` | The file is from a newer version | Update this server. |
+
 Across Google services, a request rejected with HTTP 401 or OAuth `invalid_grant` gets one final token-renewal attempt when refresh is enabled. If renewal confirms sign-in is required, the connector returns the same `auth_required` response, including when service or handler errors wrap the original refusal. File-permission refusals, quota errors, and network failures keep their ordinary error responses.
 
 ## Host configuration examples
@@ -130,7 +161,8 @@ Across Google services, a request rejected with HTTP 401 or OAuth `invalid_grant
         "GOOGLE_CLIENT_ID": "your-google-oauth-client-id",
         "GOOGLE_CLIENT_SECRET": "your-google-oauth-client-secret",
         "ACCOUNTS_PATH": "/absolute/path/to/accounts.json",
-        "CREDENTIALS_PATH": "/absolute/path/to/credentials"
+        "CREDENTIALS_PATH": "/absolute/path/to/credentials",
+        "LOG_MODE": "strict"
       }
     }
   }
@@ -151,7 +183,8 @@ Until the host has written `${ACCOUNTS_PATH}` and the matching per-account token
         "GOOGLE_CLIENT_ID": "your-google-oauth-client-id",
         "GOOGLE_CLIENT_SECRET": "your-google-oauth-client-secret",
         "ACCOUNTS_PATH": "/absolute/path/to/accounts.json",
-        "CREDENTIALS_PATH": "/absolute/path/to/credentials"
+        "CREDENTIALS_PATH": "/absolute/path/to/credentials",
+        "LOG_MODE": "strict"
       }
     }
   }

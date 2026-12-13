@@ -18,8 +18,7 @@
  *                               It is copied to a temp directory first, so a token refresh never
  *                               rewrites the original.
  * - MCP_GW_LIVE_ACCOUNT_EMAIL   the account in that accounts.json.
- * - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET   OAuth client for token refresh. When unset they are
- *                               read from the host repo at MCP_GW_LIVE_HOST_ROOT.
+ * - GOOGLE_CLIENT_ID / GOOGLE_CLIENT_SECRET   OAuth client for token refresh.
  * - MCP_GW_LIVE_DOC_ID          a dedicated test Doc (many tabs, some nested).
  * - MCP_GW_LIVE_SOURCE_TAB_ID   a filled tab in that Doc to copy (only ever read).
  * - MCP_GW_LIVE_MIN_TABS        optional; minimum tab count expected (default 41).
@@ -533,12 +532,10 @@ async function deleteSandbox(): Promise<{ deleted: number; refused: string[] }> 
   return { deleted, refused: refusedIds };
 }
 
-function readEmbeddedGoogleOAuthCredentials(hostRoot: string): { clientId: string; clientSecret: string } {
-  const source = fs.readFileSync(path.join(hostRoot, 'src/core/services/oauthCredentials.ts'), 'utf8');
-  const googleBlock = source.match(/google:\s*{([\s\S]*?)}/)?.[1] ?? '';
-  const clientId = googleBlock.match(/clientId:\s*'([^']+)'/)?.[1];
-  const clientSecret = googleBlock.match(/clientSecret:\s*'([^']+)'/)?.[1];
-  if (!clientId || !clientSecret) throw new ProbeError('Unable to locate embedded Google OAuth credentials in MCP_GW_LIVE_HOST_ROOT');
+function readGoogleOAuthCredentials(): { clientId: string; clientSecret: string } {
+  const clientId = process.env.GOOGLE_CLIENT_ID;
+  const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
+  if (!clientId || !clientSecret) throw new ProbeError('Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET for the live probe');
   return { clientId, clientSecret };
 }
 
@@ -610,13 +607,7 @@ liveDescribe('live: Docs tabs', { timeout: PROBE_TIMEOUT_MS }, () => {
       .map(([name]) => name);
     if (missing.length > 0) throw new ProbeError(`Set ${missing.join(', ')} to run the live Docs tabs probe`);
 
-    let clientId = process.env.GOOGLE_CLIENT_ID;
-    let clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    if (!clientId || !clientSecret) {
-      const hostRoot = process.env.MCP_GW_LIVE_HOST_ROOT;
-      if (!hostRoot) throw new ProbeError('Set GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET or MCP_GW_LIVE_HOST_ROOT');
-      ({ clientId, clientSecret } = stepSync('read the OAuth client from the host repo', () => readEmbeddedGoogleOAuthCredentials(hostRoot)));
-    }
+    const { clientId, clientSecret } = readGoogleOAuthCredentials();
 
     tempRoot = stepSync('copy the instance to a temp directory', () => copyInstance(env.instanceRoot));
     const root = tempRoot;
@@ -1238,13 +1229,7 @@ sheetsDescribe('live: Sheets tabs', { timeout: PROBE_TIMEOUT_MS }, () => {
       .map(([name]) => name);
     if (missing.length > 0) throw new ProbeError(`Set ${missing.join(', ')} to run the live Sheets tabs probe`);
 
-    let clientId = process.env.GOOGLE_CLIENT_ID;
-    let clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    if (!clientId || !clientSecret) {
-      const hostRoot = process.env.MCP_GW_LIVE_HOST_ROOT;
-      if (!hostRoot) throw new ProbeError('Set GOOGLE_CLIENT_ID/GOOGLE_CLIENT_SECRET or MCP_GW_LIVE_HOST_ROOT');
-      ({ clientId, clientSecret } = stepSync('read the OAuth client from the host repo', () => readEmbeddedGoogleOAuthCredentials(hostRoot)));
-    }
+    const { clientId, clientSecret } = readGoogleOAuthCredentials();
 
     // Fresh module graph: the Docs suite (if it ran) initialised the services
     // against its own temp copy, which its afterAll removed.

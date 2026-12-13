@@ -72,3 +72,21 @@ export class AccountError extends Error {
     this.name = 'AccountError';
   }
 }
+
+/**
+ * Account errors that carry their own recovery text to the tool result instead of becoming a
+ * renewal status: a refused sign-in file, a damaged or unreadable one, one written by a newer
+ * version, and a server started without its OAuth client. The account list reports them per
+ * account, so one bad file does not fail the whole list.
+ */
+export const SURFACED_ACCOUNT_ERROR_CODES: ReadonlySet<string> = new Set([
+  'CREDENTIAL_FILE_REFUSED',
+  'TOKEN_CORRUPT',
+  'TOKEN_PERMISSION_DENIED',
+  'TOKEN_SCHEMA_UNSUPPORTED',
+  'AUTH_NOT_CONFIGURED',
+]);
+
+export function isSurfacedAccountError(error: unknown): error is AccountError {
+  return error instanceof AccountError && SURFACED_ACCOUNT_ERROR_CODES.has(error.code);
+}

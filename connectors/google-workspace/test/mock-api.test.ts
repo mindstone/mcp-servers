@@ -447,8 +447,8 @@ describe('Google Workspace mock API happy paths', () => {
   it('surfaces operational Calendar/Contacts failures as InternalError with the real cause (not InvalidParams)', async () => {
     // Regression guard for the error-opacity follow-up: an operational Google API failure
     // must reach the user via toMcpError (InternalError + real message), NOT be re-thrown as
-    // InvalidParams — which the Rebel host re-labels ARG_VALIDATION_FAILED and hides behind
-    // generic "needs a bit more from you" copy. See docs/plans/260713_gws-error-opacity-followups.
+    // InvalidParams — which a host may re-label as an argument-validation failure and hide
+    // behind generic "needs a bit more from you" copy.
     installHappyPathGoogleApiMocks();
     mswServer.use(
       http.post('https://www.googleapis.com/calendar/v3/calendars/primary/events', () =>

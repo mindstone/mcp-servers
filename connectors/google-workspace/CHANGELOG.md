@@ -7,8 +7,17 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- The server now starts without `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`. It lists its tools, logs its sign-in mode at start-up, and every tool except `list_workspace_accounts` returns the steps to configure it instead of failing to start.
+- `list_workspace_accounts` now reports `authMode`, `connected`, `capabilities` and `tokenSource`, plus `action_required` and `next_step` when the server must be configured or its account connected. These describe the account this server serves, the first in `accounts.json`. When that account's problem needs a different fix, `next_step` points to its reason instead of asking to reconnect. `configure` comes first whatever the accounts show.
+- Saved sign-in files now record a `schemaVersion`. Files without one still load; a file written by a newer version is left untouched and the server asks to be updated. A `schemaVersion` that is not a whole number counts as a damaged file.
+
 ### Fixed
 
+- A damaged sign-in file and one the server may not read now get their own errors (logged as `TOKEN_CORRUPT` and `TOKEN_PERMISSION_DENIED`), each with its own fix, instead of one general load error. These, and a refused saved sign-in, now reach the tool result from a token refresh and from the calendar time zone lookup too, instead of becoming a retryable refresh failure, a signed-in account or a UTC answer. A token refresh no longer overwrites a sign-in file that changed into one the server cannot read while it ran. Each is logged with its code, and any other error reading the file now says what to do.
+- The start-up sign-in banner is written to stderr in every log mode, so it never reaches the MCP protocol stream. The README now documents `LOG_MODE=strict` for stdio hosts.
+- The live probes take the OAuth client only from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, use only the chosen account, and expect the server's real tool list.
 - Editing a calendar event (`manage_workspace_calendar_event` with `update_time`) now takes every field creating one does: description, location, guests, attachments, repeat rule, reminders and busy/free, as well as time, title and color, all in one update. Guests who stay on an edited guest list keep their replies, and new attachments are added to the ones already there.
 
 ## [0.5.14] - 2026-12-04

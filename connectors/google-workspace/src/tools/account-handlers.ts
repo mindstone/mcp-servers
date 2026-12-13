@@ -1,4 +1,5 @@
 import { getAccountManager } from '../modules/accounts/index.js';
+import { AUTH_NOT_CONFIGURED_RESOLUTION, type AuthMode } from '../modules/accounts/authMode.js';
 import { McpToolResponse, BaseToolArguments } from './types.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 
@@ -34,7 +35,9 @@ function buildPackageId(email: string): string {
  * @throws {McpError} If account manager fails to retrieve accounts
  */
 export async function handleListWorkspaceAccounts(): Promise<McpToolResponse> {
-  const accounts = await getAccountManager().listAccounts();
+  const accountManager = getAccountManager();
+  const accounts = await accountManager.listAccounts();
+  const authMode: AuthMode = accountManager.authMode;
 
   const enrichedAccounts = accounts.map(account => ({
     ...account,
@@ -58,11 +61,31 @@ export async function handleListWorkspaceAccounts(): Promise<McpToolResponse> {
   }
 
   const defaultPackageId = chosenIndex >= 0 ? enrichedAccounts[chosenIndex].package_id : '';
+  // This server serves the first account in the index (tools refuse any other email), so the
+  // summary describes that account; the others' own status stays in `accounts` for hosts that run
+  // an instance per account.
+  const served = enrichedAccounts[0];
+  const connected = authMode === 'bridge' && served?.auth_status?.valid === true;
+  const hasSavedSignIn = enrichedAccounts.some(a => a.auth_status && a.auth_status.status !== 'NO_TOKEN');
+  // An ERROR (a damaged, unreadable or newer saved sign-in) has its own remedy in its reason,
+  // which reconnecting may not fix, so the summary points there instead of saying "authenticate".
+  const servedHasOwnRemedy = served?.auth_status?.status === 'ERROR';
 
   return {
     content: [{
       type: 'text',
       text: JSON.stringify({
+        // The standard connector status fields; `accounts` below has the detail per account.
+        authMode,
+        connected,
+        capabilities: authMode === 'bridge' ? ['read', 'write'] : [],
+        tokenSource: hasSavedSignIn ? 'disk' : 'none',
+        ...(authMode === 'unconfigured'
+          ? { action_required: 'configure', next_step: AUTH_NOT_CONFIGURED_RESOLUTION }
+          : connected ? {}
+          : servedHasOwnRemedy
+            ? { next_step: "Follow the first account's auth_status.reason: it says what to do for it." }
+            : { action_required: 'authenticate' }),
         accounts: enrichedAccounts,
         default_package_id: defaultPackageId,
       }, null, 2)

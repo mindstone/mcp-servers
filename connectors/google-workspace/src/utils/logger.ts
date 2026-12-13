@@ -6,7 +6,7 @@ import { dirname } from 'path';
  * 
  * Supports two logging modes:
  * - normal: Uses appropriate console methods for each log level (error, warn, info, debug)
- * - strict: Routes all non-JSON-RPC messages to stderr for compatibility with tools like Claude desktop
+ * - strict: Routes all non-JSON-RPC messages to stderr, for MCP hosts that read stdout strictly
  * 
  * Configure via:
  * - LOG_MODE environment variable:

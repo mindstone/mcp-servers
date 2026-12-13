@@ -1,39 +1,39 @@
 import { OAuth2Client } from 'google-auth-library';
 import { RenewalWaitError, RenewalRejectedError } from '../../connectorRenewalClient.js';
 import { CoordinatedOAuth2Client } from '../../oauth/coordinatedClient.js';
-import { AccountError } from './types.js';
+import { AccountError, isSurfacedAccountError } from './types.js';
 import logger from '../../utils/logger.js';
+import { authModeBanner, notConfiguredError, resolveAuthMode, type AuthMode } from './authMode.js';
 
 export class GoogleOAuthClient {
   private oauth2Client?: OAuth2Client;
-  private clientId: string;
-  private clientSecret: string;
+  private clientId?: string;
+  private clientSecret?: string;
   private initialized: boolean = false;
+  /** Resolved once, here, and never re-read from the environment. */
+  readonly authMode: AuthMode;
 
   constructor() {
-    const clientId = process.env.GOOGLE_CLIENT_ID;
-    const clientSecret = process.env.GOOGLE_CLIENT_SECRET;
-    
-    if (!clientId || !clientSecret) {
-      throw new AccountError(
-        'Missing OAuth credentials',
-        'AUTH_CONFIG_ERROR',
-        'GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET must be provided'
-      );
+    this.authMode = resolveAuthMode();
+    // warn, not info: in the default log mode info goes to stdout, which is the MCP protocol stream.
+    logger.warn(authModeBanner(this.authMode));
+    if (this.authMode === 'bridge') {
+      this.clientId = process.env.GOOGLE_CLIENT_ID;
+      this.clientSecret = process.env.GOOGLE_CLIENT_SECRET;
     }
-
-    this.clientId = clientId;
-    this.clientSecret = clientSecret;
-    logger.info('Initializing OAuth client...');
   }
 
   /**
    * Ensures the OAuth client is initialized without a local callback server.
    * The MCP host owns OAuth URL generation and callback handling.
+   * In `unconfigured` mode this throws the setup instructions instead.
    */
   private async ensureInitialized(): Promise<void> {
     if (this.initialized && this.oauth2Client) {
       return;
+    }
+    if (this.authMode === 'unconfigured' || !this.clientId || !this.clientSecret) {
+      throw notConfiguredError();
     }
 
     this.oauth2Client = new CoordinatedOAuth2Client(this.clientId, this.clientSecret);
@@ -56,6 +56,7 @@ export class GoogleOAuthClient {
    * @throws Error if called before initialization
    */
   getAuthClientSync(): OAuth2Client {
+    if (this.authMode === 'unconfigured') throw notConfiguredError();
     if (!this.oauth2Client) {
       throw new AccountError(
         'OAuth client not initialized',
@@ -125,6 +126,8 @@ export class GoogleOAuthClient {
       return credentials;
     } catch (error) {
       if (error instanceof RenewalWaitError || error instanceof RenewalRejectedError) throw error;
+      // A refused, damaged or newer saved sign-in read during the refresh keeps its own guidance.
+      if (isSurfacedAccountError(error)) throw error;
       // Preserve the underlying error message and chain via `cause`. Previously
       // this catch threw a hardcoded `'Failed to refresh token'`, which meant
       // TokenManager's substring detection for `invalid_grant` / `revoked` /

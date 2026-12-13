@@ -1,5 +1,5 @@
 import logger from './logger.js';
-import { initializeAccountModule } from '../modules/accounts/index.js';
+import { getAccountManager, initializeAccountModule } from '../modules/accounts/index.js';
 import { initializeGmailModule } from '../modules/gmail/index.js';
 import { initializeCalendarModule } from '../modules/calendar/index.js';
 import { initializeDriveModule } from '../modules/drive/index.js';
@@ -55,6 +55,13 @@ export async function initializeAllServices(): Promise<void> {
     // Initialize account module first as other services depend on it
     logger.info('Initializing account module...');
     await initializeAccountModule();
+
+    // Without the OAuth client the Google services cannot start; the server still runs, the
+    // account list reports the mode, and every other tool returns the setup instructions.
+    if (getAccountManager().authMode === 'unconfigured') {
+      logger.warn('Google services not started: sign-in is not configured');
+      return;
+    }
 
     // Initialize remaining services in parallel
     logger.info('Initializing service modules in parallel...');

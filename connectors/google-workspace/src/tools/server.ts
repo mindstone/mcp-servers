@@ -207,6 +207,8 @@ import {
 
 // Import error types
 import { AccountError } from '../modules/accounts/types.js';
+import { getAccountManager } from '../modules/accounts/index.js';
+import { notConfiguredError } from '../modules/accounts/authMode.js';
 
 // Import service initializer
 import { initializeAllServices } from '../utils/service-initializer.js';
@@ -464,6 +466,11 @@ export class GSuiteServer {
           throw new Error(errorMessage);
         }
         
+        // Unconfigured: only the account list runs (it reports the mode); the rest return setup steps.
+        if (tool.name !== 'list_workspace_accounts' && getAccountManager().authMode === 'unconfigured') {
+          throw notConfiguredError();
+        }
+
         let result;
         // Use the canonical tool name for the switch
         switch (tool.name) {

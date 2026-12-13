@@ -1,7 +1,8 @@
 import fs from 'fs/promises';
 import fsSync from 'fs';
 import path from 'path';
-import { AccountError, TokenStatus, TokenRenewalResult } from './types.js';
+import { AccountError, TokenStatus, TokenRenewalResult, isSurfacedAccountError } from './types.js';
+import { TokenFileError, decodeTokenFile, encodeTokenFile, TOKEN_FILE_SCHEMA_VERSION } from './tokenFile.js';
 import { GoogleOAuthClient } from './oauth.js';
 import logger from '../../utils/logger.js';
 import { atomicCredentialWrite, sweepStaleTemps } from '../../utils/atomicCredentialWrite.js';
@@ -18,6 +19,16 @@ import { isRefreshTokenInvalidError } from './unauthorized.js';
  * Focuses on basic token storage, retrieval, and refresh.
  * Auth issues are handled via 401 responses rather than pre-validation.
  */
+function schemaUnsupportedError(error: TokenFileError): AccountError {
+  logger.warn('Saved sign-in file has a schema this version cannot read', { code: 'TOKEN_SCHEMA_UNSUPPORTED', detail: error.message });
+  return new AccountError(
+    'Saved sign-in was written by a newer version',
+    'TOKEN_SCHEMA_UNSUPPORTED',
+    `${error.message}. Update this MCP server to the latest version; the file has been left unchanged.`,
+    error
+  );
+}
+
 export class TokenManager {
   private readonly credentialsPath: string;
   private oauthClient?: GoogleOAuthClient;
@@ -46,11 +57,16 @@ export class TokenManager {
 
   async saveToken(email: string, tokenData: any): Promise<void> {
     logger.info('Saving account token');
+    // Only a missing file or one this server can read is replaced. A file it refused to read
+    // (newer version, damaged, unreadable) is never overwritten, even by a refresh that started
+    // before the file changed: in bridge mode the host owns the sign-in, and reconnecting there
+    // replaces the file.
+    await this.readTokenFile(email);
     try {
       // Ensure base credentials directory exists with restrictive permissions
       await fs.mkdir(this.credentialsPath, { recursive: true, mode: 0o700 });
       const tokenPath = this.getTokenPath(email);
-      await atomicCredentialWrite(tokenPath, JSON.stringify(tokenData, null, 2), { mode: 0o600 });
+      await atomicCredentialWrite(tokenPath, encodeTokenFile(tokenData), { mode: 0o600 });
       this.registerCredential(email, tokenData);
       logger.debug('Token saved successfully');
     } catch (error) {
@@ -63,18 +79,20 @@ export class TokenManager {
     }
   }
 
-  async loadToken(email: string): Promise<any> {
-    logger.debug('Loading account token');
+  /**
+   * Reads and decodes an account's token file: null when there is none, otherwise the decoded
+   * file, or the AccountError that says what is wrong with it and how to fix it.
+   */
+  private async readTokenFile(
+    email: string
+  ): Promise<{ tokenPath: string; data: string; decoded: ReturnType<typeof decodeTokenFile> } | null> {
+    const tokenPath = this.getTokenPath(email);
+    let data: string | null;
     try {
-      const data = await readCredentialFile(this.getTokenPath(email));
-      // File doesn't exist - return null to trigger OAuth flow
-      if (data === null) { this.registerCredential(email, null); return null; }
-      const token: unknown = JSON.parse(data);
-      this.registerCredential(email, token);
-      return token;
+      data = await readCredentialFile(tokenPath);
     } catch (error) {
       if (error instanceof CredentialFileRefusedError) {
-        logger.warn('Refused to read a saved sign-in file', { reason: error.reason });
+        logger.warn('Refused to read a saved sign-in file', { code: 'CREDENTIAL_FILE_REFUSED', reason: error.reason });
         throw new AccountError(
           'Saved sign-in was not read',
           'CREDENTIAL_FILE_REFUSED',
@@ -82,12 +100,60 @@ export class TokenManager {
           error
         );
       }
+      const code = (error as NodeJS.ErrnoException | undefined)?.code;
+      if (code === 'EACCES' || code === 'EPERM') {
+        logger.warn('No permission to read a saved sign-in file', { code: 'TOKEN_PERMISSION_DENIED', cause: code });
+        throw new AccountError(
+          'No permission to read the saved sign-in',
+          'TOKEN_PERMISSION_DENIED',
+          `This server cannot read ${path.basename(tokenPath)} in its credentials folder (CREDENTIALS_PATH). ` +
+            'Give the user running it read and write access to that file, then try again.',
+          error
+        );
+      }
       throw new AccountError(
         'Failed to load token',
         'TOKEN_LOAD_ERROR',
-        'Please ensure the token file exists and is readable'
+        'Please ensure the token file exists and is readable',
+        error
       );
     }
+    if (data === null) return null;
+
+    let decoded: ReturnType<typeof decodeTokenFile>;
+    try {
+      decoded = decodeTokenFile(data);
+    } catch (error) {
+      if (error instanceof TokenFileError && error.kind === 'unsupported_version') {
+        // Left as it is: a newer version of this server wrote it, and overwriting would lose it.
+        throw schemaUnsupportedError(error);
+      }
+      // Not deleted: the host may share or relay this folder, and reconnecting replaces the file.
+      logger.warn('Saved sign-in file is damaged', { code: 'TOKEN_CORRUPT' });
+      throw new AccountError(
+        'Saved sign-in is damaged',
+        'TOKEN_CORRUPT',
+        'The saved sign-in for this account could not be read. Reconnect the Google account to replace it.',
+        error
+      );
+    }
+    return { tokenPath, data, decoded };
+  }
+
+  async loadToken(email: string): Promise<any> {
+    logger.debug('Loading account token');
+    const file = await this.readTokenFile(email);
+    // File doesn't exist - return null to trigger OAuth flow
+    if (file === null) { this.registerCredential(email, null); return null; }
+    const { tokenPath, data, decoded } = file;
+
+    if (decoded.fromVersion < TOKEN_FILE_SCHEMA_VERSION) {
+      // Keep the old file beside the new one, then save the upgraded shape.
+      await atomicCredentialWrite(`${tokenPath}.v${decoded.fromVersion}.bak`, data, { mode: 0o600 });
+      await this.saveToken(email, decoded.token);
+    }
+    this.registerCredential(email, decoded.token);
+    return decoded.token;
   }
 
 
@@ -155,6 +221,8 @@ export class TokenManager {
     try {
       return { ok: true, token: await attemptRefresh() };
     } catch (error) {
+      // Not a refresh failure: retrying cannot help, and the error carries its own guidance.
+      if (isSurfacedAccountError(error)) throw error;
       if (isRefreshTokenInvalidError(error)) {
         logger.error('Refresh token is invalid or revoked');
         return { ok: false, invalidGrant: true };
@@ -164,11 +232,17 @@ export class TokenManager {
         logger.warn('First refresh attempt failed, trying once more');
         return { ok: true, token: await attemptRefresh() };
       } catch (secondError) {
+        if (isSurfacedAccountError(secondError)) throw secondError;
         // Re-classify the retry failure: a transient blip followed by an invalid_grant is
         // still a dead grant, so it must not be mislabelled as retryable.
         if (isRefreshTokenInvalidError(secondError)) {
           logger.error('Refresh token is invalid or revoked (surfaced on retry)');
           return { ok: false, invalidGrant: true };
+        }
+        // The saved file may be what stopped the refresh (it changed while the refresh waited):
+        // its own error, with its own fix, beats a retryable failure.
+        try { await this.readTokenFile(email); } catch (fileError) {
+          if (isSurfacedAccountError(fileError)) throw fileError;
         }
         logger.error('Both refresh attempts failed, but refresh token may still be valid');
         return { ok: false, invalidGrant: false };
@@ -255,13 +329,17 @@ export class TokenManager {
         token
       };
     } catch (error) {
-      // A refused sign-in file reaches the tool result with its own guidance, not a renewal status.
-      if (error instanceof AccountError && error.code === 'CREDENTIAL_FILE_REFUSED') throw error;
+      // A refused, damaged or unreadable sign-in file, or a server without its OAuth client,
+      // reaches the tool result with its own guidance, not a renewal status.
+      if (isSurfacedAccountError(error)) throw error;
       logger.error('Token auto-renewal error', error as Error);
       return {
         success: false,
         status: 'ERROR',
-        reason: 'Token auto-renewal failed'
+        // The reason is what the caller follows, so it names a fix.
+        reason: error instanceof AccountError
+          ? `${error.message}. ${error.resolution}`
+          : 'Token auto-renewal failed. Reconnect the Google account if this keeps happening.'
       };
     }
   }
@@ -356,8 +434,9 @@ export class TokenManager {
         requiredScopes: token.scope ? token.scope.split(' ') : undefined
       };
     } catch (error) {
-      // A refused sign-in file reaches the tool result with its own guidance, not a renewal status.
-      if (error instanceof AccountError && error.code === 'CREDENTIAL_FILE_REFUSED') throw error;
+      // A refused, damaged or unreadable sign-in file, or a server without its OAuth client,
+      // reaches the tool result with its own guidance, not a renewal status.
+      if (isSurfacedAccountError(error)) throw error;
       logger.error('Token validation error', error as Error);
       return {
         valid: false,

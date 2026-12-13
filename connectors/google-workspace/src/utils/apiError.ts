@@ -106,7 +106,7 @@ export function isShortWindowFailure(error: unknown): boolean {
 
 /**
  * The short window ('minute' or 'second') a Google quota message names, using
- * the same tests Rebel's host applied to Google's raw text before this summary
+ * the same tests the host applied to Google's raw text before this summary
  * existed (not daily; `quota exceeded`; `per minute` or `per second`), so every
  * message the host retried then still yields a summary it retries, and no other.
  */
@@ -160,7 +160,7 @@ export function googleFailureNextStep(kind: GoogleFailureKind): string {
 /**
  * A connector-written summary of a Google failure: what happened, the HTTP
  * status, Google's reason code and what to do next. Google's text only picks
- * the wording; none of it is copied in. Rebel's host reads this text: a
+ * the wording; none of it is copied in. The host reads this text: a
  * per-minute (or per-second) quota 403 says `quota exceeded per minute` and
  * `(status 403)` (retried), and only the daily branch says `daily` (stops).
  */
@@ -274,9 +274,14 @@ const AUTH_HANDOFF_CODES = new Set([
   'AUTH_REQUIRED',
   'HOST_ORCHESTRATED_AUTH_REQUIRED',
   'TEMPORARY_AUTH_ERROR',
-  // Like TEMPORARY_AUTH_ERROR: passed through so its resolution survives; formatErrorResponse
-  // does not map it to the reconnect handoff.
+  // Like TEMPORARY_AUTH_ERROR: passed through so their resolution survives; formatErrorResponse
+  // does not map them to the reconnect handoff. The sign-in file and setup codes match
+  // SURFACED_ACCOUNT_ERROR_CODES in modules/accounts/types.ts.
   'CREDENTIAL_FILE_REFUSED',
+  'TOKEN_CORRUPT',
+  'TOKEN_PERMISSION_DENIED',
+  'TOKEN_SCHEMA_UNSUPPORTED',
+  'AUTH_NOT_CONFIGURED',
 ]);
 
 /**
