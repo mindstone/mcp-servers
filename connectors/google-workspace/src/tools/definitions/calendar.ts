@@ -1,5 +1,100 @@
 import { ToolMetadata } from "../../modules/tools/registry.js";
 
+// The event fields create and edit both take, so editing can change anything creating can set.
+const EVENT_FIELDS = {
+  description: {
+    type: 'string',
+    description: 'Optional event description'
+  },
+  location: {
+    type: 'string',
+    description: 'Event location (e.g., "Conference Room A" or "123 Main St, City")'
+  },
+  attendees: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        email: {
+          type: 'string',
+          description: 'Attendee email address'
+        }
+      },
+      required: []
+    },
+    description: 'Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies).'
+  },
+  attachments: {
+    type: 'array',
+    description: 'Optional files to attach. Each is an existing Drive file (driveFileId) or base64 content, which is uploaded to the user\'s Drive first. If any attachment fails, the event is left as it was; files already uploaded stay in Drive. When editing, these are added to the event\'s existing attachments.',
+    items: {
+      type: 'object',
+      properties: {
+        driveFileId: {
+          type: 'string',
+          description: 'ID of an existing Drive file to attach'
+        },
+        content: {
+          type: 'string',
+          description: 'Base64 file content to upload to the user\'s Drive and attach (use instead of driveFileId)'
+        },
+        name: {
+          type: 'string',
+          description: 'Attachment title shown on the event'
+        },
+        mimeType: {
+          type: 'string',
+          description: 'MIME type of the file (e.g., application/pdf)'
+        }
+      }
+    }
+  },
+  recurrence: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'RRULE strings for recurring events (e.g., ["RRULE:FREQ=WEEKLY"])'
+  },
+  reminders: {
+    type: 'object',
+    description: 'Custom reminders for this event. Example: { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 10 }, { "method": "email", "minutes": 1440 }] }',
+    properties: {
+      useDefault: {
+        type: 'boolean',
+        description: 'Use calendar default reminders (default: true). Set false to use custom overrides.'
+      },
+      overrides: {
+        type: 'array',
+        description: 'Custom reminder overrides. Only used when useDefault is false.',
+        items: {
+          type: 'object',
+          properties: {
+            method: {
+              type: 'string',
+              enum: ['popup', 'email'],
+              description: 'Reminder method: "popup" for notification, "email" for email reminder'
+            },
+            minutes: {
+              type: 'number',
+              description: 'Minutes before event to send reminder (e.g., 10, 60, 1440 for 1 day)'
+            }
+          },
+          required: ['method', 'minutes']
+        }
+      }
+    }
+  },
+  color_id: {
+    type: 'string',
+    enum: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
+    description: 'Event color ID (1-11). Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato'
+  },
+  transparency: {
+    type: 'string',
+    enum: ['opaque', 'transparent'],
+    description: 'Event availability visibility: "opaque" shows as busy, "transparent" shows as free'
+  }
+};
+
 // Calendar Tools
 export const calendarTools: ToolMetadata[] = [
   {
@@ -243,7 +338,7 @@ Usage examples:
   {
     name: 'manage_workspace_calendar_event',
     category: 'Calendar/Events',
-    description: `Manage calendar event responses and updates including accept/decline, propose new times, update event times, rename events, and set event color.
+    description: `Manage calendar event responses and edit events: accept/decline, propose new times, and change anything creating an event can set (time, title, description, location, guests, attachments, repeat rule, reminders, color, busy/free).
     
     IMPORTANT: Before managing events:
     1. Verify account access with list_workspace_accounts
@@ -253,7 +348,7 @@ Usage examples:
     Common Actions:
     - Accept/Decline invitations
     - Propose alternative times
-    - Update existing events (time, title, color) with 'update_time': pass new_times, summary, or both
+    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are
     - Add comments to responses
     - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars
     
@@ -327,15 +422,11 @@ Usage examples:
           },
           description: 'New proposed times for the event'
         },
-        color_id: {
-          type: 'string',
-          enum: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
-          description: 'Event color ID (1-11). Only works with update_time action on events you organize. Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato'
-        },
         summary: {
           type: 'string',
-          description: 'New event title (rename). Only works with update_time action; new_times may be omitted when only renaming.'
+          description: 'New event title (rename). Only works with update_time action.'
         },
+        ...EVENT_FIELDS,
         calendar_id: {
           type: 'string',
           description: "Calendar ID holding the event. Defaults to 'primary' (your calendar). Get shared calendar IDs from list_workspace_calendars."
@@ -431,14 +522,6 @@ Usage examples:
           type: 'string',
           description: 'Event title'
         },
-        description: {
-          type: 'string',
-          description: 'Optional event description'
-        },
-        location: {
-          type: 'string',
-          description: 'Event location (e.g., "Conference Room A" or "123 Main St, City")'
-        },
         start: {
           type: 'object',
           properties: {
@@ -473,89 +556,7 @@ Usage examples:
             }
           }
         },
-        attendees: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              email: {
-                type: 'string',
-                description: 'Attendee email address'
-              }
-            },
-            required: []
-          },
-          description: 'Optional list of event attendees'
-        },
-        attachments: {
-          type: 'array',
-          description: 'Optional files to attach. Each is an existing Drive file (driveFileId) or base64 content, which is uploaded to the user\'s Drive first. If any attachment fails, no event is created.',
-          items: {
-            type: 'object',
-            properties: {
-              driveFileId: {
-                type: 'string',
-                description: 'ID of an existing Drive file to attach'
-              },
-              content: {
-                type: 'string',
-                description: 'Base64 file content to upload to the user\'s Drive and attach (use instead of driveFileId)'
-              },
-              name: {
-                type: 'string',
-                description: 'Attachment title shown on the event'
-              },
-              mimeType: {
-                type: 'string',
-                description: 'MIME type of the file (e.g., application/pdf)'
-              }
-            }
-          }
-        },
-        recurrence: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'RRULE strings for recurring events (e.g., ["RRULE:FREQ=WEEKLY"])'
-        },
-        reminders: {
-          type: 'object',
-          description: 'Custom reminders for this event. Example: { "useDefault": false, "overrides": [{ "method": "popup", "minutes": 10 }, { "method": "email", "minutes": 1440 }] }',
-          properties: {
-            useDefault: {
-              type: 'boolean',
-              description: 'Use calendar default reminders (default: true). Set false to use custom overrides.'
-            },
-            overrides: {
-              type: 'array',
-              description: 'Custom reminder overrides. Only used when useDefault is false.',
-              items: {
-                type: 'object',
-                properties: {
-                  method: {
-                    type: 'string',
-                    enum: ['popup', 'email'],
-                    description: 'Reminder method: "popup" for notification, "email" for email reminder'
-                  },
-                  minutes: {
-                    type: 'number',
-                    description: 'Minutes before event to send reminder (e.g., 10, 60, 1440 for 1 day)'
-                  }
-                },
-                required: ['method', 'minutes']
-              }
-            }
-          }
-        },
-        color_id: {
-          type: 'string',
-          enum: ['1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11'],
-          description: 'Event color ID (1-11). Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato'
-        },
-        transparency: {
-          type: 'string',
-          enum: ['opaque', 'transparent'],
-          description: 'Event availability visibility: "opaque" shows as busy, "transparent" shows as free'
-        }
+        ...EVENT_FIELDS
       },
       required: ['summary', 'start', 'end']
     }

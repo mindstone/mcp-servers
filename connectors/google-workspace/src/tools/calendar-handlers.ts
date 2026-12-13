@@ -3,7 +3,7 @@ import { DriveService } from '../modules/drive/service.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { toMcpError } from '../utils/apiError.js';
 import { getAccountManager, validateEmail, resolveEmail, AccountError } from '../modules/accounts/index.js';
-import { EventResponse, EventTime } from '../modules/calendar/types.js';
+import { EditableEventFields, EventResponse, EventTime } from '../modules/calendar/types.js';
 import { google } from 'googleapis';
 import { wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
@@ -582,11 +582,43 @@ export async function handleGetWorkspaceCalendarEvent(params: any) {
   });
 }
 
+/**
+ * The event fields create and edit both take (everything but title, time and calendar),
+ * read the same way for both.
+ */
+function readEventFields(params: any): Omit<EditableEventFields, 'summary'> {
+  const { description, location, attendees, attachments, recurrence, reminders, transparency } = params;
+  return {
+    description,
+    location,
+    attendees,
+    attachments: attachments?.map((attachment: {
+      driveFileId?: string;
+      content?: string;
+      name: string;
+      mimeType: string;
+      size?: number;
+    }) => ({
+      driveFileId: attachment.driveFileId,
+      content: attachment.content,
+      name: attachment.name,
+      mimeType: attachment.mimeType,
+      size: attachment.size
+    })),
+    recurrence,
+    // Normalize reminders: if overrides provided but useDefault not set, default to false
+    reminders: reminders?.overrides && reminders.useDefault === undefined
+      ? { ...reminders, useDefault: false }
+      : reminders,
+    colorId: readAliasedString(params, 'color_id', 'colorId'),
+    transparency
+  };
+}
+
 export async function handleCreateWorkspaceCalendarEvent(params: any) {
   await initializeServices();
-  const { summary, description, location, start, end, attendees, attachments, recurrence, reminders, transparency } = params;
+  const { summary, start, end, attendees } = params;
   const calendarId = readAliasedString(params, 'calendar_id', 'calendarId');
-  const colorId = readAliasedString(params, 'color_id', 'colorId');
   
   // Resolve email - uses instance account if not provided, validates if provided
   const email = await resolveEmail(params);
@@ -696,32 +728,10 @@ export async function handleCreateWorkspaceCalendarEvent(params: any) {
       const createdEvent = await calendarService.createEvent({
         email,
         summary,
-        description,
-        location,
         start,
         end,
-        attendees,
-        attachments: attachments?.map((attachment: {
-          driveFileId?: string;
-          content?: string;
-          name: string;
-          mimeType: string;
-          size?: number;
-        }) => ({
-          driveFileId: attachment.driveFileId,
-          content: attachment.content,
-          name: attachment.name,
-          mimeType: attachment.mimeType,
-          size: attachment.size
-        })),
         calendarId,
-        recurrence,
-        // Normalize reminders: if overrides provided but useDefault not set, default to false
-        reminders: reminders?.overrides && reminders.useDefault === undefined
-          ? { ...reminders, useDefault: false }
-          : reminders,
-        colorId,
-        transparency
+        ...readEventFields(params)
       });
       return wrapUntrustedJsonControls(createdEvent, 'google-workspace:calendar:event/create', ['attachments.*.fileId']);
     } catch (error) {
@@ -741,8 +751,8 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
   const { action, comment } = params;
   const eventId = readAliasedString(params, 'event_id', 'eventId');
   const newTimes = (params.new_times ?? params.newTimes) as Array<{ start: EventTime; end: EventTime }> | undefined;
-  const colorId = readAliasedString(params, 'color_id', 'colorId');
   const calendarId = readAliasedString(params, 'calendar_id', 'calendarId');
+  const fields = readEventFields(params);
   const summary = typeof params.summary === 'string' ? params.summary : undefined;
   
   // Resolve email - uses instance account if not provided, validates if provided
@@ -769,6 +779,8 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
     );
   }
 
+  if (action === 'update_time') fields.attendees?.forEach(attendee => validateEmail(attendee.email));
+
   return accountManager.withTokenRenewal(email, async () => {
     try {
       const managedEvent = await calendarService.manageEvent({
@@ -777,7 +789,7 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
         action,
         comment,
         newTimes,
-        colorId,
+        ...fields,
         summary,
         calendarId
       });

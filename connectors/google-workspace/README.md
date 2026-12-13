@@ -199,7 +199,7 @@ An anchor read returns its `continuationToken` at `anchorValues.continuationToke
 
 ### Calendar attachments
 
-Event attachments are returned as Drive references: the file's `fileId` and its link, each when Google provides it. When an attachment has a `fileId`, open it with `download_drive_file`, passing that ID. When creating an event, each attachment is either an existing Drive file (`driveFileId`, the same Drive ID a read returns as `fileId`) or `content`, a base64-encoded string, which is uploaded to your Drive first. If any attachment fails, the event is not created; files already uploaded for it stay in your Drive.
+Event attachments are returned as Drive references: the file's `fileId` and its link, each when Google provides it. When an attachment has a `fileId`, open it with `download_drive_file`, passing that ID. When creating an event, each attachment is either an existing Drive file (`driveFileId`, the same Drive ID a read returns as `fileId`) or `content`, a base64-encoded string, which is uploaded to your Drive first. Editing an event (`manage_workspace_calendar_event` with `update_time`) takes attachments in the same forms and adds them to the ones the event already has. If any attachment fails, the event is not created or changed; files already uploaded for it stay in your Drive.
 
 ### Shared drives
 

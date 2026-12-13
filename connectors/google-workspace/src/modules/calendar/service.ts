@@ -481,7 +481,7 @@ export class CalendarService {
         throw new CalendarError(
           `Attachment "${label}" needs either a Drive file ID (driveFileId) or base64 content`,
           'INVALID_REQUEST',
-          'No event was created'
+          'Nothing was saved to the calendar'
         );
       }
 
@@ -500,7 +500,7 @@ export class CalendarService {
         throw new CalendarError(
           `Could not ${attachment.driveFileId ? 'find the Drive file for' : 'upload'} attachment "${label}": ${describeError(error)}`,
           'ATTACHMENT_ERROR',
-          'No event was created',
+          'Nothing was saved to the calendar',
           error
         );
       }
@@ -509,7 +509,7 @@ export class CalendarService {
         throw new CalendarError(
           `Drive returned no link for attachment "${label}"`,
           'ATTACHMENT_ERROR',
-          'No event was created'
+          'Nothing was saved to the calendar'
         );
       }
       resolved.push({
@@ -832,10 +832,13 @@ export class CalendarService {
   /**
    * Manage calendar event responses and updates
    */
-  async manageEvent({ email, eventId, action, comment, newTimes, colorId, summary, calendarId }: ManageEventParams): Promise<ManageEventResponse> {
+  async manageEvent({ email, eventId, action, comment, newTimes, calendarId, attachments = [], attendees, ...fields }: ManageEventParams): Promise<ManageEventResponse> {
     assertPathId(eventId, 'event_id');
     const calendar = await this.getCalendarClient(email);
     const targetCalendarId = assertPathId(calendarId || 'primary', 'calendar_id');
+
+    // Resolved before the Calendar call and its retry, so that retry never uploads twice.
+    const newAttachments = action === 'update_time' ? await this.resolveAttachmentsForInsert(email, attachments) : [];
 
     return this.handleCalendarOperation(email, async () => {
       const event = await calendar.events.get({
@@ -927,11 +930,24 @@ export class CalendarService {
 
         case 'update_time': {
           const hasNewTime = !!newTimes && newTimes.length > 0;
-          if (!hasNewTime && summary === undefined) {
+          const changes: CalendarEvent = Object.fromEntries(
+            // null is dropped too: an omitted field must never clear what the event has.
+            Object.entries(fields).filter(([, value]) => value != null)
+          );
+          if (attendees) {
+            // The list given is the new guest list; guests already on it keep their replies.
+            const existing = event.data.attendees ?? [];
+            changes.attendees = attendees.map(({ email: guest }) =>
+              existing.find(a => a.email?.toLowerCase() === guest.toLowerCase()) ?? { email: guest });
+          }
+          if (newAttachments.length > 0) {
+            changes.attachments = [...(event.data.attachments ?? []), ...newAttachments];
+          }
+          if (!hasNewTime && Object.keys(changes).length === 0) {
             throw new CalendarError(
-              'No new time provided',
+              'Nothing to change',
               'INVALID_REQUEST',
-              'Please provide the new time for the event'
+              'Pass new_times or at least one event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency)'
             );
           }
 
@@ -947,11 +963,12 @@ export class CalendarService {
             calendarId: targetCalendarId,
             eventId,
             requestBody: {
-              ...(hasNewTime ? { start: newTimes[0].start, end: newTimes[0].end } : {}),
-              ...(summary !== undefined ? { summary } : {}),
-              colorId
+              ...changes,
+              ...(hasNewTime ? { start: newTimes[0].start, end: newTimes[0].end } : {})
             },
-            sendUpdates: 'all'
+            sendUpdates: 'all',
+            // Calendar drops attachments from the request without this.
+            ...(newAttachments.length > 0 ? { supportsAttachments: true } : {})
           });
           const { kept, notKept } = await restoreSingleChanges(calendar, targetCalendarId, eventId, updatedEvent.start?.timeZone ?? newZone ?? undefined, singleChanges);
 

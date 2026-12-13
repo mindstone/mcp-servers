@@ -14,7 +14,7 @@ type ToolResponse = {
   content: Array<{ text: string }>;
 };
 
-type RecordedRequest = { method: string; calendarId: string; eventId: string; sendUpdates?: string | null; body?: Record<string, unknown> };
+type RecordedRequest = { method: string; calendarId: string; eventId: string; sendUpdates?: string | null; supportsAttachments?: string | null; body?: Record<string, unknown> };
 
 let directory: string | undefined;
 
@@ -29,7 +29,7 @@ async function loadServer() {
     access_token: 'test-access-token',
     refresh_token: 'test-refresh-token',
     expiry_date: Date.now() + 3_600_000,
-    scope: 'https://www.googleapis.com/auth/calendar',
+    scope: 'https://www.googleapis.com/auth/calendar https://www.googleapis.com/auth/drive',
   }));
 
   vi.stubEnv('ACCOUNTS_PATH', path.join(directory, 'accounts.json'));
@@ -91,8 +91,11 @@ function recordCalendarRequests(): RecordedRequest[] {
     }),
     http.patch(route, async ({ params, request }) => {
       const body = await request.json() as Record<string, unknown>;
-      const sendUpdates = new URL(request.url).searchParams.get('sendUpdates');
-      requests.push({ method: 'PATCH', calendarId: String(params.calendarId), eventId: String(params.eventId), sendUpdates, body });
+      const query = new URL(request.url).searchParams;
+      requests.push({
+        method: 'PATCH', calendarId: String(params.calendarId), eventId: String(params.eventId),
+        sendUpdates: query.get('sendUpdates'), supportsAttachments: query.get('supportsAttachments'), body,
+      });
       return HttpResponse.json({ id: String(params.eventId), htmlLink: 'https://calendar.google.com/event?eid=x' });
     }),
     http.delete(route, ({ params }) => {
@@ -155,7 +158,105 @@ describe('manage_workspace_calendar_event update_time', () => {
     expect(requests[1].body).toEqual({ summary: 'Renamed only' });
   });
 
-  it('still refuses update_time with neither a new time nor a title', async () => {
+  it('changes the location alone, leaving the time and title as they are', async () => {
+    const requests = recordCalendarRequests();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-loc', action: 'update_time', location: '1 Example Street, Springfield',
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(requests[1]).toMatchObject({ method: 'PATCH', sendUpdates: 'all' });
+    expect(requests[1].body).toEqual({ location: '1 Example Street, Springfield' });
+  });
+
+  it('takes the same fields as create in one update, and keeps replies of guests who stay', async () => {
+    const requests = recordCalendarRequests();
+    mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-guests`, () => HttpResponse.json({
+      id: 'evt-guests',
+      attendees: [
+        { email: 'alice@example.com', responseStatus: 'accepted' },
+        { email: 'bob@example.com', responseStatus: 'declined' },
+      ],
+    })));
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-guests',
+      action: 'update_time',
+      description: 'Agenda attached',
+      attendees: [{ email: 'Alice@example.com' }, { email: 'carol@example.com' }],
+      recurrence: ['RRULE:FREQ=WEEKLY'],
+      reminders: { overrides: [{ method: 'popup', minutes: 10 }] },
+      transparency: 'transparent',
+      color_id: '5',
+    });
+
+    expect(response.isError).toBeFalsy();
+    const patches = requests.filter(r => r.method === 'PATCH');
+    expect(patches).toHaveLength(1);
+    expect(patches[0].body).toEqual({
+      description: 'Agenda attached',
+      attendees: [{ email: 'alice@example.com', responseStatus: 'accepted' }, { email: 'carol@example.com' }],
+      recurrence: ['RRULE:FREQ=WEEKLY'],
+      reminders: { overrides: [{ method: 'popup', minutes: 10 }], useDefault: false },
+      transparency: 'transparent',
+      colorId: '5',
+    });
+  });
+
+  it('adds a Drive file to the attachments the event already has', async () => {
+    const requests = recordCalendarRequests();
+    const existing = { fileId: 'old-file', fileUrl: 'https://drive.google.com/file/d/old-file/view', title: 'Notes.pdf', mimeType: 'application/pdf' };
+    mswServer.use(
+      http.get(`${CALENDARS_ROOT}/primary/events/evt-files`, () => HttpResponse.json({ id: 'evt-files', attachments: [existing] })),
+      http.get('https://www.googleapis.com/drive/v3/files/:fileId', ({ params }) => HttpResponse.json({
+        id: String(params.fileId), name: 'Agenda.pdf', mimeType: 'application/pdf',
+        webViewLink: `https://drive.google.com/file/d/${String(params.fileId)}/view`,
+      })),
+    );
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-files', action: 'update_time',
+      attachments: [{ driveFileId: 'new-file', name: 'Agenda.pdf', mimeType: 'application/pdf' }],
+    });
+
+    expect(response.isError).toBeFalsy();
+    const patch = requests.find(r => r.method === 'PATCH');
+    expect(patch?.supportsAttachments).toBe('true');
+    expect(patch?.body).toEqual({ attachments: [
+      existing,
+      { fileUrl: 'https://drive.google.com/file/d/new-file/view', title: 'Agenda.pdf', mimeType: 'application/pdf' },
+    ] });
+  });
+
+  it('leaves a field given as null untouched rather than clearing it', async () => {
+    const requests = recordCalendarRequests();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-null', action: 'update_time', location: 'Room 4', description: null,
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(requests.find(r => r.method === 'PATCH')?.body).toEqual({ location: 'Room 4' });
+  });
+
+  it('refuses a guest with an invalid email before any request', async () => {
+    const requests = recordCalendarRequests();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-bad-guest', action: 'update_time', attendees: [{ email: 'not-an-email' }],
+    });
+
+    expect(response.isError).toBe(true);
+    expect(requests).toEqual([]);
+  });
+
+  it('still refuses update_time with neither a new time nor any field to change', async () => {
     const requests = recordCalendarRequests();
     const call = await loadServer();
 
@@ -326,5 +427,19 @@ describe('dot-only ids', () => {
     expect(response.isError).toBe(true);
     expect(requests).toEqual([]);
     expect(anyCalendarRequest).toEqual([]);
+  });
+});
+
+describe('manage_workspace_calendar_event replies', () => {
+  it('ignores edit-only fields such as guests when accepting', async () => {
+    const requests = recordCalendarRequests();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-reply', action: 'accept', attendees: [{}],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(requests.some(r => r.method === 'PATCH')).toBe(true);
   });
 });

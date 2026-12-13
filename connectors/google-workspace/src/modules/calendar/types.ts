@@ -113,7 +113,11 @@ export interface CreateEventResponse {
   attachments?: CalendarAttachmentReference[];
 }
 
-export interface ManageEventParams {
+/** The fields 'update_time' changes besides the time: the same ones creating an event takes. */
+export type EditableEventFields = Partial<Pick<CreateEventParams,
+  'summary' | 'description' | 'location' | 'attendees' | 'attachments' | 'recurrence' | 'reminders' | 'colorId' | 'transparency'>>;
+
+export interface ManageEventParams extends EditableEventFields {
   email: string;
   eventId: string;
   action: 'accept' | 'decline' | 'tentative' | 'propose_new_time' | 'update_time';
@@ -122,10 +126,6 @@ export interface ManageEventParams {
     start: EventTime;
     end: EventTime;
   }[];
-  /** Event color ID (1-11). See Google Calendar color palette. Only applies to 'update_time' action. */
-  colorId?: string;
-  /** New event title. Only applies to 'update_time' action. */
-  summary?: string;
   /** Calendar holding the event (defaults to 'primary'). */
   calendarId?: string;
 }

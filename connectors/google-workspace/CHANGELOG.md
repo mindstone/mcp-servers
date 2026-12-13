@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Editing a calendar event (`manage_workspace_calendar_event` with `update_time`) now takes every field creating one does: description, location, guests, attachments, repeat rule, reminders and busy/free, as well as time, title and color, all in one update. Guests who stay on an edited guest list keep their replies, and new attachments are added to the ones already there.
+
 ## [0.5.14] - 2026-12-04
 
 ### Changed
