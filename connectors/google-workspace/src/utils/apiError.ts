@@ -7,6 +7,7 @@ import {
   errorText,
   isGoogleRecoveryExhausted,
   isShortWindowRateLimit,
+  mayHaveWritten,
   preserveGoogleRetryDecision,
 } from './google-retry.js';
 import { AccountError } from '../modules/accounts/types.js';
@@ -138,6 +139,13 @@ export function classifyGoogleFailure(error: unknown): GoogleFailureKind {
 }
 
 export const GENERIC_NEXT_STEP = 'Review the error, adjust the request if needed, and retry.';
+/** Leads the guidance for a failure that may already have written, so the result is checked before any retry. */
+export const CHECK_BEFORE_RETRY = 'This request may already have partly run: check the result first, and do not repeat it if it went through.';
+
+/** A `next_step` for a failure that may have written: the check, then the usual advice only for when it did not. */
+export function checkFirstThen(advice: string): string {
+  return `${CHECK_BEFORE_RETRY} If it did not go through: ${advice}`;
+}
 
 /** A result's `next_step` for a failure kind, matching what its summary says to do. */
 export function googleFailureNextStep(kind: GoogleFailureKind): string {
@@ -199,6 +207,8 @@ export function summariseGoogleError(error: unknown, subject = 'Google Workspace
       next = 'Check the details given (such as IDs, dates and addresses) and try again.';
       break;
   }
+  // A failure that may already have written is checked, never simply tried again.
+  if (mayHaveWritten(error)) next = CHECK_BEFORE_RETRY;
   const statusPart = status !== undefined ? ` (status ${status})` : '';
   const reasonPart = reason !== undefined ? `. Reason: ${reason}` : '';
   return `${subject}: ${what}${statusPart}${reasonPart}. ${next}`;
@@ -282,6 +292,7 @@ const AUTH_HANDOFF_CODES = new Set([
   'TOKEN_PERMISSION_DENIED',
   'TOKEN_SCHEMA_UNSUPPORTED',
   'AUTH_NOT_CONFIGURED',
+  'TOKEN_SAVE_ERROR',
 ]);
 
 /**

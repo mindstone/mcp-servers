@@ -48,9 +48,26 @@ function signInRenewed(error: unknown): boolean {
   return false;
 }
 
+/** A failure that carries, itself or in its causes, Google's HTTP answer with a server error (5xx). */
+function hasServerErrorResponse(error: unknown): boolean {
+  const seen = new Set<object>();
+  let current = error;
+  for (let depth = 0; depth < 8; depth++) {
+    if (!current || typeof current !== 'object' || seen.has(current)) return false;
+    seen.add(current);
+    const status = (current as { response?: { status?: unknown } }).response?.status;
+    if (typeof status === 'number' && status >= 500) return true;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return false;
+}
+
 /** Operation-time auth failures, including errors wrapped by services and handlers. */
 export function isGoogleAuthFailure(error: unknown): boolean {
   if (signInRenewed(error)) return false;
+  // A server error is never a sign-in failure, whatever its text says: recovering from it as one
+  // would re-run a request Google may already have carried out.
+  if (hasServerErrorResponse(error)) return false;
   const seen = new Set<object>();
   let current = error;
   for (let depth = 0; depth < 8; depth++) {

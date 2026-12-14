@@ -1,4 +1,4 @@
-import { isGoogleRecoveryExhausted, isShortWindowRateLimit, markMayHaveWritten } from '../../utils/google-retry.js';
+import { isGoogleRecoveryExhausted, isShortWindowRateLimit, markMayHaveWritten, mayHaveWritten, preserveGoogleRetryDecision, requestMayHaveRun } from '../../utils/google-retry.js';
 import { google, calendar_v3 } from 'googleapis';
 import { OAuth2Client } from 'google-auth-library';
 import { getAccountManager } from '../accounts/index.js';
@@ -16,7 +16,7 @@ import {
 import { DriveService } from '../drive/service.js';
 import { AccountError } from '../accounts/types.js';
 import { isGoogleAuthFailure } from '../accounts/unauthorized.js';
-import { isPassthroughGoogleError } from '../../utils/apiError.js';
+import { extractHttpStatus, isPassthroughGoogleError } from '../../utils/apiError.js';
 import { wrapUntrustedContent } from '../../utils/untrusted-controls.js';
 
 type CalendarEvent = calendar_v3.Schema$Event;
@@ -233,6 +233,13 @@ async function readSingleChanges(calendar: calendar_v3.Calendar, calendarId: str
  * still in place is kept as it is. One that has no entry on that date any more (the series moved to
  * another day), that cannot be read back, or that Google refuses is returned as not kept, never dropped.
  */
+/** A restore failure's message, with its remedy when it has one (a sign-in that could not be saved says how to fix it). */
+function describeRestoreError(error: unknown): string {
+  const message = error instanceof Error ? error.message : String(error);
+  const resolution = typeof error === 'object' && error !== null ? (error as { resolution?: unknown }).resolution : undefined;
+  return typeof resolution === 'string' && resolution ? `${message}. ${resolution}` : message;
+}
+
 async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: string, seriesId: string, zone: string | undefined, changes: SingleChange[]) {
   const kept: SingleChangeOutcome[] = [];
   const notKept: SingleChangeOutcome[] = [];
@@ -242,7 +249,7 @@ async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: 
     entries = await listEntries(calendar, calendarId, seriesId, true);
   } catch (error) {
     // The series has already changed: a thrown error here would be retried from the top and lose these.
-    const reason = `the series' entries could not be read back: ${error instanceof Error ? error.message : String(error)}`;
+    const reason = `the series' entries could not be read back: ${describeRestoreError(error)}`;
     return { kept, notKept: changes.map(change => ({ date: change.date, change: describeChange(change), reason })) };
   }
   for (const change of changes) {
@@ -283,7 +290,7 @@ async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: 
       if (change.deleted || change.moved || left.length < change.edited.length) kept.push(outcome);
       if (left.length > 0) notKept.push({ ...outcome, reason: `these details changed on that entry are not carried over: ${left.join(', ')}` });
     } catch (error) {
-      notKept.push({ ...outcome, reason: error instanceof Error ? error.message : String(error) });
+      notKept.push({ ...outcome, reason: describeRestoreError(error) });
     }
   }
   return { kept, notKept };
@@ -415,6 +422,8 @@ export class CalendarService {
       return await operation();
     } catch (error: unknown) {
       if (isGoogleRecoveryExhausted(error)) throw error;
+      // A failure that may already have written is never run again here: the caller says to check first.
+      if (mayHaveWritten(error)) throw error;
       if (isShortWindowRateLimit(error)) throw error;
       if (isGoogleAuthFailure(error)) {
         if (process.env.GOOGLE_WORKSPACE_DISABLE_REFRESH === '1') {
@@ -440,9 +449,10 @@ export class CalendarService {
           );
         }
       }
+      // Google's HTTP answer decides, ahead of any code copied from the response body.
       const status = error && typeof error === 'object'
-        ? (error as { code?: unknown; response?: { status?: unknown } }).code
-          ?? (error as { response?: { status?: unknown } }).response?.status
+        ? (error as { response?: { status?: unknown } }).response?.status
+          ?? (error as { code?: unknown }).code
         : undefined;
       if (status === 403 || status === '403') {
         const accountManager = getAccountManager();
@@ -462,7 +472,8 @@ export class CalendarService {
    */
   private async resolveAttachmentsForInsert(
     email: string,
-    attachments: CreateEventAttachment[]
+    attachments: CreateEventAttachment[],
+    uploadedFiles: UploadedFile[] = []
   ): Promise<GoogleEventAttachment[]> {
     if (attachments.length === 0) return [];
     if (!this.driveService) {
@@ -486,7 +497,7 @@ export class CalendarService {
             'Nothing was saved to the calendar'
           );
         }
-  
+
         let file: { id?: string | null; name?: string | null; mimeType?: string | null; webViewLink?: string | null };
         try {
           const result = attachment.driveFileId
@@ -497,16 +508,23 @@ export class CalendarService {
               content: Buffer.from(attachment.content!, 'base64'),
             });
           file = result.data ?? {};
+          // The file is in Drive from here on, even if what follows fails.
+          if (!attachment.driveFileId) {
+            uploaded = true;
+            // Only a Drive file ID of the expected form is kept: it is quoted in the connector's own text.
+            uploadedFiles.push({ id: file.id && DRIVE_FILE_ID.test(file.id) ? file.id : undefined });
+          }
         } catch (error) {
           if (isPassthroughGoogleError(error)) throw error;
-          throw new CalendarError(
+          // An upload that may have reached Drive keeps that mark.
+          throw preserveGoogleRetryDecision(new CalendarError(
             `Could not ${attachment.driveFileId ? 'find the Drive file for' : 'upload'} attachment "${label}": ${describeError(error)}`,
             'ATTACHMENT_ERROR',
             'Nothing was saved to the calendar',
             error
-          );
+          ), error);
         }
-  
+
         if (!file.webViewLink) {
           throw new CalendarError(
             `Drive returned no link for attachment "${label}"`,
@@ -519,7 +537,6 @@ export class CalendarService {
           title: attachment.name || file.name || 'untitled',
           mimeType: file.mimeType || attachment.mimeType,
         });
-        if (!attachment.driveFileId) uploaded = true;
       }
     } catch (error) {
       // An earlier attachment is already in Drive: re-running the call would upload it again.
@@ -774,7 +791,7 @@ export class CalendarService {
           sendUpdates: 'all',
           // Calendar drops attachments from the request without this.
           ...(eventAttachments.length > 0 ? { supportsAttachments: true } : {})
-        });
+        }).catch(markIfMayHaveRun);
 
         if (!event.id || !event.summary) {
           throw new CalendarError(
@@ -861,7 +878,8 @@ export class CalendarService {
 
     // Resolved before the Calendar call and its retry, so that retry never uploads twice.
     const uploads = action === 'update_time' ? attachments : [];
-    const newAttachments = await this.resolveAttachmentsForInsert(email, uploads);
+    const uploadedFiles: UploadedFile[] = [];
+    const newAttachments = await this.resolveAttachmentsForInsert(email, uploads, uploadedFiles);
 
     return this.afterAttachmentUploads(uploads, () => this.handleCalendarOperation(email, async () => {
       const event = await calendar.events.get({
@@ -900,6 +918,7 @@ export class CalendarService {
             updatedAttendees = [...existingAttendees, { email, responseStatus }];
           }
 
+          // The guest list is written from the event as read, so it carries that version too.
           const { data: updatedEvent } = await calendar.events.patch({
             calendarId: targetCalendarId,
             eventId,
@@ -907,7 +926,7 @@ export class CalendarService {
             requestBody: {
               attendees: updatedAttendees
             }
-          });
+          }, ifUnchanged(event.data.etag)).catch(refuseIfChanged([]));
 
           return {
             success: true,
@@ -966,6 +985,7 @@ export class CalendarService {
           if (newAttachments.length > 0) {
             changes.attachments = [...(event.data.attachments ?? []), ...newAttachments];
           }
+          const readDependent = !!changes.attendees || !!changes.attachments;
           if (!hasNewTime && Object.keys(changes).length === 0) {
             throw new CalendarError(
               'Nothing to change',
@@ -992,7 +1012,9 @@ export class CalendarService {
             sendUpdates: 'all',
             // Calendar drops attachments from the request without this.
             ...(newAttachments.length > 0 ? { supportsAttachments: true } : {})
-          });
+          // The guest list and the attachments are written from the event as read: if it has
+          // changed since, Google refuses the edit rather than losing the other change.
+          }, readDependent ? ifUnchanged(event.data.etag) : {}).catch(refuseIfChanged(uploadedFiles, markIfMayHaveRun));
           const { kept, notKept } = await restoreSingleChanges(calendar, targetCalendarId, eventId, updatedEvent.start?.timeZone ?? newZone ?? undefined, singleChanges);
 
           return {
@@ -1094,6 +1116,54 @@ export class CalendarService {
   }
 }
 
+/** A file this call uploaded to Drive to attach it, by its Drive ID only: a name may come from outside. */
+interface UploadedFile {
+  id?: string;
+}
+
+const DRIVE_FILE_ID = /^[A-Za-z0-9_-]{1,200}$/;
+
+/** Ask Google to refuse the write if the event is no longer the version that was read. */
+function ifUnchanged(etag: string | null | undefined): { headers?: Record<string, string> } {
+  return etag ? { headers: { 'If-Match': etag } } : {};
+}
+
+/**
+ * Google refused the write because the event changed after it was read (412): the event is as the
+ * other change left it. Files this call already uploaded stay in Drive, so the reply names them for
+ * the next attempt to attach by ID rather than upload again.
+ */
+function refuseIfChanged(uploadedFiles: UploadedFile[], otherwise: (error: unknown) => never = error => { throw error; }) {
+  return (error: unknown): never => {
+    if (extractHttpStatus(error) !== 412) return otherwise(error);
+    const ids = uploadedFiles.flatMap(file => (file.id ? [file.id] : []));
+    const named = ids.length === uploadedFiles.length;
+    throw new CalendarError(
+      !uploadedFiles.length
+        ? 'The event changed while it was being edited, so the event was not changed.'
+        : named
+          ? `The event changed while it was being edited, so the event was not changed. Files were already uploaded to Drive and are not attached; their driveFileId values: ${ids.join(', ')}.`
+          : `The event changed while it was being edited, so the event was not changed. ${uploadedFiles.length} file(s) were already uploaded to Drive and are not attached.`,
+      'CONFLICT',
+      !uploadedFiles.length
+        ? 'Read the event again, then make the edit again.'
+        : named
+          ? 'Read the event again, then make the edit again, attaching these files by their driveFileId instead of uploading them again.'
+          : 'Read the event again, find the uploaded files in Drive, then make the edit again attaching them by their driveFileId instead of uploading them again.'
+    );
+  };
+}
+
 function markAfterUpload(error: unknown): void {
   if (typeof error === 'object' && error !== null) markMayHaveWritten(error);
+}
+
+/**
+ * For a write that tells guests (`sendUpdates: 'all'`) or appends attachments: if it may have gone
+ * through, it is never run again by a recovery step, and the result says to check first, since a
+ * second run would send the guests another notice or attach the files twice.
+ */
+function markIfMayHaveRun(error: unknown): never {
+  if (requestMayHaveRun(error)) markAfterUpload(error);
+  throw error;
 }

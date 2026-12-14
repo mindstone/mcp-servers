@@ -136,8 +136,9 @@ export function unwrapIdArgs<T>(value: T, underIdKey = false): T {
   if (typeof value === 'string') return (underIdKey ? unwrapUntrusted(value) : value) as T;
   if (Array.isArray(value)) return value.map(item => unwrapIdArgs(item, underIdKey)) as T;
   if (value && typeof value === 'object') {
+    // A guest's address inside an id list (`attendees: [{ email }]`) is copied from a read too.
     return Object.fromEntries(Object.entries(value).map(([key, item]) =>
-      [key, unwrapIdArgs(item, WRAPPED_ID_KEYS.has(key))])) as T;
+      [key, unwrapIdArgs(item, WRAPPED_ID_KEYS.has(key) || (underIdKey && key === 'email'))])) as T;
   }
   return value;
 }

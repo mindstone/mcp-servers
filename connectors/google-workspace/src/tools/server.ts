@@ -6,6 +6,8 @@ import logger, { renderLogArg } from '../utils/logger.js';
 import { isGoogleRecoveryExhausted, mayHaveWritten } from '../utils/google-retry.js';
 import {
   GENERIC_NEXT_STEP,
+  CHECK_BEFORE_RETRY,
+  checkFirstThen,
   classifyGoogleFailure,
   envelopeErrorDetail,
   googleFailureNextStep,
@@ -207,6 +209,7 @@ import {
 
 // Import error types
 import { AccountError } from '../modules/accounts/types.js';
+import { CalendarError } from '../modules/calendar/types.js';
 import { getAccountManager } from '../modules/accounts/index.js';
 import { notConfiguredError } from '../modules/accounts/authMode.js';
 
@@ -1151,20 +1154,37 @@ export class GSuiteServer {
     // `code` is naturally excluded by the `typeof … === 'string'` guard (its code never matches
     // the string auth codes checked below).
     const rawCode = (error as { code?: unknown } | null)?.code;
-    const code = typeof rawCode === 'string' ? rawCode : undefined;
+    // Only the connector's own errors carry an account code; a Google answer's `code` is copied
+    // from its response body and never decides that a server error is a sign-in failure.
+    const fromGoogle = typeof error === 'object' && error !== null && ('response' in error || 'config' in error);
+    const code = typeof rawCode === 'string' && !fromGoogle ? rawCode : undefined;
+
+    // A failure that may already have written says so first, so the result is checked, not repeated.
+    const partlyRan = mayHaveWritten(error);
+    const nextStep = (advice: string) => (partlyRan ? checkFirstThen(advice) : advice);
+
+    // Google refused a write because the event changed after it was read: the connector's own
+    // text says exactly what was and was not written, so it is given as it is.
+    const conflict = calendarConflict(error);
+    if (conflict) {
+      return {
+        ok: false,
+        action_required: conflict.message,
+        next_step: conflict.details ?? GENERIC_NEXT_STEP
+      };
+    }
 
     if (code === 'AUTH_REQUIRED' || code === 'HOST_ORCHESTRATED_AUTH_REQUIRED' || isGoogleAuthFailure(error)) {
       return {
         status: 'auth_required',
         user_action: { id: 'google.connect_account' },
         agent_action: {
-          instruction: "Connect Google Workspace to continue. The user will be redirected to Google's sign-in."
+          instruction: partlyRan
+            ? `Connect Google Workspace to continue. The user will be redirected to Google's sign-in. ${CHECK_BEFORE_RETRY}`
+            : "Connect Google Workspace to continue. The user will be redirected to Google's sign-in."
         },
         setupToolName: 'authenticate_workspace_account',
-        // The request may already have partly run: say what happened so it is checked, not repeated.
-        ...(mayHaveWritten(error)
-          ? errorDetailField(`${errorDetailText(error)} This request may already have partly run; check the result before trying it again.`)
-          : {})
+        ...(partlyRan ? errorDetailField(errorDetailText(error)) : {})
       };
     }
 
@@ -1173,7 +1193,7 @@ export class GSuiteServer {
       return {
         ok: false,
         action_required: error.message,
-        next_step: GENERIC_NEXT_STEP
+        next_step: nextStep(GENERIC_NEXT_STEP)
       };
     }
 
@@ -1181,8 +1201,8 @@ export class GSuiteServer {
     if (error instanceof AccountError) {
       return {
         ok: false,
-        action_required: `Google Workspace account problem. ${error.resolution}`,
-        next_step: error.resolution,
+        action_required: `Google Workspace account problem. ${partlyRan ? CHECK_BEFORE_RETRY : error.resolution}`,
+        next_step: nextStep(error.resolution),
         ...errorDetailField(error.message)
       };
     }
@@ -1190,7 +1210,7 @@ export class GSuiteServer {
     return {
       ok: false,
       action_required: summariseGoogleError(error),
-      next_step: googleFailureNextStep(classifyGoogleFailure(error)),
+      next_step: nextStep(googleFailureNextStep(classifyGoogleFailure(error))),
       ...errorDetailField(errorDetailText(error))
     };
   }
@@ -1215,4 +1235,14 @@ export class GSuiteServer {
       throw error;
     }
   }
+}
+
+/** The connector's own "the event changed while it was being edited" refusal, wrapped or not. */
+function calendarConflict(error: unknown): CalendarError | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && typeof current === 'object' && current !== null; depth += 1) {
+    if (current instanceof CalendarError && current.code === 'CONFLICT') return current;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
 }

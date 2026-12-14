@@ -2236,7 +2236,90 @@ describe('Docs create', () => {
     const envelope = JSON.parse(response.content[0].text) as Record<string, unknown>;
     expect(envelope).toMatchObject({ status: 'auth_required' });
     expect(String(envelope.error_detail)).toContain('Created document created-1');
-    expect(String(envelope.error_detail)).toContain('check the result before trying it again');
+    expect(String((envelope.agent_action as { instruction?: string }).instruction)).toContain('check the result first');
+  });
+});
+
+/**
+ * After loadHandlers: every Docs content write (an insertText) fails as a renewed sign-in that
+ * could not be saved would, after the writes before it went through.
+ */
+async function failDocsContentWritesWithTokenSaveError(
+  fails: (req: Record<string, unknown>) => boolean = req => Boolean(req.insertText),
+) {
+  const { BaseGoogleService } = await import('../src/services/base/BaseGoogleService.js');
+  const { AccountError } = await import('../src/modules/accounts/types.js');
+  const original = (BaseGoogleService.prototype as any).getAuthenticatedClient;
+  vi.spyOn(BaseGoogleService.prototype as any, 'getAuthenticatedClient').mockImplementation(async function (this: unknown, ...args: unknown[]) {
+    const client = await original.apply(this, args);
+    if (!client?.documents?.batchUpdate) return client;
+    const batchUpdate = client.documents.batchUpdate.bind(client.documents);
+    client.documents.batchUpdate = async (params: { requestBody?: { requests?: Array<Record<string, unknown>> } }) => {
+      if (params.requestBody?.requests?.some(fails)) {
+        throw new AccountError('Failed to save token', 'TOKEN_SAVE_ERROR', 'Please ensure the credentials directory is writable');
+      }
+      return batchUpdate(params);
+    };
+    return client;
+  });
+}
+
+describe('a sign-in that cannot be saved after a Docs write', () => {
+  afterEach(() => vi.restoreAllMocks());
+
+  it('keeps the save remedy and says the document was created', async () => {
+    let creates = 0;
+    mswServer.use(
+      http.post('https://docs.googleapis.com/v1/documents', () => {
+        creates += 1;
+        return HttpResponse.json({ documentId: `created-${creates}`, title: 'Notes' });
+      }),
+    );
+    const handlers = await loadHandlers();
+    await failDocsContentWritesWithTokenSaveError();
+
+    const response = await handlers.call('create_workspace_document', { title: 'Notes', content: 'Hello' });
+    expect(response.isError).toBe(true);
+    expect(creates).toBe(1);
+    const text = response.content[0].text;
+    expect(text).toContain('credentials directory is writable');
+    expect(text).toContain('Created document created-1');
+    expect(text).toContain('may already have partly run');
+  });
+
+  it('keeps the save remedy and says the cleared tab may be partly written', async () => {
+    const { batches } = installCopyDocMocks();
+    const handlers = await loadHandlers();
+    await failDocsContentWritesWithTokenSaveError();
+
+    const response = await handlers.call('copy_workspace_document_tab', {
+      document_id: 'copy-doc',
+      source_tab_id: 't.tmpl',
+      target_tab_id: 't.old',
+    });
+    expect(response.isError).toBe(true);
+    // The target tab was cleared before the content write failed.
+    expect(batches[0].requests[0]).toHaveProperty('deleteContentRange');
+    const text = response.content[0].text;
+    expect(text).toContain('credentials directory is writable');
+    expect(text).toContain('partly written');
+    expect(text).toContain('may already have partly run');
+  });
+
+  it('says nothing was written when the save fails before the first write', async () => {
+    installCopyDocMocks();
+    const handlers = await loadHandlers();
+    await failDocsContentWritesWithTokenSaveError(() => true);
+
+    const response = await handlers.call('copy_workspace_document_tab', {
+      document_id: 'copy-doc',
+      source_tab_id: 't.tmpl',
+      target_tab_id: 't.old',
+    });
+    expect(response.isError).toBe(true);
+    const text = response.content[0].text;
+    expect(text).toContain('credentials directory is writable');
+    expect(text).not.toContain('may already have partly run');
   });
 });
 
@@ -2252,7 +2335,7 @@ describe('Docs tab copy', () => {
     });
     const envelope = JSON.parse(response.content[0].text) as Record<string, unknown>;
     expect(response.isError).toBe(true);
-    expect(envelope.next_step).toBe('Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.');
+    expect(envelope.next_step).toBe('This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.');
     expect(envelope.action_required).toContain("Google received too many requests in a short time (status 429)");
     expect(envelope.error_detail).toContain('Target tab t.old was cleared and may be partly written; restore it from the document\'s version history.');
     expect(batches.filter(batch => batch.requests.some(req => req.insertText))).toHaveLength(1);
@@ -2289,7 +2372,7 @@ describe('Docs tab copy', () => {
     const envelope = JSON.parse(response.content[0].text) as Record<string, unknown>;
     expect(envelope).toMatchObject({ status: 'auth_required' });
     expect(String(envelope.error_detail)).toContain('partly written');
-    expect(String(envelope.error_detail)).toContain('check the result before trying it again');
+    expect(String((envelope.agent_action as { instruction?: string }).instruction)).toContain('check the result first');
   });
 
   it('copies into a new nested tab: checks first, reads the source without suggestions, and reports a passed verification', async () => {

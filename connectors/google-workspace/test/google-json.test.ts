@@ -82,9 +82,10 @@ describe('explicit JSON control paths', () => {
       expect(normalizeArgs({ [key]: envelopes.wrapUntrustedContent(wrapped, 'google-workspace:outer') })[key]).toBe(wrapped);
     });
 
-  it('unwraps free/busy attendee addresses but not fields of event attendee objects', () => {
+  it('unwraps attendee addresses, as strings or as an event attendee email, but no other attendee field', () => {
     const address = envelopes.wrapUntrustedContent('team@example.com', 'google-workspace:test');
     const args = normalizeArgs({ attendees: [address, { email: address, displayName: address }] });
-    expect(args.attendees).toEqual(['team@example.com', { email: address, displayName: address }]);
+    // An address copied from an event read must still match its guest; it is then checked as an email.
+    expect(args.attendees).toEqual(['team@example.com', { email: 'team@example.com', displayName: address }]);
   });
 });

@@ -139,7 +139,14 @@ export class AccountManager {
 
         // If Google refuses authentication during the operation, try one final renewal.
         logger.warn('Authentication refused during operation, attempting final token renewal');
-        const finalRenewal = await this.tokenManager.autoRenewToken(email);
+        let finalRenewal: Awaited<ReturnType<TokenManager['autoRenewToken']>>;
+        try {
+          finalRenewal = await this.tokenManager.autoRenewToken(email);
+        } catch (renewError) {
+          // The operation's own failure may have written: the renewal's error keeps that mark.
+          if (mayHaveWritten(error) && typeof renewError === 'object' && renewError !== null) markMayHaveWritten(renewError);
+          throw renewError;
+        }
         
         // A failure that may already have changed data is reported, never replayed.
         if (mayHaveWritten(error)) {

@@ -252,7 +252,8 @@ describe('wrapped Google refusals keep the sign-in hand-off', () => {
     expect(failure).toMatchObject({ code: 'AUTH_REQUIRED' });
     const response = formatErrorResponse(failure);
     expect(response).toMatchObject(AUTH_REQUIRED_HANDOFF);
-    expect(String(response.error_detail)).toContain('may already have partly run');
+    // The check is in the connector's own instruction, not in Google's untrusted detail.
+    expect(String((response.agent_action as { instruction?: string }).instruction)).toContain('may already have partly run: check the result first');
   });
 
   it('keeps what happened when a may-have-written refusal meets a temporary refresh failure', async () => {

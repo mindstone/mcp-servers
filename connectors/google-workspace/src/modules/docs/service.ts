@@ -30,7 +30,8 @@ import { TabCopyError, TabCopyRequest, copyTabContent } from './tabCopy.js';
 import { computeMoveApiIndex } from '../../utils/tabPosition.js';
 import { DOCS_SCOPES } from './scopes.js';
 import { describeApiError, describeApiErrorUntrusted, extractHttpStatus, failedResult, isAuthHandoffError, isPassthroughGoogleError, withCause } from '../../utils/apiError.js';
-import { markMayHaveWritten, preserveGoogleRetryDecision } from '../../utils/google-retry.js';
+import { markMayHaveWritten, preserveGoogleRetryDecision, requestMayHaveRun } from '../../utils/google-retry.js';
+import { AccountError } from '../accounts/types.js';
 import { wrapUntrustedJsonValues } from '../../utils/untrusted-content.js';
 import { markdownToDocsRequests } from './markdown.js';
 import {
@@ -378,7 +379,8 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
       if (isPassthroughGoogleError(error)) {
         // The document already exists: a replay would create a second one.
         if (documentId) {
-          throw markMayHaveWritten(withCause(new Error(`Created document ${documentId}, but adding its content failed.`), error));
+          const note = `Created document ${documentId}, but adding its content failed.`;
+          throw error instanceof AccountError ? partlyWritten(error, note) : markMayHaveWritten(withCause(new Error(note), error));
         }
         throw error;
       }
@@ -1245,19 +1247,22 @@ export class DocsService extends BaseGoogleService<docs_v1.Docs> {
         outcome = cleaned
           ? ` The new tab ${createdTabId} was deleted again, so nothing changed.`
           : ` The new tab ${createdTabId} could not be deleted and may be partly written; delete it with delete_workspace_document_tab before trying again.`;
-      } else if (destination?.kind === 'new' && addTabAttempted && !hadHttpErrorResponse(cause)) {
+      } else if (destination?.kind === 'new' && addTabAttempted && requestMayHaveRun(cause)) {
         outcome =
           ' A new tab may have been created before the error; check list_workspace_document_tabs and delete it if it is there.';
       } else if (destination?.kind === 'overwrite' && error.wroteContent) {
         outcome = ` Target tab ${destination.tabId} was cleared and may be partly written; restore it from the document's version history.`;
-      } else if (destination?.kind === 'overwrite' && error.attemptedWrite && !hadHttpErrorResponse(cause)) {
+      } else if (destination?.kind === 'overwrite' && error.attemptedWrite && requestMayHaveRun(cause)) {
         outcome = ` Target tab ${destination.tabId} may have been cleared or partly written; check it and restore it from the document's version history if needed.`;
       } else {
         outcome = ' Nothing was written to the document.';
         mayHaveWritten = false;
       }
       // Auth handoffs keep their reconnect signal (after the cleanup attempt).
-      if (isAuthHandoffError(cause)) throw cause;
+      if (isAuthHandoffError(cause)) {
+        if (!mayHaveWritten) throw cause;
+        throw cause instanceof AccountError ? partlyWritten(cause, outcome.trim()) : markMayHaveWritten(cause as object);
+      }
       if (cause instanceof DocsInputError) throw cause;
       const status = extractHttpStatus(cause);
       const failure = preserveGoogleRetryDecision(withCause({
@@ -1298,12 +1303,9 @@ const DOCS_API_ERROR_SOURCE = 'google-workspace:docs:api-error';
  * (a 5xx, timeout, dropped connection or missing reply field) the write may
  * have landed.
  */
-function hadHttpErrorResponse(cause: unknown): boolean {
-  if (typeof cause !== 'object' || cause === null) return false;
-  const candidate = cause as { response?: { status?: unknown }; status?: unknown; code?: unknown };
-  return [candidate.response?.status, candidate.status, candidate.code].some(
-    (value) => typeof value === 'number' && value >= 400 && value < 500
-  );
+/** An account error after a write: keeps its code and remedy, says what was written, and is marked as written. */
+function partlyWritten(error: AccountError, note: string): AccountError {
+  return markMayHaveWritten(new AccountError(`${note} ${error.message}`, error.code, error.resolution, error));
 }
 
 /**

@@ -11,6 +11,7 @@ import {
   withCause,
 } from '../src/utils/apiError.js';
 import { GmailError } from '../src/modules/gmail/types.js';
+import { SURFACED_ACCOUNT_ERROR_CODES } from '../src/modules/accounts/types.js';
 import { BaseGoogleService, GoogleServiceError } from '../src/services/base/BaseGoogleService.js';
 
 describe('extractHttpStatus', () => {
@@ -168,6 +169,14 @@ describe('isAuthHandoffError', () => {
     expect(isAuthHandoffError({ code: 'PERMISSION_DENIED' })).toBe(false);
     expect(isAuthHandoffError({ code: 401 })).toBe(false);
     expect(isAuthHandoffError({ message: 'no code' })).toBe(false);
+  });
+
+  it('passes every surfaced account error through, so its remedy reaches the result', () => {
+    for (const code of SURFACED_ACCOUNT_ERROR_CODES) {
+      const surfaced = Object.assign(new Error(code), { code, resolution: 'remedy' });
+      expect(isAuthHandoffError(surfaced), code).toBe(true);
+      expect(toMcpError(surfaced, 'Failed to list calendars'), code).toBe(surfaced);
+    }
   });
 
   it('rejects non-objects', () => {

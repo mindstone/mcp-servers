@@ -5,7 +5,7 @@ import { Readable } from 'stream';
 import { DRIVE_SCOPES } from './scopes.js';
 import { GaxiosResponse } from 'gaxios';
 import { extractHttpStatus } from '../../utils/apiError.js';
-import { errorText, rateLimitReason } from '../../utils/google-retry.js';
+import { errorText, markMayHaveWritten, preserveGoogleRetryDecision, rateLimitReason, requestMayHaveRun } from '../../utils/google-retry.js';
 
 const MAX_INLINE_BINARY_BYTES = 500 * 1024; // 500KB
 
@@ -235,6 +235,10 @@ export class DriveService extends BaseGoogleService<ReturnType<typeof google.dri
         media,
         fields: 'id, name, mimeType, webViewLink',
         supportsAllDrives: true,
+      }).catch((error: unknown) => {
+        // With no answer from Google (a dropped connection) or a server error, the file may be in Drive.
+        if (requestMayHaveRun(error)) markMayHaveWritten(error as object);
+        throw error;
       });
 
       return {
@@ -242,7 +246,7 @@ export class DriveService extends BaseGoogleService<ReturnType<typeof google.dri
         data: response.data,
       };
     } catch (error) {
-      throw this.handleError(error, 'Failed to upload Drive file');
+      throw preserveGoogleRetryDecision(this.handleError(error, 'Failed to upload Drive file'), error);
     }
   }
 

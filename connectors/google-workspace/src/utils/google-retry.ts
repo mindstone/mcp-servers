@@ -1,6 +1,8 @@
 // googleapis consumes gaxios's CommonJS types, whose error has a nominal brand.
 import type { GaxiosError, RetryConfig } from 'gaxios' with { 'resolution-mode': 'require' };
-import { extractHttpStatus } from './apiError.js';
+import { extractHttpStatus, isAuthHandoffError } from './apiError.js';
+import { RenewalAttemptError, RenewalRejectedError } from '../connectorRenewalClient.js';
+import { AccountError } from '../modules/accounts/types.js';
 
 const TERMINAL_RETRY_DECISION = Symbol.for('google-workspace.terminal-retry-decision');
 const MAY_HAVE_WRITTEN = Symbol.for('google-workspace.may-have-written');
@@ -63,6 +65,36 @@ function hasMark(error: unknown, mark: symbol): boolean {
     error = (error as { cause?: unknown }).cause;
   }
   return false;
+}
+
+/**
+ * Whether Google may have carried out a request that failed. A request that reached Google is
+ * judged by its answer: yes for a server error (5xx), no for a refusal (4xx). With no answer, it
+ * is assumed yes unless it failed before it was sent: at the sign-in token step, with one of the
+ * connector's own account errors (a token that could not be saved, a sign-in needed), with a
+ * renewal the host's coordinator refused or could not complete, or with no credentials to send.
+ */
+function isTokenEndpoint(url: unknown): boolean {
+  if (typeof url !== 'string' && !(url instanceof URL)) return false;
+  try {
+    return new URL(String(url)).hostname === 'oauth2.googleapis.com';
+  } catch {
+    return false;
+  }
+}
+
+export function requestMayHaveRun(error: unknown): boolean {
+  if (typeof error !== 'object' || error === null) return true;
+  if (isTokenEndpoint((error as { config?: { url?: unknown } }).config?.url)) return false;
+  // Google's HTTP answer decides, ahead of any code copied from the response body.
+  const answer = (error as { response?: { status?: unknown } }).response?.status;
+  if (typeof answer === 'number') return answer >= 500;
+  if (error instanceof AccountError || isAuthHandoffError(error)) return false;
+  const status = extractHttpStatus(error);
+  if (status !== undefined) return status >= 500;
+  if (error instanceof RenewalRejectedError || error instanceof RenewalAttemptError) return false;
+  const ownMessage = (error as { message?: unknown }).message;
+  return !(typeof ownMessage === 'string' && ownMessage.startsWith('No access, refresh token, API key or refresh handler callback is set'));
 }
 
 /**

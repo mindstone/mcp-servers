@@ -711,3 +711,35 @@ describe('Google short-window rate-limit recovery', () => {
     expect(result.text.match(/<\/untrusted-content/gi)).toHaveLength(1);
   });
 });
+
+describe('requestMayHaveRun', () => {
+  it('counts a server error or a dropped API request, not a refusal or a failure before sending', async () => {
+    const { requestMayHaveRun } = await import('../src/utils/google-retry.js');
+    const api = 'https://www.googleapis.com/upload/drive/v3/files';
+    expect(requestMayHaveRun({ response: { status: 503 }, config: { url: api } })).toBe(true);
+    expect(requestMayHaveRun(Object.assign(new Error('socket hang up'), { config: { url: api }, code: 'ECONNRESET' }))).toBe(true);
+    expect(requestMayHaveRun({ response: { status: 403 }, config: { url: api } })).toBe(false);
+    expect(requestMayHaveRun(Object.assign(new Error('socket hang up'), { config: { url: 'https://oauth2.googleapis.com/token' } }))).toBe(false);
+    expect(requestMayHaveRun(new Error('No access, refresh token, API key or refresh handler callback is set.'))).toBe(false);
+    expect(requestMayHaveRun(Object.assign(new Error('Failed to save token'), { code: 'TOKEN_SAVE_ERROR' }))).toBe(false);
+    // A server error is judged by its status, even if its body echoes the missing-credentials text.
+    expect(requestMayHaveRun(Object.assign(new Error('No access, refresh token, API key or refresh handler callback is set.'), { response: { status: 503 }, config: { url: api } }))).toBe(true);
+    // Only the token endpoint's own host counts, not the text appearing elsewhere in an API URL.
+    expect(requestMayHaveRun({ config: { url: 'https://www.googleapis.com/drive/v3/files?q=oauth2.googleapis.com' } })).toBe(true);
+    // A body code that matches a connector account code does not override Google's 503.
+    expect(requestMayHaveRun({ response: { status: 503 }, code: 'TOKEN_SAVE_ERROR', config: { url: api } })).toBe(true);
+    const { RenewalRejectedError, RenewalAttemptError } = await import('../src/connectorRenewalClient.js');
+    expect(requestMayHaveRun(new RenewalRejectedError())).toBe(false);
+    expect(requestMayHaveRun(new RenewalAttemptError('uncertain'))).toBe(false);
+  });
+});
+
+describe('a server error is never a sign-in failure', () => {
+  it('whatever its text says', async () => {
+    const { isGoogleAuthFailure } = await import('../src/modules/accounts/unauthorized.js');
+    expect(isGoogleAuthFailure(Object.assign(new Error('invalid_grant: backend unavailable'), { response: { status: 503 } }))).toBe(false);
+    expect(isGoogleAuthFailure(Object.assign(new Error('invalid_grant'), { response: { status: 400 } }))).toBe(true);
+    const wrapped = new Error('Calendar edit failed: invalid_grant', { cause: Object.assign(new Error('backend'), { response: { status: 503 } }) });
+    expect(isGoogleAuthFailure(wrapped)).toBe(false);
+  });
+});

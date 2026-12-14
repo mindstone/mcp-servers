@@ -2,8 +2,8 @@ import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { getAccountManager, resolveEmail } from '../modules/accounts/index.js';
 import { getDriveService, getDriveActivityService } from '../modules/drive/index.js';
 import { normalizeDriveItemName } from '../modules/drive/activity-service.js';
-import { isGoogleRecoveryExhausted } from '../utils/google-retry.js';
-import { classifyGoogleFailure, envelopeErrorDetail, googleFailureNextStep, isServerFormattedError, summariseGoogleError, toMcpError } from '../utils/apiError.js';
+import { isGoogleRecoveryExhausted, mayHaveWritten } from '../utils/google-retry.js';
+import { checkFirstThen, classifyGoogleFailure, envelopeErrorDetail, googleFailureNextStep, isServerFormattedError, summariseGoogleError, toMcpError } from '../utils/apiError.js';
 import { FileListOptions, FileSearchOptions, FileUploadOptions, PermissionOptions } from '../modules/drive/types.js';
 import { McpToolResponse } from './types.js';
 import {
@@ -114,7 +114,10 @@ export function formatDriveRecoveryError(operation: string, error: unknown) {
     ok: false,
     ...(recoveryExhausted ? { recoveryExhausted: true } : {}),
     action_required: `Drive ${operation} failed: ${summariseGoogleError(error, 'Google Drive')}`,
-    next_step: googleFailureNextStep(classifyGoogleFailure(error)),
+    // A failure that may already have written says so first, so the result is checked, not repeated.
+    next_step: mayHaveWritten(error)
+      ? checkFirstThen(googleFailureNextStep(classifyGoogleFailure(error)))
+      : googleFailureNextStep(classifyGoogleFailure(error)),
     ...(message ? { error_detail: envelopeErrorDetail(message) } : {}),
   };
 }
