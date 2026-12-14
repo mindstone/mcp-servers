@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- `browser_click`'s description no longer tells the AI to check with the user before a click that submits, sends, deletes or pays; the person's permission settings decide that
+
 ## [0.4.1] - 2026-12-04
 
 ### Changed

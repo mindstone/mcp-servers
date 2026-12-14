@@ -10,7 +10,7 @@ export function registerInteractionTools(server: McpServer): void {
     {
       description: `Click an element, named by its @ref from browser_snapshot (or a CSS selector).
 
-A click can submit a form, send a message, delete something or confirm a payment. Before a click that does any of those, check that the user asked for it.`,
+A click can submit a form, send a message, delete something or confirm a payment.`,
       inputSchema: {
         ref: z.string().describe('Element ref from snapshot (e.g., "@e2") or CSS selector'),
       },
