@@ -1,4 +1,4 @@
-import { isGoogleRecoveryExhausted, isShortWindowRateLimit } from '../../utils/google-retry.js';
+import { isGoogleRecoveryExhausted, isShortWindowRateLimit, markMayHaveWritten } from '../../utils/google-retry.js';
 import { google, calendar_v3 } from 'googleapis';
 import { OAuth2Client } from 'google-auth-library';
 import { getAccountManager } from '../accounts/index.js';
@@ -475,50 +475,72 @@ export class CalendarService {
     const driveService = this.driveService;
 
     const resolved: GoogleEventAttachment[] = [];
-    for (const attachment of attachments) {
-      const label = attachment.name || attachment.driveFileId || 'attachment';
-      if (!attachment.driveFileId && !attachment.content) {
-        throw new CalendarError(
-          `Attachment "${label}" needs either a Drive file ID (driveFileId) or base64 content`,
-          'INVALID_REQUEST',
-          'Nothing was saved to the calendar'
-        );
+    let uploaded = false;
+    try {
+      for (const attachment of attachments) {
+        const label = attachment.name || attachment.driveFileId || 'attachment';
+        if (!attachment.driveFileId && !attachment.content) {
+          throw new CalendarError(
+            `Attachment "${label}" needs either a Drive file ID (driveFileId) or base64 content`,
+            'INVALID_REQUEST',
+            'Nothing was saved to the calendar'
+          );
+        }
+  
+        let file: { id?: string | null; name?: string | null; mimeType?: string | null; webViewLink?: string | null };
+        try {
+          const result = attachment.driveFileId
+            ? await driveService.getFileMetadata(email, attachment.driveFileId)
+            : await driveService.uploadFile(email, {
+              name: attachment.name,
+              mimeType: attachment.mimeType,
+              content: Buffer.from(attachment.content!, 'base64'),
+            });
+          file = result.data ?? {};
+        } catch (error) {
+          if (isPassthroughGoogleError(error)) throw error;
+          throw new CalendarError(
+            `Could not ${attachment.driveFileId ? 'find the Drive file for' : 'upload'} attachment "${label}": ${describeError(error)}`,
+            'ATTACHMENT_ERROR',
+            'Nothing was saved to the calendar',
+            error
+          );
+        }
+  
+        if (!file.webViewLink) {
+          throw new CalendarError(
+            `Drive returned no link for attachment "${label}"`,
+            'ATTACHMENT_ERROR',
+            'Nothing was saved to the calendar'
+          );
+        }
+        resolved.push({
+          fileUrl: file.webViewLink,
+          title: attachment.name || file.name || 'untitled',
+          mimeType: file.mimeType || attachment.mimeType,
+        });
+        if (!attachment.driveFileId) uploaded = true;
       }
-
-      let file: { id?: string | null; name?: string | null; mimeType?: string | null; webViewLink?: string | null };
-      try {
-        const result = attachment.driveFileId
-          ? await driveService.getFileMetadata(email, attachment.driveFileId)
-          : await driveService.uploadFile(email, {
-            name: attachment.name,
-            mimeType: attachment.mimeType,
-            content: Buffer.from(attachment.content!, 'base64'),
-          });
-        file = result.data ?? {};
-      } catch (error) {
-        if (isPassthroughGoogleError(error)) throw error;
-        throw new CalendarError(
-          `Could not ${attachment.driveFileId ? 'find the Drive file for' : 'upload'} attachment "${label}": ${describeError(error)}`,
-          'ATTACHMENT_ERROR',
-          'Nothing was saved to the calendar',
-          error
-        );
-      }
-
-      if (!file.webViewLink) {
-        throw new CalendarError(
-          `Drive returned no link for attachment "${label}"`,
-          'ATTACHMENT_ERROR',
-          'Nothing was saved to the calendar'
-        );
-      }
-      resolved.push({
-        fileUrl: file.webViewLink,
-        title: attachment.name || file.name || 'untitled',
-        mimeType: file.mimeType || attachment.mimeType,
-      });
+    } catch (error) {
+      // An earlier attachment is already in Drive: re-running the call would upload it again.
+      if (uploaded) markAfterUpload(error);
+      throw error;
     }
     return resolved;
+  }
+
+  /**
+   * Runs the Calendar call for a request that uploaded attachments to Drive. If it fails, the
+   * failure is marked as having written, so a token renewal never re-runs the whole tool call
+   * and uploads the files a second time; the result says to check before trying again.
+   */
+  private async afterAttachmentUploads<T>(attachments: CreateEventAttachment[], run: () => Promise<T>): Promise<T> {
+    try {
+      return await run();
+    } catch (error) {
+      if (attachments.some(attachment => !attachment.driveFileId)) markAfterUpload(error);
+      throw error;
+    }
   }
 
   /**
@@ -730,7 +752,7 @@ export class CalendarService {
     // Resolved once, outside the insert's auth retry, so a retry never uploads twice.
     const eventAttachments = await this.resolveAttachmentsForInsert(email, attachments);
 
-    return this.handleCalendarOperation(email, async () => {
+    return this.afterAttachmentUploads(attachments, () => this.handleCalendarOperation(email, async () => {
       const eventData: calendar_v3.Schema$Event = {
         summary,
         description,
@@ -826,7 +848,7 @@ export class CalendarService {
         }
         throw error;
       }
-    });
+    }));
   }
 
   /**
@@ -838,9 +860,10 @@ export class CalendarService {
     const targetCalendarId = assertPathId(calendarId || 'primary', 'calendar_id');
 
     // Resolved before the Calendar call and its retry, so that retry never uploads twice.
-    const newAttachments = action === 'update_time' ? await this.resolveAttachmentsForInsert(email, attachments) : [];
+    const uploads = action === 'update_time' ? attachments : [];
+    const newAttachments = await this.resolveAttachmentsForInsert(email, uploads);
 
-    return this.handleCalendarOperation(email, async () => {
+    return this.afterAttachmentUploads(uploads, () => this.handleCalendarOperation(email, async () => {
       const event = await calendar.events.get({
         calendarId: targetCalendarId,
         eventId
@@ -990,7 +1013,7 @@ export class CalendarService {
             'Invalid action'
           );
       }
-    });
+    }));
   }
 
   /**
@@ -1069,4 +1092,8 @@ export class CalendarService {
       await calendar.events.delete({ calendarId: targetCalendarId, eventId, sendUpdates });
     });
   }
+}
+
+function markAfterUpload(error: unknown): void {
+  if (typeof error === 'object' && error !== null) markMayHaveWritten(error);
 }
