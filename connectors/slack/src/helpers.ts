@@ -59,6 +59,8 @@ export function mapSlackFiles(msg: {
  * and emoji codes stay raw: the model passes them back to tools.
  */
 export const SLACK_USER_PROFILE_SOURCE = 'slack:user-profile';
+export const SLACK_USER_ID = z.string().regex(/^[UW][A-Z0-9]+$/);
+const liveUserAuth = z.object({ ok: z.literal(true), user_id: SLACK_USER_ID, bot_id: z.undefined() });
 
 interface CachedUser {
   name: string;
@@ -79,15 +81,19 @@ const userLookupInFlight = new Map<string, Promise<UserNamesNote>>();
  * common case and already short-circuits before this network call; the recovery
  * path is a rare, cold path where re-querying `auth.test` is cheap and always
  * reflects the current user token.
+ * A caller verifying a send supplies the exact client it will use to post.
  */
-export async function resolveAuthedUserId(): Promise<string | undefined> {
-  const persisted = await getTokenProvider()?.getAuthedUserId();
-  if (persisted) return persisted;
+export async function resolveAuthedUserId(verifiedClient?: WebClient): Promise<string | undefined> {
+  if (!verifiedClient) {
+    const persisted = await getTokenProvider()?.getAuthedUserId();
+    if (persisted) return persisted;
+  }
 
   try {
-    const userClient = await getSlackUserClient();
+    const userClient = verifiedClient ?? await getSlackUserClient();
     if (!userClient) return undefined;
     const authResult = await userClient.auth.test();
+    if (verifiedClient) return liveUserAuth.safeParse(authResult).data?.user_id;
     if (authResult.user_id) return authResult.user_id;
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
@@ -127,9 +133,16 @@ export function plainTextOwnBotMentions(
 /** {@link plainTextOwnBotMentions} with the bot identity from the workspace record. */
 export async function withOwnBotMentionsAsPlainText(text: string): Promise<string>;
 export async function withOwnBotMentionsAsPlainText(text: string | undefined): Promise<string | undefined>;
-export async function withOwnBotMentionsAsPlainText(text: string | undefined): Promise<string | undefined> {
+export async function withOwnBotMentionsAsPlainText(text: string, requireBotIdentity: true): Promise<string | undefined>;
+export async function withOwnBotMentionsAsPlainText(
+  text: string | undefined,
+  requireBotIdentity = false,
+): Promise<string | undefined> {
   if (!text) return text;
   const identity = await getTokenProvider()?.getBotIdentity();
+  if (requireBotIdentity && text.includes('<@') && !SLACK_USER_ID.safeParse(identity?.botUserId).success) {
+    return undefined;
+  }
   return plainTextOwnBotMentions(text, identity?.botUserId, identity?.botUsername);
 }
 
@@ -629,6 +642,7 @@ async function resolveGroupTarget(
   client: WebClient,
   targets: string[],
   intended: string | undefined,
+  verifiedUserId?: string,
 ): Promise<SendTargetResolution> {
   // More distinct names than Slack could take even with the sender among
   // them: refuse before looking anyone up. A mention counts as its user ID;
@@ -638,7 +652,7 @@ async function resolveGroupTarget(
   ).size;
   if (distinct > GROUP_DM_MAX_OTHERS + 1) return tooManyPeopleRefusal(distinct);
 
-  const authedUserId = await resolveAuthedUserId();
+  const authedUserId = verifiedUserId ?? await resolveAuthedUserId();
   if (!authedUserId) {
     return {
       ok: false,
@@ -704,12 +718,13 @@ export async function resolveSendTarget(
   client: WebClient,
   target: string,
   intendedRecipient?: string,
+  verifiedUserId?: string,
 ): Promise<SendTargetResolution> {
   const t = target.trim();
   const intended = intendedRecipient?.trim() || undefined;
 
   const list = peopleListTarget(t);
-  if (list) return resolveGroupTarget(client, list, intended);
+  if (list) return resolveGroupTarget(client, list, intended, verifiedUserId);
 
   if (isOnePersonTarget(t)) {
     const found = await lookupPerson(client, t);

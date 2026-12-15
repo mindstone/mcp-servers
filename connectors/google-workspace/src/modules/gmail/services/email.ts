@@ -174,7 +174,7 @@ export class EmailService {
   /**
    * Get a single message by ID with headers (used for reply threading)
    */
-  async getMessage(accountEmail: string, messageId: string): Promise<{
+  async getMessage(accountEmail: string, messageId: string, additionalHeaders: string[] = []): Promise<{
     id: string;
     threadId: string;
     headers?: Array<{ name: string; value: string }>;
@@ -185,7 +185,7 @@ export class EmailService {
         userId: 'me',
         id: messageId,
         format: 'metadata',
-        metadataHeaders: ['Message-ID', 'References', 'In-Reply-To'],
+        metadataHeaders: ['Message-ID', 'References', 'In-Reply-To', ...additionalHeaders],
       });
 
       if (!data.id || !data.threadId) {

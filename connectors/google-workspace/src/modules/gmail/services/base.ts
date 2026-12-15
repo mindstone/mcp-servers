@@ -126,9 +126,9 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
     return this.emailService.getEmails(params);
   }
 
-  async getMessage(email: string, messageId: string) {
+  async getMessage(email: string, messageId: string, additionalHeaders?: string[]) {
     await this.getGmailClient(email);
-    return this.emailService.getMessage(email, messageId);
+    return this.emailService.getMessage(email, messageId, additionalHeaders);
   }
 
   async getThread(email: string, threadId: string, options?: { maxMessages?: number; offset?: number; includeBody?: boolean }) {

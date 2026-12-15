@@ -1,8 +1,10 @@
+import { createHash } from 'node:crypto';
 import { buildComposeSend } from '../resources/compose-email-template.js';
 import { centralReadPath, type FileReadContext } from '../file-read-context.js';
 import { getGmailService } from '../modules/gmail/index.js';
 import { getAccountManager, validateEmail, resolveEmail } from '../modules/accounts/index.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
+import { z } from 'zod';
 import { isPassthroughGoogleError, toMcpError } from '../utils/apiError.js';
 import { SendEmailParams } from '../modules/gmail/types.js';
 import {
@@ -15,6 +17,7 @@ import { ATTACHMENT_FOLDERS } from '../modules/attachments/types.js';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'fs';
 import path from 'path';
 import { McpToolResponse } from './types.js';
+import { assertSendEmailArgs } from './type-guards.js';
 import { wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
 import logger from '../utils/logger.js';
@@ -71,6 +74,34 @@ const NO_REPLY_THREADING: ReplyThreadingResolution = { headers: {} };
 
 const REPLY_THREADING_WARNING_CODE = 'reply_threading_degraded';
 
+const gmailId = z.string().regex(/^\S+$/);
+const expectedReplyArgs = z.object({
+  expected_thread_id: gmailId,
+  reply_to_message_id: gmailId,
+});
+const ATEXT = "[A-Za-z0-9!#$%&'*+/=?^_`{|}~-]+";
+const DOT_ATOM = `${ATEXT}(?:\\.${ATEXT})*`;
+const messageIdHeaderValue = z.string().regex(new RegExp(`^<${DOT_ATOM}@${DOT_ATOM}>$`));
+const replyHeaders = z.object({
+  inReplyTo: messageIdHeaderValue,
+  references: z.array(messageIdHeaderValue).nonempty(),
+});
+
+function sendNotExecuted(code: 'reply_target_unverified' | 'attachment_unverified', message: string) {
+  const payload = { status: 'not_executed', code, message };
+  return {
+    isError: true,
+    content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
+    structuredContent: payload,
+  };
+}
+
+export function validateExpectedReplyArguments(args: Record<string, unknown>) {
+  if (args.expected_thread_id !== undefined && !expectedReplyArgs.safeParse(args).success) {
+    return sendNotExecuted('reply_target_unverified', 'Email was not sent. Use a valid expected_thread_id and reply_to_message_id.');
+  }
+}
+
 function unthreadedReplyReason(replyToMessageId: string): string {
   return (
     `Could not fetch the original message ${replyToMessageId}, so the reply is NOT ` +
@@ -93,10 +124,17 @@ function withReplyThreadingWarning<T>(result: T, degradedReason?: string): T {
   } as T;
 }
 
-async function resolveReplyThreading(email: string, replyToMessageId: string): Promise<ReplyThreadingResolution> {
+async function resolveReplyThreading(
+  email: string,
+  replyToMessageId: string,
+  expectedReply?: { threadId: string; subject: string },
+): Promise<ReplyThreadingResolution> {
   try {
-    const originalMessage = await gmailService.getMessage(email, replyToMessageId);
+    const originalMessage = expectedReply
+      ? await gmailService.getMessage(email, replyToMessageId, ['Subject'])
+      : await gmailService.getMessage(email, replyToMessageId);
     if (!originalMessage) {
+      if (expectedReply) return NO_REPLY_THREADING;
       logger.warn(
         `[gmail-handlers] Reply threading degraded: original message ${replyToMessageId} not found for account ${email}; sending unthreaded`,
       );
@@ -127,9 +165,25 @@ async function resolveReplyThreading(email: string, replyToMessageId: string): P
       result.references = existingRefs;
     }
 
+    if (expectedReply) {
+      const parentSubject = originalMessage.headers?.find(h => h.name.toLowerCase() === 'subject')?.value;
+      const replyPrefix = /^(?:re:[ \t]*)+/i;
+      if (
+        originalMessage.id !== replyToMessageId ||
+        originalMessage.threadId !== expectedReply.threadId ||
+        !parentSubject ||
+        /[\r\n]/.test(expectedReply.subject) ||
+        parentSubject.replace(replyPrefix, '') !== expectedReply.subject.replace(replyPrefix, '') ||
+        !replyHeaders.safeParse(result).success
+      ) {
+        return NO_REPLY_THREADING;
+      }
+    }
+
     return { headers: result };
   } catch (error) {
     if (isPassthroughGoogleError(error)) throw error;
+    if (expectedReply) return NO_REPLY_THREADING;
     logger.warn(
       `[gmail-handlers] Reply threading degraded: failed to fetch original message ${replyToMessageId} for account ${email}:`,
       error instanceof Error ? error.message : error,
@@ -183,8 +237,20 @@ function getAttachmentWorkspaceRoot(): string {
   return realpathSync.native(rootPath);
 }
 
+const verifiedAttachmentSchema = z.object({
+  path: z.string().min(1),
+  // Line breaks are stripped from MIME headers and backslashes escape quoted filename characters.
+  name: z.string().min(1).regex(/^[^\\\r\n]+$/),
+  expected_sha256: z.string().length(64).regex(/^[0-9a-fA-F]+$/),
+  content: z.undefined(),
+});
+type VerifiedAttachment = z.infer<typeof verifiedAttachmentSchema>;
+class AttachmentVerificationError extends Error {}
+
 /** @internal Exported for tests. */
-export function resolveAttachmentFromPath(filePath: string, context?: FileReadContext, location: (string | number)[] = []): { content: string; name: string; mimeType: string; size: number } {
+export function resolveAttachmentFromPath(
+  filePath: string, context?: FileReadContext, location: (string | number)[] = [], expected?: VerifiedAttachment,
+): { content: string; name: string; mimeType: string; size: number } {
   let candidateRealpath = centralReadPath(context, filePath, location);
   if (candidateRealpath === undefined) {
     const rootRealpath = getAttachmentWorkspaceRoot();
@@ -247,15 +313,18 @@ export function resolveAttachmentFromPath(filePath: string, context?: FileReadCo
         'Attachment file changed while it was being verified; refusing to read it.'
       );
     }
-    // Irreducible residual: an attacker who can already write the validated
-    // in-workspace file can mutate its content in place (same inode) between
-    // this check and the read. That is not a containment escape — the bytes
-    // still come from the approved workspace file — so it is out of scope here.
+    const name = path.basename(candidateRealpath);
+    if (expected && expected.name !== name) {
+      throw new AttachmentVerificationError('Email was not sent. The attachment filename does not match the file.');
+    }
     const content = readFileSync(fd);
+    if (expected && createHash('sha256').update(content).digest('hex') !== expected.expected_sha256.toLowerCase()) {
+      throw new AttachmentVerificationError('Email was not sent. The attachment contents do not match the approved file.');
+    }
     const ext = path.extname(candidateRealpath).toLowerCase();
     return {
       content: content.toString('base64'),
-      name: path.basename(candidateRealpath),
+      name,
       mimeType: MIME_TYPES[ext] || 'application/octet-stream',
       size: stats.size,
     };
@@ -264,10 +333,20 @@ export function resolveAttachmentFromPath(filePath: string, context?: FileReadCo
   }
 }
 
-function processOutgoingAttachments(attachments?: OutgoingGmailAttachment[], context?: FileReadContext, prefix: (string | number)[] = ['attachments']): OutgoingGmailAttachment[] | undefined {
+function processOutgoingAttachments(
+  attachments?: OutgoingGmailAttachment[], context?: FileReadContext, prefix: (string | number)[] = ['attachments'],
+  verifiedAttachments?: ReadonlyMap<number, VerifiedAttachment>,
+): OutgoingGmailAttachment[] | undefined {
   return attachments?.map((attachment, index) => {
     if (attachment.path && !attachment.content) {
-      const resolved = resolveAttachmentFromPath(attachment.path, context, [...prefix, index, 'path']);
+      const expected = verifiedAttachments?.get(index);
+      let resolved;
+      try {
+        resolved = resolveAttachmentFromPath(attachment.path, context, [...prefix, index, 'path'], expected);
+      } catch (error) {
+        if (!expected || error instanceof AttachmentVerificationError) throw error;
+        throw new AttachmentVerificationError('Email was not sent. The approved attachment could not be read.', { cause: error });
+      }
       return {
         id: attachment.id || resolved.name,
         name: attachment.name || resolved.name,
@@ -410,18 +489,6 @@ export function formatEmailsAsText(result: { emails: Array<{ id: string; threadI
   }
 
   return wrapUntrustedContent(lines.join('\n'), 'google-workspace:gmail:search');
-}
-
-interface SendEmailRequestParams {
-  email?: string;
-  to: string[];
-  subject: string;
-  body: string;
-  cc?: string[];
-  bcc?: string[];
-  isHtml?: boolean;
-  attachments?: OutgoingGmailAttachment[];
-  replyToMessageId?: string;
 }
 
 interface ComposeWorkspaceEmailParams {
@@ -833,12 +900,28 @@ export async function handleGetWorkspaceEmailThread(params: GetThreadParams) {
   });
 }
 
-export async function handleSendWorkspaceEmail(params: SendEmailRequestParams & Record<string, unknown>, context?: FileReadContext) {
+export async function handleSendWorkspaceEmail(params: Record<string, unknown>, context?: FileReadContext) {
+  const verifiedAttachments = new Map<number, VerifiedAttachment>();
+  if (Array.isArray(params.attachments)) {
+    for (const [index, attachment] of params.attachments.entries()) {
+      if (!attachment || typeof attachment !== 'object' || !('expected_sha256' in attachment)) continue;
+      const parsed = verifiedAttachmentSchema.safeParse(attachment);
+      if (!parsed.success) {
+        return sendNotExecuted('attachment_unverified',
+          'Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.');
+      }
+      verifiedAttachments.set(index, parsed.data);
+    }
+  }
+  assertSendEmailArgs(params);
   await initializeServices();
-  const { to, subject, body, cc, bcc, attachments } = params;
+  const { to, subject, body, cc, bcc } = params;
+  const attachments = params.attachments as OutgoingGmailAttachment[] | undefined;
   const rawParams = params as unknown as Record<string, unknown>;
   const isHtml = readAliasedBoolean(rawParams, 'is_html', 'isHtml');
   const replyToMessageId = readAliasedString(rawParams, 'reply_to_message_id', 'replyToMessageId');
+  const expectedThreadId = params.expected_thread_id;
+  const expectedReply = expectedThreadId === undefined ? undefined : { threadId: expectedThreadId, subject };
 
   // Resolve email - uses instance account if not provided, validates if provided
   const email = await resolveEmail(params);
@@ -916,8 +999,12 @@ export async function handleSendWorkspaceEmail(params: SendEmailRequestParams & 
   return accountManager.withTokenRenewal(email, async () => {
     try {
       const threadingResolution = replyToMessageId
-        ? await resolveReplyThreading(email, replyToMessageId)
+        ? await resolveReplyThreading(email, replyToMessageId, expectedReply)
         : NO_REPLY_THREADING;
+
+      if (expectedThreadId !== undefined && threadingResolution.headers.threadId !== expectedThreadId) {
+        return sendNotExecuted('reply_target_unverified', 'Email was not sent. Gmail could not verify the reply in the requested thread.');
+      }
 
       const emailParams: SendEmailParams = {
         email,
@@ -930,7 +1017,7 @@ export async function handleSendWorkspaceEmail(params: SendEmailRequestParams & 
         threadId: threadingResolution.headers.threadId,
         inReplyTo: threadingResolution.headers.inReplyTo,
         references: threadingResolution.headers.references,
-        attachments: processOutgoingAttachments(attachments, context)
+        attachments: processOutgoingAttachments(attachments, context, ['attachments'], verifiedAttachments)
       };
 
       const sendResult = await gmailService.sendEmail(emailParams);
@@ -946,6 +1033,7 @@ export async function handleSendWorkspaceEmail(params: SendEmailRequestParams & 
         structuredContent: payload,
       };
     } catch (error) {
+      if (error instanceof AttachmentVerificationError) return sendNotExecuted('attachment_unverified', error.message);
       throw toMcpError(error, 'Failed to send email');
     }
   });

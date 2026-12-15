@@ -45,6 +45,7 @@ import {
   handleGetWorkspaceEmailThread,
   handleComposeWorkspaceEmail,
   handleSendWorkspaceEmail,
+  validateExpectedReplyArguments,
   handleGetWorkspaceGmailSettings,
   handleUpdateWorkspaceVacationResponder,
   handleListWorkspaceSendAs,
@@ -468,6 +469,10 @@ export class GSuiteServer {
           const errorMessage = this.toolRegistry.formatErrorWithSuggestions(toolName);
           throw new Error(errorMessage);
         }
+
+        if ('expected_thread_id' in args && tool.name !== 'send_workspace_email') {
+          throw new McpError(ErrorCode.InvalidParams, '"expected_thread_id" is only supported by send_workspace_email.');
+        }
         
         // Unconfigured: only the account list runs (it reports the mode); the rest return setup steps.
         if (tool.name !== 'list_workspace_accounts' && getAccountManager().authMode === 'unconfigured') {
@@ -503,8 +508,9 @@ export class GSuiteServer {
             result = await handleComposeWorkspaceEmail(args as SendEmailArgs);
             break;
           case 'send_workspace_email':
-            assertSendEmailArgs(args);
-            result = await handleSendWorkspaceEmail(args as SendEmailArgs, reads);
+            result = validateExpectedReplyArguments(args);
+            if (result) break;
+            result = await handleSendWorkspaceEmail(args, reads);
             break;
           case 'get_workspace_gmail_settings':
             assertBaseToolArguments(args);

@@ -212,6 +212,40 @@ The full list lives under [`src/tools/definitions/`](./src/tools/definitions/) a
 | Tasks | 6 | List task lists, and list/create/update/complete/delete tasks. |
 | Forms | 4 | Read-only access to forms and their responses. |
 
+### Send a reply in a verified Gmail thread
+
+Check the selected connector's live `tools/list` response for `send_workspace_email`.
+Use verified replies only if its `inputSchema.properties.expected_thread_id`
+is a string property. Send the Gmail thread ID as `expected_thread_id`, the Gmail
+message ID of its parent as `reply_to_message_id`, and the matching reply subject.
+If the property is absent, skip the verified send.
+
+The connector checks the parent ID, thread ID, subject, and threading headers in
+the sender's mailbox before sending. If it cannot verify the reply, it returns
+`isError: true` with `status: "not_executed"` and
+`code: "reply_target_unverified"` in `structuredContent`. A successful send still
+returns Gmail's `messageId` and `threadId`. Check the thread ID against the
+requested one before confirming delivery.
+
+Omitting `expected_thread_id` keeps ordinary send behavior, including the
+`reply_threading_degraded` warning when a reply goes out as a new email.
+
+### Verify an outgoing attachment
+
+Before offering a verified send, check that the selected connector's live
+`tools/list` schema for `send_workspace_email` declares
+`inputSchema.properties.attachments.items.properties.expected_sha256` as a
+string property. If support is missing or unknown, skip the verified send.
+An older connector can ignore the extra argument and send the email anyway.
+
+For each file to verify, supply its authorized `path`, its exact resolved
+basename as `name`, and the 64 hexadecimal digits of its SHA-256 digest as
+`expected_sha256`. Leave out `content`, including empty inline content.
+The connector checks the bytes it uses to build the email. If verification
+fails, it returns `isError: true` with `status: "not_executed"` and
+`code: "attachment_unverified"` in `structuredContent`. Ordinary attachment
+calls can omit `expected_sha256`.
+
 ### Compose send status
 
 Compose results declare the exact Send action in `_meta.ui.send`. When the host attributes a sent draft, an unchanged card shows "Sent by your assistant". If you edited it, the card says "Your assistant sent the original version" and keeps your edits and Send available.

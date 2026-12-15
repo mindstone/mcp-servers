@@ -524,6 +524,12 @@ Attachments are NOT automatically carried over — you must explicitly download 
           type: 'string',
           description: 'Gmail message ID to reply to. Automatically sets threading headers (In-Reply-To, References, thread_id). Subject should match the original.'
         },
+        expected_thread_id: {
+          type: 'string',
+          minLength: 1,
+          pattern: '^\\S+$',
+          description: 'Expected Gmail thread ID for a reply. Requires reply_to_message_id. Sends only if the parent, thread, and reply headers match.'
+        },
         attachments: {
           type: 'array',
           items: {
@@ -534,7 +540,14 @@ Attachments are NOT automatically carried over — you must explicitly download 
               mimeType: { type: 'string', description: 'MIME type (auto-detected from path if not provided)' },
               size: { type: 'number', description: 'Size in bytes (auto-detected from path if not provided)' },
               content: { type: 'string', description: 'Base64-encoded file content (not needed if path is provided)' },
-              path: { type: 'string', description: 'Local file path — alternative to content. Server reads and encodes the file automatically. All other fields are auto-detected from the file.' }
+              path: { type: 'string', description: 'Local file path. The server reads and encodes the file.' },
+              expected_sha256: {
+                type: 'string',
+                minLength: 64,
+                maxLength: 64,
+                pattern: '^[0-9a-fA-F]{64}$',
+                description: 'Expected SHA-256 of the file bytes. Requires path and the exact resolved filename in name. Omit content.'
+              }
             },
             required: []
           },

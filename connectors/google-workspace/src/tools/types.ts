@@ -93,7 +93,9 @@ export interface EmailContent {
 /**
  * Parameters for sending emails
  */
-export interface SendEmailArgs extends BaseToolArguments, EmailContent {}
+export interface SendEmailArgs extends BaseToolArguments, EmailContent {
+  expected_thread_id?: string;
+}
 
 // Calendar Types
 /**

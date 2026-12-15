@@ -19,6 +19,7 @@ import {
   resolveSendTarget,
   SEND_TARGET_DESCRIPTION,
   resolveUserIdsToCache,
+  SLACK_USER_ID,
   SLACK_USER_PROFILE_SOURCE,
   withOwnBotMentionsAsPlainText,
 } from '../helpers.js';
@@ -81,6 +82,69 @@ function unknownAuthedUserJson(channel: string): string {
     next_step: 'authenticate_slack_workspace',
     channel,
   });
+}
+
+const EXPECTED_USER_ID = SLACK_USER_ID.optional()
+  .describe('Require this exact posting user and send the supplied text unchanged.');
+
+function literalSendError(code: string, error: string): string {
+  return errorJson({
+    code, error,
+    action_required: 'Check the Slack sender and message before requesting delivery again.',
+    next_step: 'list_slack_workspaces',
+  });
+}
+
+async function checkLiteralSend(client: WebClient, text: string, expectedUserId: string): Promise<string | undefined> {
+  const userId = await resolveAuthedUserId(client);
+  if (!userId) return literalSendError('sender_unverified', 'Could not verify the posting Slack user.');
+  if (userId !== expectedUserId) {
+    return literalSendError('sender_mismatch', 'The posting Slack user differs from the expected user.');
+  }
+  const protectedText = await withOwnBotMentionsAsPlainText(text, true);
+  if (protectedText === undefined) {
+    return literalSendError('bot_identity_unverified', 'Could not verify which Slack mentions would notify this app.');
+  }
+  if (protectedText !== text) {
+    return literalSendError('text_would_change', 'This message mentions the connected Slack app and would be rewritten before posting.');
+  }
+}
+
+const literalPostReceipt = z.object({
+  ok: z.literal(true),
+  channel: z.string(),
+  ts: z.string().regex(/^\d+\.\d+$/),
+  message: z.object({ user: SLACK_USER_ID, bot_id: z.undefined(), thread_ts: z.string().optional() }),
+});
+
+function confirmsLiteralPost(result: unknown, channel: string, userId: string, threadTs?: string): boolean {
+  const receipt = literalPostReceipt.safeParse(result).data;
+  return receipt?.channel === channel && receipt.message.user === userId && receipt.message.thread_ts === threadTs;
+}
+
+function literalPostUnconfirmed(): string {
+  return errorJson({
+    code: 'delivery_unconfirmed',
+    error: 'Slack did not confirm delivery as requested.',
+    action_required: 'Check the destination in Slack before requesting delivery again.',
+    next_step: 'check_slack_destination',
+  });
+}
+
+function withLiteralSend<T extends { expected_user_id?: string }>(
+  send: (args: T, markDispatched: () => void) => Promise<string>,
+) {
+  return async (args: T, extra: unknown): Promise<CallToolResult> => {
+    let dispatched = false;
+    const result = await withErrorHandling<T>((input) => send(input, () => { dispatched = true; }))(args, extra);
+    if (args.expected_user_id === undefined || dispatched) return result;
+
+    // Both the explicit refusals and the shared error handler emit connector-owned JSON.
+    const content = result.content[0];
+    if (content?.type !== 'text') return result;
+    const structuredContent = { ...JSON.parse(content.text), status: 'not_executed' };
+    return { isError: true, structuredContent, content: [{ type: 'text', text: JSON.stringify(structuredContent) }] };
+  };
 }
 
 // ---------------------------------------------------------------------
@@ -907,6 +971,7 @@ Posted as the user — messages are editable in Slack.`,
           channel: z.string().min(1).describe(SEND_TARGET_DESCRIPTION),
           text: z.string().min(1).describe('Message text (supports Slack markdown)'),
           intended_recipient: INTENDED_RECIPIENT_SCHEMA,
+          expected_user_id: EXPECTED_USER_ID,
         })
         .strict(),
       annotations: {
@@ -916,36 +981,45 @@ Posted as the user — messages are editable in Slack.`,
         openWorldHint: true,
       },
     },
-    withErrorHandling(async (args) => {
-      const userClient = await getSlackUserClient();
+    withLiteralSend(async (args, markDispatched) => {
+      const expectedUserId = args.expected_user_id;
+      const userClient = await getSlackUserClient({ forLiteralDelivery: expectedUserId !== undefined });
       if (!userClient) {
         return errorJson({
+          ...(expectedUserId !== undefined ? { code: 'sender_unverified' } : {}),
           error: 'Posting messages requires user authorization.',
           action_required:
             'Reconnect Slack via authenticate_slack_workspace to grant chat:write.',
           next_step: 'authenticate_slack_workspace',
         });
       }
-      const resolution = await resolveSendTarget(userClient, args.channel, args.intended_recipient);
+      if (expectedUserId !== undefined) {
+        const refusal = await checkLiteralSend(userClient, args.text, expectedUserId);
+        if (refusal) return refusal;
+      }
+      const resolution = await resolveSendTarget(userClient, args.channel, args.intended_recipient, expectedUserId);
       if (!resolution.ok) return resolution.refusal;
       const { channelId, person: dmRecipient, people: groupRecipients } = resolution;
       if (dmRecipient) {
-        const authedUserId = await resolveAuthedUserId();
+        const authedUserId = expectedUserId ?? await resolveAuthedUserId();
         if (!authedUserId) return unknownAuthedUserJson(channelId);
         if (normalizeSlackUserId(dmRecipient.user_id) === normalizeSlackUserId(authedUserId)) {
           return selfDmRedirectJson(channelId, dmRecipient.user_id);
         }
       }
 
-      const result = await userClient.chat.postMessage({
-        channel: channelId,
-        text: await withOwnBotMentionsAsPlainText(args.text),
-      });
+      const text = expectedUserId === undefined ? await withOwnBotMentionsAsPlainText(args.text) : args.text;
+      markDispatched();
+      const result = await userClient.chat.postMessage({ channel: channelId, text });
+      if (expectedUserId !== undefined && !confirmsLiteralPost(result, channelId, expectedUserId)) {
+        return literalPostUnconfirmed();
+      }
       return JSON.stringify({
         ok: true,
         channel: result.channel,
         ts_slack: result.ts,
         ts_iso: result.ts ? slackTsToDatetime(result.ts) : undefined,
+        ...(expectedUserId !== undefined ? { user_id: expectedUserId } : {}),
         text: wrapUntrusted(result.message?.text, 'slack:post-message'),
         ...(dmRecipient ? { recipient: recipientJson(dmRecipient) } : {}),
         ...(groupRecipients ? { recipients: groupRecipients.map(recipientJson) } : {}),
@@ -980,6 +1054,7 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
               'Parent message timestamp — input key is thread_ts (not ts or timestamp). Use ts_slack value from get_slack_channel_history.',
             ),
           text: z.string().min(1).describe('Reply text'),
+          expected_user_id: EXPECTED_USER_ID,
         })
         .strict(),
       annotations: {
@@ -989,23 +1064,34 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
         openWorldHint: true,
       },
     },
-    withErrorHandling(async (args) => {
+    withLiteralSend(async (args, markDispatched) => {
+      const expectedUserId = args.expected_user_id;
       const app = await getSlackAppIdentity();
       const ownApp = app.appKind === 'own';
-      const client = ownApp ? await getSlackClient() : await getSlackUserClient();
+      if (expectedUserId !== undefined && ownApp) {
+        return literalSendError('sender_is_app', 'This Slack connection replies to threads as the app.');
+      }
+      const client = ownApp
+        ? await getSlackClient()
+        : await getSlackUserClient({ forLiteralDelivery: expectedUserId !== undefined });
       if (!client) {
         return errorJson({
+          ...(expectedUserId !== undefined ? { code: 'sender_unverified' } : {}),
           error: ownApp ? 'Replying as the app requires bot authorization.' : 'Replying to threads requires user authorization.',
           action_required:
             'Reconnect Slack via authenticate_slack_workspace to grant chat:write.',
           next_step: 'authenticate_slack_workspace',
         });
       }
+      if (expectedUserId !== undefined) {
+        const refusal = await checkLiteralSend(client, args.text, expectedUserId);
+        if (refusal) return refusal;
+      }
       const channelId = await resolveChannelId(args.channel);
       const post = {
         channel: channelId,
         thread_ts: args.thread_ts,
-        text: await withOwnBotMentionsAsPlainText(args.text),
+        text: expectedUserId === undefined ? await withOwnBotMentionsAsPlainText(args.text) : args.text,
       };
       const appName = app.appName ?? 'your app';
       const invitation = app.botUsername ? `invite it with /invite @${app.botUsername}` : 'invite the app to this channel';
@@ -1014,9 +1100,10 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
         : 'Replied as you — you can edit this message in Slack.';
       let result;
       try {
+        markDispatched();
         result = await client.chat.postMessage(post);
       } catch (error) {
-        if (!ownApp || (error as { data?: { error?: string } })?.data?.error !== 'not_in_channel') throw error;
+        if (expectedUserId !== undefined || !ownApp || (error as { data?: { error?: string } })?.data?.error !== 'not_in_channel') throw error;
         const userClient = await getSlackUserClient();
         if (!userClient) {
           return errorJson({
@@ -1028,11 +1115,15 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
         result = await userClient.chat.postMessage(post);
         note = wrapUntrusted(`Posted as you because ${appName} isn't in this channel; ${invitation}`, 'slack:reply-note');
       }
+      if (expectedUserId !== undefined && !confirmsLiteralPost(result, channelId, expectedUserId, args.thread_ts)) {
+        return literalPostUnconfirmed();
+      }
       return JSON.stringify({
         ok: true,
         channel: result.channel,
         ts_slack: result.ts,
         ts_iso: result.ts ? slackTsToDatetime(result.ts) : undefined,
+        ...(expectedUserId !== undefined ? { user_id: expectedUserId, thread_ts_slack: args.thread_ts } : {}),
         note,
       });
     }),

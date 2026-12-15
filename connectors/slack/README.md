@@ -258,6 +258,12 @@ Text sent as you (`post_slack_message`, `reply_to_slack_thread`, `schedule_slack
 
 A workspace record can describe a personal app: `appKind: "own"` with its own `appId`, `clientId`, `clientSecret` and `appName`. Then thread replies post as that app's bot, and token refresh uses the record's `clientId`/`clientSecret` pair instead of `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`. If the bot is not in the channel, the reply is posted as you and the tool result says so, with a hint to invite the app. Records without `appKind` behave as before: replies are sent as you.
 
+### Verified literal delivery
+
+1. Read `tools/list` from the selected Slack connector instance. Check that the selected `post_slack_message` or `reply_to_slack_thread` tool exposes `inputSchema.properties.expected_user_id` with type `string`. If it is absent, skip verified delivery.
+2. Pass the Slack user ID the host independently verified for that connection as `expected_user_id`. Supply the verified destination and the exact `text`, including whitespace and Slack markup. For a reply, also pass the verified parent as `thread_ts`. The connector checks the sending credential and submits the supplied text unchanged. Slack still interprets its own formatting. A sender mismatch, an app-authored thread route, or a mention that would trigger the own-app rewrite stops the send.
+3. Confirm delivery from a JSON result with `ok: true`, matching `user_id` and `channel`, and a Slack message timestamp in `ts_slack`. For replies, also match `thread_ts_slack` to the requested parent. A preflight refusal returns `isError: true` and `status: "not_executed"` in `structuredContent` and in the JSON text result. That verdict covers the message post. Normal DM resolution can open a conversation. If the receipt is incomplete, conflicts with the request, or is lost, check the destination in Slack before requesting delivery again.
+
 ### Compose send status
 
 Compose results declare the exact Send action in `_meta.ui.send`. When the host attributes a sent draft, an unchanged card shows "Sent by your assistant". If you edited it, the card says "Your assistant sent the original version" and keeps your edits and Send available.
