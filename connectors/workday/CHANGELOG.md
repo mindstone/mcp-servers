@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Changed
+
+- **search**: `list_workday_workers`' `search` now scans every worker instead of stopping after the first 1000, so it no longer misses people on larger tenants. Only the requested page of matches is held in memory. If Workday hands back a page it has already sent the scan stops and the response says it may be incomplete, and cancelling the call stops the scan.
+
 ## [0.3.3] - 2026-12-09
 
 ### Changed

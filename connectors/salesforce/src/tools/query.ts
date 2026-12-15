@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg } from '../utils.js';
+import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -9,10 +9,9 @@ import { ConnectorError, type SaveResult } from '../types.js';
 const FILTER_VALUE_DESCRIPTION = 'Filter value. A date (2026-01-31) or a datetime with a time zone (2026-01-31T09:00:00Z) is sent unquoted: use a date for date fields and a datetime for datetime fields such as CreatedDate. Use null, not "null", to match an empty field with = or !=. To compare a text field with text that looks like a date, use salesforce_query.';
 
 // Strip SQL-style line ("// ...") and block ("/* ... ") comments from a
-// SOQL query. SOQL itself does not officially support either form, but
-// we defensively strip both because callers (or attackers crafting
-// tool-arguments) commonly use them to evade naive trailing-LIMIT
-// regexes.
+// SOQL query. SOQL itself does not support either form, so a comment the
+// caller pasted would otherwise reach Salesforce as a syntax error, and it
+// would hide a trailing LIMIT or `;` from the clause matchers below.
 //
 // The walker is QUOTE-AWARE: characters inside a SOQL single-quoted string
 // literal are preserved verbatim. Generic backslash-escapes (`\'`, `\\`, `\n`,
@@ -122,25 +121,27 @@ function queryKeywordView(query: string): string {
 }
 
 /**
- * Enforce a hard cap on the LIMIT clause of a caller-supplied SOQL query.
+ * Turn a caller-supplied SOQL query into one Salesforce accepts, without
+ * changing what it asks for.
  *
- * The cap is applied AFTER stripping line and block comments and trailing
- * whitespace, so trailing-comment/whitespace bypass attempts (LIMIT 5000
- * followed by trailing whitespace, line comments, or block comments) are
- * neutralised. OFFSET clauses are preserved on the output side, and a
- * caller-supplied OFFSET-without-LIMIT triggers an inserted cap.
- *
- * Ungrouped aggregates do not get a LIMIT. An explicit COUNT() LIMIT bounds
- * the count and is preserved; LIMIT is removed for other ungrouped aggregates.
- * Row and grouped queries are capped at maxLimit. Trailing OFFSET and
- * FOR VIEW / FOR REFERENCE clauses retain their SOQL order.
+ * Comments and a pasted trailing `;` are removed and SQL-style quoting is
+ * repaired (see stripSoqlComments). On an ungrouped aggregate other than
+ * COUNT(), Salesforce refuses a LIMIT, so one is dropped; an explicit
+ * COUNT() LIMIT bounds the count and is kept. Two shapes carry a limit
+ * Salesforce itself sets, applied here so the query is not refused:
+ * FIELDS(ALL) and FIELDS(CUSTOM) need a LIMIT of at most 200, and a GROUP BY
+ * query cannot be paged with nextRecordsUrl, so with no LIMIT it gets one
+ * batch of 2,000 rows (Salesforce refuses one that would return more).
+ * Nothing else is added or clamped: the caller's own LIMIT stands, and with
+ * none Salesforce sends its first batch of up to 2,000 records plus
+ * nextRecordsUrl for the rest.
  */
-export function applyQueryLimitCap(rawQuery: string, maxLimit: number): string {
+export function normalizeSoql(rawQuery: string): string {
   const { text, endedInLiteral } = stripSoqlComments(rawQuery);
   const cleaned = text.trim();
   // Callers routinely paste a SQL-style statement terminator. SOQL has none,
-  // and a trailing `;` would otherwise defeat the LIMIT/OFFSET matchers below
-  // and reach Salesforce as a syntax error. A `;` inside a string literal is
+  // and a trailing `;` would otherwise hide the LIMIT/OFFSET clauses from the
+  // matchers below and reach Salesforce as a syntax error. A `;` inside a string literal is
   // data, so only strip when the query did not end inside an unterminated one
   // (a closed literal can never be the trailing run the pattern matches).
   let base = endedInLiteral ? cleaned : cleaned.replace(/[;\s]*;[;\s]*$/, '').trimEnd();
@@ -165,37 +166,61 @@ export function applyQueryLimitCap(rawQuery: string, maxLimit: number): string {
     const aggregateHead = limitMatch && !isCountAll ? limitMatch[1].trimEnd() : base;
     return `${aggregateHead}${offsetClause}${forClause}`;
   }
-  let head: string;
-  let limit: number;
-  if (limitMatch) {
-    head = limitMatch[1].trimEnd();
-    const current = parseInt(limitMatch[2], 10);
-    limit = Math.min(current, maxLimit);
-  } else {
-    head = base.trimEnd();
-    limit = maxLimit;
+  const head = limitMatch ? limitMatch[1].trimEnd() : base.trimEnd();
+  const callerLimit = limitMatch ? Number(limitMatch[2]) : undefined;
+  if (/\bFIELDS\s*\(\s*(ALL|CUSTOM)\s*\)/i.test(selectList)) {
+    const limit = Math.min(callerLimit ?? SALESFORCE_FIELDS_ALL_MAX_ROWS, SALESFORCE_FIELDS_ALL_MAX_ROWS);
+    return `${head} LIMIT ${limit}${offsetClause}${forClause}`;
   }
-  return `${head} LIMIT ${limit}${offsetClause}${forClause}`;
+  if (callerLimit === undefined && /\bGROUP\s+BY\b/i.test(view)) {
+    return `${head} LIMIT ${SALESFORCE_MAX_RECORDS_PER_RESPONSE}${offsetClause}${forClause}`;
+  }
+  return `${base.trimEnd()}${offsetClause}${forClause}`;
+}
+
+// Salesforce's own rule: a query selecting FIELDS(ALL) or FIELDS(CUSTOM) must
+// have LIMIT 200 or less.
+const SALESFORCE_FIELDS_ALL_MAX_ROWS = 200;
+
+// A query locator is the last part of the nextRecordsUrl a result carries,
+// e.g. https://<org>/services/data/v59.0/query/01gD0000002HU6KIAW-2000: a
+// record ID, a dash and an offset. Only that shape is accepted, and only the
+// locator is used: jsforce builds the request on the connected org's own
+// query URL, so next_records_url can only ever continue a query there, never
+// reach another endpoint or host.
+const NEXT_RECORDS_URL = /^(?:(?:https:\/\/[^/\s]+)?\/services\/data\/v\d+\.\d+\/query\/)?([A-Za-z0-9]{15,18}-\d+)$/;
+
+function queryLocator(nextRecordsUrl: string): string {
+  const match = NEXT_RECORDS_URL.exec(nextRecordsUrl.trim());
+  if (!match) {
+    throw new ConnectorError(
+      'next_records_url is not a Salesforce query locator',
+      'INVALID_NEXT_RECORDS_URL',
+      'Pass the nextRecordsUrl value from the previous result exactly as it was returned.',
+    );
+  }
+  return match[1];
 }
 
 export function registerQueryTools(server: McpServer): void {
   server.registerTool(
     'salesforce_query',
     {
-      description: `Execute a raw SOQL query. For advanced queries only — prefer dedicated tools for standard operations. Requires query (or its alias soql). Max 200 records enforced.`,
+      description: `Execute a raw SOQL query. For advanced queries only — prefer dedicated tools for standard operations. Requires query (or its alias soql). Salesforce returns up to 2,000 records at a time; when more are left the result has done=false and a nextRecordsUrl, which you pass back as next_records_url (with no query) to get the next batch. totalSize is the full count. Add a LIMIT when you need only a few records. Salesforce's own limits: FIELDS(ALL) and FIELDS(CUSTOM) return at most 200 records (page with OFFSET), and a GROUP BY query returns one batch of at most 2,000 rows with no nextRecordsUrl, so narrow the WHERE clause if you need more groups.`,
       inputSchema: z.object({
         query: z.string().min(1).optional().describe('SOQL query string'),
         soql: z.string().min(1).optional().describe('Alias of query.'),
+        next_records_url: z.string().min(1).optional().describe('The nextRecordsUrl from a previous result, to fetch its next batch. Use instead of query.'),
       }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
     withErrorHandling(async (args) => {
-      const rawQuery = requireArg({ query: args.query, soql: args.soql });
+      const request: { locator: string } | { soql: string } = args.next_records_url !== undefined
+        ? { locator: queryLocator(args.next_records_url) }
+        : { soql: normalizeSoql(requireArg({ query: args.query, soql: args.soql })) };
       return withConnection(undefined, async (conn) => {
-        const MAX_LIMIT = 200;
-        const query = applyQueryLimitCap(rawQuery, MAX_LIMIT);
-        const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:query:records'), totalSize: result.totalSize, done: result.done });
+        const result = 'locator' in request ? await conn.queryMore(request.locator) : await conn.query(request.soql);
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:query:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );
@@ -333,7 +358,7 @@ export function registerQueryTools(server: McpServer): void {
           operator: z.enum(['=', '!=', '<', '>', '<=', '>=', 'LIKE']).describe('Comparison operator. LIKE matches the value literally, ignoring case: % and _ are not wildcards.'),
           value: z.union([z.string(), z.number(), z.boolean(), z.null()]).describe(FILTER_VALUE_DESCRIPTION),
         }).meta(NO_UNDECLARED_KEYS)).optional().describe('WHERE conditions (AND-joined)'),
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
       }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
     },
@@ -371,10 +396,10 @@ export function registerQueryTools(server: McpServer): void {
           }
         }
         if (conditions.length > 0) soql += ` WHERE ${conditions.join(' AND ')}`;
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         soql += ` LIMIT ${limit}`;
         const result = await conn.query(soql);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_records:records'), totalSize: result.totalSize, done: result.done });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_records:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );

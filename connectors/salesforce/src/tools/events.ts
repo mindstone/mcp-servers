@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDateTime, formatVendorErrors, sanitizeRecords } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDateTime, formatVendorErrors, sanitizeRecords, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError } from '../types.js';
 
@@ -9,9 +9,9 @@ export function registerEventTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_events',
     {
-      description: `Get calendar events. Filters: subject_contains, who_id, what_id, start_from, start_to. Dates accept YYYY-MM-DD (midnight UTC) or ISO 8601 datetimes. Returns: Id, Subject, StartDateTime, EndDateTime, Location, Description, WhoId, WhatId, OwnerId, IsAllDayEvent. Max 200 (default: 50).`,
+      description: `Get calendar events. Filters: subject_contains, who_id, what_id, start_from, start_to. Dates accept YYYY-MM-DD (midnight UTC) or ISO 8601 datetimes. Returns: Id, Subject, StartDateTime, EndDateTime, Location, Description, WhoId, WhatId, OwnerId, IsAllDayEvent. Max 2000 (default: 50).`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
         subject_contains: z.string().optional().describe('Filter by subject (case-insensitive)'),
         who_id: z.string().optional().describe('Filter by WhoId (Contact or Lead ID)'),
         what_id: z.string().optional().describe('Filter by WhatId (Account or Opportunity ID)'),
@@ -34,10 +34,10 @@ export function registerEventTools(server: McpServer): void {
         if (args.start_to) conditions.push(`StartDateTime <= ${formatSOQLDateTime(args.start_to, 'start_to')}`);
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
         query += ' ORDER BY StartDateTime ASC';
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
         const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_events:records'), totalSize: result.totalSize });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_events:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );

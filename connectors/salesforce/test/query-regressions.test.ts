@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { http, HttpResponse } from 'msw';
 import { createTempConfig, type TempConfigResult } from '@mindstone/mcp-test-harness';
-import { applyQueryLimitCap } from '../src/tools/query.js';
+import { normalizeSoql } from '../src/tools/query.js';
 import { isValidQueryFieldName, withErrorHandling } from '../src/utils.js';
 import { mswServer } from './helpers/setup.js';
 import { createSalesforceHandlers, MOCK_ACCESS_TOKEN, MOCK_INSTANCE_URL } from './helpers/salesforce-mock-api.js';
@@ -18,23 +18,23 @@ describe('raw query aggregate and trailing clause handling', () => {
     ['SELECT COUNT() FROM Account LIMIT 500', 'SELECT COUNT() FROM Account LIMIT 500'],
     ['SELECT SUM(Amount) FROM Opportunity LIMIT 1', 'SELECT SUM(Amount) FROM Opportunity'],
     ['SELECT COUNT(Id) FROM Account LIMIT 1', 'SELECT COUNT(Id) FROM Account'],
-    ['SELECT StageName, SUM(Amount) FROM Opportunity GROUP BY StageName', 'SELECT StageName, SUM(Amount) FROM Opportunity GROUP BY StageName LIMIT 200'],
-    ["SELECT Id FROM Account WHERE Name = 'SUM(Amount)'", "SELECT Id FROM Account WHERE Name = 'SUM(Amount)' LIMIT 200"],
+    ['SELECT StageName, SUM(Amount) FROM Opportunity GROUP BY StageName', 'SELECT StageName, SUM(Amount) FROM Opportunity GROUP BY StageName LIMIT 2000'],
+    ["SELECT Id FROM Account WHERE Name = 'SUM(Amount)'", "SELECT Id FROM Account WHERE Name = 'SUM(Amount)'"],
     ["SELECT SUM(Amount) FROM Opportunity WHERE Name = 'GROUP BY test'", "SELECT SUM(Amount) FROM Opportunity WHERE Name = 'GROUP BY test'"],
-    ['SELECT Id, (SELECT COUNT() FROM Contacts) FROM Account', 'SELECT Id, (SELECT COUNT() FROM Contacts) FROM Account LIMIT 200'],
-    ['SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact GROUP BY AccountId)', 'SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact GROUP BY AccountId) LIMIT 200'],
+    ['SELECT Id, (SELECT COUNT() FROM Contacts) FROM Account', 'SELECT Id, (SELECT COUNT() FROM Contacts) FROM Account'],
+    ['SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact GROUP BY AccountId)', 'SELECT Id FROM Account WHERE Id IN (SELECT AccountId FROM Contact GROUP BY AccountId)'],
     ['SELECT SUM(Amount) FROM Opportunity WHERE Id IN (SELECT AccountId FROM Contact GROUP BY AccountId)', 'SELECT SUM(Amount) FROM Opportunity WHERE Id IN (SELECT AccountId FROM Contact GROUP BY AccountId)'],
     ['SELECT Id FROM Account LIMIT 5 OFFSET 3 FOR VIEW', 'SELECT Id FROM Account LIMIT 5 OFFSET 3 FOR VIEW'],
-    ['SELECT Id FROM Account FOR REFERENCE', 'SELECT Id FROM Account LIMIT 200 FOR REFERENCE'],
+    ['SELECT Id FROM Account FOR REFERENCE', 'SELECT Id FROM Account FOR REFERENCE'],
     ['SELECT From__c, SUM(Amount) FROM Opportunity', 'SELECT From__c, SUM(Amount) FROM Opportunity'],
-    ['SELECT Id, (SELECT FORMAT(SUM(Amount)) FROM Contacts) FROM Account', 'SELECT Id, (SELECT FORMAT(SUM(Amount)) FROM Contacts) FROM Account LIMIT 200'],
+    ['SELECT Id, (SELECT FORMAT(SUM(Amount)) FROM Contacts) FROM Account', 'SELECT Id, (SELECT FORMAT(SUM(Amount)) FROM Contacts) FROM Account'],
     ["SELECT SUM(Amount) FROM Opportunity WHERE Name = 'a\\\' GROUP BY test'", "SELECT SUM(Amount) FROM Opportunity WHERE Name = 'a\\\' GROUP BY test'"],
     ["SELECT SUM(Amount) FROM Opportunity WHERE Name = 'a'' GROUP BY test'", "SELECT SUM(Amount) FROM Opportunity WHERE Name = 'a\\' GROUP BY test'"],
-    ['SELECT TYPEOF What WHEN Account THEN Phone ELSE Name END FROM Event', 'SELECT TYPEOF What WHEN Account THEN Phone ELSE Name END FROM Event LIMIT 200'],
-    ["SELECT Id, (SELECT Id FROM Contacts WHERE Name = ')') FROM Account", "SELECT Id, (SELECT Id FROM Contacts WHERE Name = ')') FROM Account LIMIT 200"],
+    ['SELECT TYPEOF What WHEN Account THEN Phone ELSE Name END FROM Event', 'SELECT TYPEOF What WHEN Account THEN Phone ELSE Name END FROM Event'],
+    ["SELECT Id, (SELECT Id FROM Contacts WHERE Name = ')') FROM Account", "SELECT Id, (SELECT Id FROM Contacts WHERE Name = ')') FROM Account"],
     ['SELECT SUM(Amount) FROM Opportunity /* GROUP BY x */ LIMIT 1', 'SELECT SUM(Amount) FROM Opportunity'],
   ])('%s', (query, expected) => {
-    expect(applyQueryLimitCap(query, 200)).toBe(expected);
+    expect(normalizeSoql(query)).toBe(expected);
   });
 });
 
@@ -42,18 +42,18 @@ describe('raw query aggregate and trailing clause handling', () => {
 // often write SQL's doubled '' and "..." instead, which Salesforce refuses.
 describe('raw query SQL quoting repair', () => {
   it.each([
-    [String.raw`SELECT Id FROM Contact WHERE LastName = 'O''Brien'`, String.raw`SELECT Id FROM Contact WHERE LastName = 'O\'Brien' LIMIT 200`],
-    [String.raw`SELECT Id FROM Contact WHERE LastName = ''''`, String.raw`SELECT Id FROM Contact WHERE LastName = '\'' LIMIT 200`],
-    [String.raw`SELECT Id FROM Account WHERE Name = "Acme"`, String.raw`SELECT Id FROM Account WHERE Name = 'Acme' LIMIT 200`],
-    [String.raw`SELECT Id FROM Contact WHERE LastName = "O'Brien"`, String.raw`SELECT Id FROM Contact WHERE LastName = 'O\'Brien' LIMIT 200`],
-    [String.raw`SELECT Id FROM Account WHERE Name = "say ""hi"""`, String.raw`SELECT Id FROM Account WHERE Name = 'say \"hi\"' LIMIT 200`],
-    [String.raw`SELECT Id FROM Account WHERE Name = "a\"b"`, String.raw`SELECT Id FROM Account WHERE Name = 'a\"b' LIMIT 200`],
-    [String.raw`SELECT Id FROM Account WHERE Name = ""`, String.raw`SELECT Id FROM Account WHERE Name = '' LIMIT 200`],
+    [String.raw`SELECT Id FROM Contact WHERE LastName = 'O''Brien'`, String.raw`SELECT Id FROM Contact WHERE LastName = 'O\'Brien'`],
+    [String.raw`SELECT Id FROM Contact WHERE LastName = ''''`, String.raw`SELECT Id FROM Contact WHERE LastName = '\''`],
+    [String.raw`SELECT Id FROM Account WHERE Name = "Acme"`, String.raw`SELECT Id FROM Account WHERE Name = 'Acme'`],
+    [String.raw`SELECT Id FROM Contact WHERE LastName = "O'Brien"`, String.raw`SELECT Id FROM Contact WHERE LastName = 'O\'Brien'`],
+    [String.raw`SELECT Id FROM Account WHERE Name = "say ""hi"""`, String.raw`SELECT Id FROM Account WHERE Name = 'say \"hi\"'`],
+    [String.raw`SELECT Id FROM Account WHERE Name = "a\"b"`, String.raw`SELECT Id FROM Account WHERE Name = 'a\"b'`],
+    [String.raw`SELECT Id FROM Account WHERE Name = ""`, String.raw`SELECT Id FROM Account WHERE Name = ''`],
     [String.raw`SELECT Id FROM Account WHERE Name IN ("a", "b") LIMIT 5`, String.raw`SELECT Id FROM Account WHERE Name IN ('a', 'b') LIMIT 5`],
-    [String.raw`SELECT Id FROM Account WHERE Website = "https://example.com/x"`, String.raw`SELECT Id FROM Account WHERE Website = 'https://example.com/x' LIMIT 200`],
+    [String.raw`SELECT Id FROM Account WHERE Website = "https://example.com/x"`, String.raw`SELECT Id FROM Account WHERE Website = 'https://example.com/x'`],
     [String.raw`SELECT SUM(Amount) FROM Opportunity WHERE Name = "GROUP BY x"`, String.raw`SELECT SUM(Amount) FROM Opportunity WHERE Name = 'GROUP BY x'`],
   ])('repairs %s', (query, expected) => {
-    expect(applyQueryLimitCap(query, 200)).toBe(expected);
+    expect(normalizeSoql(query)).toBe(expected);
   });
 
   it.each([
@@ -64,7 +64,7 @@ describe('raw query SQL quoting repair', () => {
     String.raw`SELECT Id FROM Account WHERE Name = 'a\\'`,
     String.raw`SELECT Id FROM Account WHERE Name IN ('a','b')`,
   ])('leaves valid SOQL unchanged: %s', (query) => {
-    expect(applyQueryLimitCap(query, 200)).toBe(`${query} LIMIT 200`);
+    expect(normalizeSoql(query)).toBe(query);
   });
 });
 

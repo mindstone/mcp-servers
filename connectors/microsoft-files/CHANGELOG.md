@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+
+- `upload_file` no longer refuses base64 content over 10MB or text over 4MB: anything over 4MB goes through the resumable upload session, so OneDrive's own file size limit is the only cap. The request timeout (`MICROSOFT_REQUEST_TIMEOUT_MS`) now applies to each request of an upload, not to the whole upload.
+
 ## [0.2.2] - 2026-12-03
 
 ### Changed

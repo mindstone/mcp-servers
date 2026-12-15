@@ -82,13 +82,13 @@ function assertPositiveIntegerLimit(
   }
 }
 
-// Simple PUT /content is capped at 4 MiB by Graph; larger payloads go through
-// a resumable upload session. Chunks must be a multiple of 320 KiB.
+// Payloads up to 4 MiB go in one simple PUT /content; larger ones go through
+// a resumable upload session, which has no size cap of its own (OneDrive's
+// per-file limit is enforced by Graph and its error reaches the caller).
+// Graph requires each session chunk to be a multiple of 320 KiB and under
+// 60 MiB.
 const SIMPLE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 const UPLOAD_CHUNK_BYTES = 10 * 320 * 1024;
-// Hard cap: content travels base64-encoded inside an MCP tool call, so very
-// large binaries belong in the OneDrive UI rather than this connector.
-const MAX_UPLOAD_BYTES = 10 * 1024 * 1024;
 
 // A regex like /^(?:[A-Za-z0-9+/]{4})*...$/ overflows V8's regexp stack on
 // multi-MB inputs, so validate base64 with a plain linear scan instead.
@@ -495,8 +495,10 @@ export async function searchFiles(
 export async function uploadFile(
   client: Client,
   args: UploadFileArgs,
-  signal: AbortSignal,
+  signal: AbortSignal | (() => AbortSignal),
 ): Promise<unknown> {
+  // A function gives each request its own timeout (see callGraphPerRequest).
+  const nextSignal = typeof signal === 'function' ? signal : () => signal;
   const encoding = args.encoding ?? 'utf8';
   const drivePath = nonRootDrivePath(args.path, 'upload_file');
 
@@ -508,37 +510,30 @@ export async function uploadFile(
       );
     }
     const bytes = Buffer.from(args.content, 'base64');
-    if (bytes.length > MAX_UPLOAD_BYTES) {
-      throw new FilesBusinessError(
-        `File too large (${formatSize(bytes.length)}). Maximum upload size is ${formatSize(MAX_UPLOAD_BYTES)}.`,
-        'upload_file',
-      );
-    }
     const item =
       bytes.length <= SIMPLE_UPLOAD_MAX_BYTES
         ? GraphUploadedItemSchema.parse(
             await client
               .api(`/me/drive/root:${drivePath}:/content`)
-              .options({ signal })
+              .options({ signal: nextSignal() })
               .header('Content-Type', 'application/octet-stream')
               .put(bytes),
           )
-        : await uploadViaSession(client, drivePath, bytes, signal);
+        : await uploadViaSession(client, drivePath, bytes, nextSignal);
     return formatUploadedItem(item);
   }
 
   const contentSize = Buffer.byteLength(args.content, 'utf-8');
   if (contentSize > SIMPLE_UPLOAD_MAX_BYTES) {
-    throw new FilesBusinessError(
-      'File too large. Maximum size is 4MB for text uploads.',
-      'upload_file',
+    return formatUploadedItem(
+      await uploadViaSession(client, drivePath, Buffer.from(args.content, 'utf-8'), nextSignal),
     );
   }
 
   const endpoint = `/me/drive/root:${drivePath}:/content`;
   const response = await client
     .api(endpoint)
-    .options({ signal })
+    .options({ signal: nextSignal() })
     .header('Content-Type', 'text/plain')
     .put(args.content);
 
@@ -561,17 +556,18 @@ function formatUploadedItem(item: z.infer<typeof GraphUploadedItemSchema>) {
 /**
  * Resumable upload for files larger than the simple-PUT limit. The upload
  * session URL returned by Graph is preauthenticated, so chunk PUTs go out
- * WITHOUT an Authorization header; the shared composed signal still applies.
+ * WITHOUT an Authorization header. Each request gets its own signal from
+ * `nextSignal`, so the request timeout bounds one chunk, not the whole file.
  */
 async function uploadViaSession(
   client: Client,
   drivePath: string,
   bytes: Buffer,
-  signal: AbortSignal,
+  nextSignal: () => AbortSignal,
 ): Promise<z.infer<typeof GraphUploadedItemSchema>> {
   const sessionResponse = await client
     .api(`/me/drive/root:${drivePath}:/createUploadSession`)
-    .options({ signal })
+    .options({ signal: nextSignal() })
     .post({
       item: { '@microsoft.graph.conflictBehavior': 'replace' },
     });
@@ -598,7 +594,7 @@ async function uploadViaSession(
         'Content-Range': `bytes ${start}-${end - 1}/${bytes.length}`,
       },
       body: chunk,
-      signal,
+      signal: nextSignal(),
     });
     if (!response.ok) {
       const err = new Error(`Upload chunk failed: HTTP ${response.status}`) as Error & {

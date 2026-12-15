@@ -1,6 +1,6 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { callGraph } from './client.js';
+import { callGraph, callGraphPerRequest } from './client.js';
 import { errorResponse, successJson, withErrorHandling } from './utils.js';
 import {
   copyFile,
@@ -162,7 +162,7 @@ export function registerFilesTools(server: McpServer): void {
     'upload_file',
     {
       description:
-        'Upload a file to OneDrive at the given path. If a file already exists there it is replaced; OneDrive normally keeps the old content in its version history (see list_file_versions). Anyone the destination folder is shared with can see the file. Text content up to 4MB; binary content as base64 up to 10MB (uploads over 4MB use a resumable upload session).',
+        'Upload a file to OneDrive at the given path. If a file already exists there it is replaced; OneDrive normally keeps the old content in its version history (see list_file_versions). Anyone the destination folder is shared with can see the file. Text content, or binary content as base64; uploads over 4MB go through a resumable upload session, so the only size limit is the one OneDrive sets per file.',
       inputSchema: z.object({
         path: z
           .string()
@@ -192,11 +192,11 @@ export function registerFilesTools(server: McpServer): void {
           next_step: 'upload_file',
         });
       }
-      const result = await callGraph(extra, (c, signal) =>
+      const result = await callGraphPerRequest(extra, (c, nextSignal) =>
         uploadFile(
           c,
           { path: args.path!, content: args.content!, encoding: args.encoding },
-          signal,
+          nextSignal,
         ),
       );
       return successJson(result);

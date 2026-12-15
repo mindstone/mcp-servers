@@ -1,16 +1,16 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, formatSOQLDate, sanitizeRecords } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, formatSOQLDate, sanitizeRecords, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 
 export function registerCampaignTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_campaigns',
     {
-      description: `Get marketing campaigns. Filters: name_contains, campaign_type, status, is_active, start_date_from, start_date_to. Returns: Id, Name, Type, Status, IsActive, StartDate, EndDate, Description. Max 200 (default: 50).`,
+      description: `Get marketing campaigns. Filters: name_contains, campaign_type, status, is_active, start_date_from, start_date_to. Returns: Id, Name, Type, Status, IsActive, StartDate, EndDate, Description. Max 2000 (default: 50).`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
         name_contains: z.string().optional().describe('Filter by name (case-insensitive)'),
         campaign_type: z.string().optional().describe('Filter by type (Email, Webinar, Advertisement)'),
         status: z.string().optional().describe('Filter by status (Planned, In Progress, Completed)'),
@@ -34,10 +34,10 @@ export function registerCampaignTools(server: McpServer): void {
         if (args.start_date_from) conditions.push(`StartDate >= ${formatSOQLDate(args.start_date_from, 'start_date_from')}`);
         if (args.start_date_to) conditions.push(`StartDate <= ${formatSOQLDate(args.start_date_to, 'start_date_to')}`);
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
         const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_campaigns:records'), totalSize: result.totalSize });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_campaigns:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );
@@ -45,9 +45,9 @@ export function registerCampaignTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_campaign_members',
     {
-      description: `Get campaign members (leads/contacts in a campaign). Filters: campaign_id, lead_id, contact_id, status. Returns: Id, CampaignId, LeadId, ContactId, Status, CreatedDate. Max 200 (default: 50).`,
+      description: `Get campaign members (leads/contacts in a campaign). Filters: campaign_id, lead_id, contact_id, status. Returns: Id, CampaignId, LeadId, ContactId, Status, CreatedDate. Max 2000 (default: 50).`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
         campaign_id: z.string().optional().describe('Filter by Campaign ID'),
         lead_id: z.string().optional().describe('Filter by Lead ID'),
         contact_id: z.string().optional().describe('Filter by Contact ID'),
@@ -67,10 +67,10 @@ export function registerCampaignTools(server: McpServer): void {
         if (args.contact_id) conditions.push(`ContactId = '${escapeSOQL(args.contact_id)}'`);
         if (args.status) conditions.push(`Status = '${escapeSOQL(args.status)}'`);
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
         const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_campaign_members:records'), totalSize: result.totalSize });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_campaign_members:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );

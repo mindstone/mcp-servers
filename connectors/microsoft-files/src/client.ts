@@ -97,3 +97,18 @@ export async function callGraph<T>(
   const signal = abortableSignal(extractCallerSignal(extra));
   return runWithSignal(withGraphRetry(fn, signal), signal);
 }
+
+/**
+ * Like callGraph, for an operation made of many requests (a chunked upload):
+ * `nextSignal()` gives each request its own timeout, still cancelled by the
+ * caller, so the timeout bounds one request rather than the whole operation.
+ */
+export async function callGraphPerRequest<T>(
+  extra: unknown,
+  fn: (client: Client, nextSignal: () => AbortSignal) => Promise<T>,
+): Promise<T> {
+  const callerSignal = extractCallerSignal(extra);
+  const nextSignal = () => abortableSignal(callerSignal);
+  const outer = callerSignal ?? new AbortController().signal;
+  return runWithSignal(withGraphRetry((client) => fn(client, nextSignal), outer), outer);
+}

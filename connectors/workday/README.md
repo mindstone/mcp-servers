@@ -156,7 +156,7 @@ node dist/index.js
 
 ## Notes
 
-- **Search is client-side.** Workday's `/workers` collection documents only `limit`/`offset`, so `list_workday_workers`' `search` argument pages through workers and filters locally (case-insensitive match on name, email, title), scanning at most 1000 workers. On larger tenants, use a specific term.
+- **Search is client-side.** Workday's `/workers` collection documents only `limit`/`offset`, so `list_workday_workers`' `search` argument pages through workers and filters locally (case-insensitive match on name, email, title) over every worker, so on a large tenant a search takes longer than a plain list.
 - **Field allowlisting.** Every tool trims Workday's responses to an allowlisted set of fields (and deep-picks nested references to ID + name), so free-text fields such as time-off comments, requisition descriptions, and street addresses never reach the model.
 - **Untrusted-content envelopes.** Every allowlisted string returned from Workday (names, titles, emails, statuses, dates — including values that arrive in an unexpected shape) is wrapped in `<untrusted-content source="workday">` envelopes so the model treats them as data, not instructions; keys inside vendor-shaped sub-objects are enveloped too. `id` and `href` stay raw so they can be passed back into later tool calls.
 - **Strict pagination.** `limit` must be an integer 1-100 and `offset` a non-negative integer; out-of-range or fractional values are rejected rather than silently clamped. `worker_id` arguments must be non-blank.

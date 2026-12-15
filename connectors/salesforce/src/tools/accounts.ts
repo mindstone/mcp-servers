@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, pickArg } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, pickArg, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { type SaveResult } from '../types.js';
 
@@ -9,10 +9,10 @@ export function registerAccountTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_accounts',
     {
-      description: `Get CRM accounts. Filters: name_contains, industry, account_type. Returns: Id, Name, Industry, Type, Phone, Website, Description. Max 200 records (default: 50).`,
+      description: `Get CRM accounts. Filters: name_contains, industry, account_type. Returns: Id, Name, Industry, Type, Phone, Website, Description. Max 2000 records (default: 50).`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
-        max_results: z.number().int().min(1).max(200).optional().describe('Alias of limit.'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
+        max_results: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe('Alias of limit.'),
         name_contains: z.string().optional().describe('Filter by name (case-insensitive)'),
         query: z.string().optional().describe('Alias of name_contains.'),
         industry: z.string().optional().describe('Filter by industry'),
@@ -32,10 +32,10 @@ export function registerAccountTools(server: McpServer): void {
         if (args.industry) conditions.push(`Industry = '${escapeSOQL(args.industry)}'`);
         if (args.account_type) conditions.push(`Type = '${escapeSOQL(args.account_type)}'`);
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
-        const limit = Math.min(Math.max(1, pickArg({ limit: args.limit, max_results: args.max_results }) ?? 50), 200);
+        const limit = Math.min(Math.max(1, pickArg({ limit: args.limit, max_results: args.max_results }) ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
         const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_accounts:records'), totalSize: result.totalSize, done: result.done });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_accounts:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );

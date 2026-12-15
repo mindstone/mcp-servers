@@ -139,7 +139,7 @@ describe('Salesforce refused-field close matches', () => {
     }
     expect(org.describeCalls()).toBe(3);
     expect(new Set(org.queries)).toEqual(new Set([
-      'SELECT Renewal_Risk FROM Account LIMIT 200',
+      'SELECT Renewal_Risk FROM Account',
       'SELECT Renewal_Risk FROM Account LIMIT 50',
     ]));
   });
@@ -298,7 +298,7 @@ describe('Salesforce refused-field close matches', () => {
     client = await startClient(config);
     const result = await client.callTool('salesforce_query', { query: 'SELECT Renewal_Risk FROM Account' });
     expect(result.json).not.toHaveProperty('field_suggestions');
-    expect(org.queries).toEqual(['SELECT Renewal_Risk FROM Account LIMIT 200']);
+    expect(org.queries).toEqual(['SELECT Renewal_Risk FROM Account']);
   }, 10_000);
 
   it('keeps the complete original error for malformed metadata and describe transport failures', async () => {

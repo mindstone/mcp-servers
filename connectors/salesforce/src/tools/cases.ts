@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
 
@@ -9,9 +9,9 @@ export function registerCaseTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_cases',
     {
-      description: `Get support cases. Filters: subject_contains, status, priority, related_account_id, related_contact_id, is_closed. Returns: Id, CaseNumber, Subject, Status, Priority, Origin, Description, AccountId, ContactId, OwnerId, CreatedDate, ClosedDate. Max 200 (default: 50).`,
+      description: `Get support cases. Filters: subject_contains, status, priority, related_account_id, related_contact_id, is_closed. Returns: Id, CaseNumber, Subject, Status, Priority, Origin, Description, AccountId, ContactId, OwnerId, CreatedDate, ClosedDate. Max 2000 (default: 50).`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
         subject_contains: z.string().optional().describe('Filter by subject (case-insensitive)'),
         status: z.string().optional().describe('Filter by status (New, Working, Escalated, Closed)'),
         priority: z.string().optional().describe('Filter by priority (High, Medium, Low)'),
@@ -35,10 +35,10 @@ export function registerCaseTools(server: McpServer): void {
         if (args.related_contact_id) conditions.push(`ContactId = '${escapeSOQL(args.related_contact_id)}'`);
         if (args.is_closed !== undefined) conditions.push(`IsClosed = ${args.is_closed}`);
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
         const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_cases:records'), totalSize: result.totalSize });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_cases:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );

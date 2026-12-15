@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import type jsforce from 'jsforce';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, pickArg } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, pickArg, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection, isSessionExpiredError } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -109,9 +109,9 @@ export function registerOpportunityTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_opportunities',
     {
-      description: `Get opportunities. Filters: name_contains, stage, related_account_id, close_date_from, close_date_to. Dates must be YYYY-MM-DD. Max 200 (default: 50). Also returns stageOrder: this org's active stages in its own order ({ name, isClosed, isWon }; name is the API value). When the org has opportunity record types, each record carries RecordTypeId and stageOrderByRecordType gives that record type's stages in order; use it for those deals (a deal with no RecordTypeId follows stageOrder). If the order cannot be read, stageOrder is null and stageOrderUnavailable says so.`,
+      description: `Get opportunities. Filters: name_contains, stage, related_account_id, close_date_from, close_date_to. Dates must be YYYY-MM-DD. Max 2000 (default: 50). Also returns stageOrder: this org's active stages in its own order ({ name, isClosed, isWon }; name is the API value). When the org has opportunity record types, each record carries RecordTypeId and stageOrderByRecordType gives that record type's stages in order; use it for those deals (a deal with no RecordTypeId follows stageOrder). If the order cannot be read, stageOrder is null and stageOrderUnavailable says so.`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
         name_contains: z.string().optional().describe('Filter by name'),
         stage: z.string().optional().describe('Filter by stage'),
         status: z.string().optional().describe('Alias of stage.'),
@@ -136,7 +136,7 @@ export function registerOpportunityTools(server: McpServer): void {
         if (args.close_date_from) conditions.push(`CloseDate >= ${formatSOQLDate(args.close_date_from, 'close_date_from')}`);
         if (args.close_date_to) conditions.push(`CloseDate <= ${formatSOQLDate(args.close_date_to, 'close_date_to')}`);
         let where = conditions.length > 0 ? ` WHERE ${conditions.join(' AND ')}` : '';
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         where += ` LIMIT ${limit}`;
 
         // The stage read runs alongside the record-type check and the deal query; a failure is kept and named after the records are read.
@@ -161,7 +161,7 @@ export function registerOpportunityTools(server: McpServer): void {
             stageOrder = unavailable(error instanceof RecordTypeStagesError ? error.errors : [error]);
           }
         }
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_opportunities:records'), totalSize: result.totalSize, ...stageOrder });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_opportunities:records'), totalSize: result.totalSize, ...queryProgress(result), ...stageOrder });
       });
     }),
   );

@@ -277,7 +277,7 @@ describe('M3.2 — Captured SOQL escaping (VAL-SALESFORCE-013..016)', () => {
     expect(soql).toContain("LIKE '%foo\\_bar%'");
   });
 
-  it('VAL-SALESFORCE-015 — salesforce_query LIMIT cap applied with OFFSET', async () => {
+  it("VAL-SALESFORCE-015 — salesforce_query keeps the caller's LIMIT and OFFSET", async () => {
     const { queries } = captureSoqlQueries();
     tempConfig = createConfigWithToken();
     testClient = await createTestClient({ env: createAuthEnv(tempConfig.configPath) });
@@ -286,40 +286,26 @@ describe('M3.2 — Captured SOQL escaping (VAL-SALESFORCE-013..016)', () => {
       query: 'SELECT Id FROM Contact LIMIT 5000 OFFSET 100',
     });
     expect(result.json).toHaveProperty('ok', true);
-    const soql = queries.find((q) => q.includes('FROM Contact')) ?? '';
-    // Exactly one LIMIT clause, capped to <= 200, with OFFSET preserved.
-    const limitMatches = soql.match(/\bLIMIT\b/gi) ?? [];
-    expect(limitMatches.length).toBe(1);
-    const limitNum = soql.match(/\bLIMIT\s+(\d+)/i);
-    expect(limitNum, `no LIMIT n in: ${soql}`).not.toBeNull();
-    expect(parseInt(limitNum![1], 10)).toBeLessThanOrEqual(200);
-    expect(soql).toMatch(/\bOFFSET\s+100\b/);
+    // Salesforce's own 2,000-record batch bounds the response; the query is
+    // sent as written.
+    expect(queries.find((q) => q.includes('FROM Contact'))).toBe('SELECT Id FROM Contact LIMIT 5000 OFFSET 100');
   });
 
-  it('VAL-SALESFORCE-016 — LIMIT cap survives comments / whitespace bypass attempts', async () => {
-    const variants = [
-      'SELECT Id FROM Contact LIMIT 5000 // padding',
-      'SELECT Id FROM Contact LIMIT 5000   ',
-      'SELECT Id FROM Contact LIMIT 5000 /* comment */',
-      'SELECT Id FROM Contact OFFSET 1000',
+  it('VAL-SALESFORCE-016 — comments and trailing whitespace are stripped, LIMIT kept', async () => {
+    const variants: Array<[string, string]> = [
+      ['SELECT Id FROM Contact LIMIT 5000 // padding', 'SELECT Id FROM Contact LIMIT 5000'],
+      ['SELECT Id FROM Contact LIMIT 5000   ', 'SELECT Id FROM Contact LIMIT 5000'],
+      ['SELECT Id FROM Contact LIMIT 5000 /* comment */', 'SELECT Id FROM Contact LIMIT 5000'],
+      ['SELECT Id FROM Contact OFFSET 1000', 'SELECT Id FROM Contact OFFSET 1000'],
     ];
-    for (const variant of variants) {
+    for (const [variant, expected] of variants) {
       const { queries } = captureSoqlQueries();
       tempConfig = createConfigWithToken();
       testClient = await createTestClient({ env: createAuthEnv(tempConfig.configPath) });
 
       const result = await testClient.callTool('salesforce_query', { query: variant });
       expect(result.json, `variant: ${variant}`).toHaveProperty('ok', true);
-
-      const soql = queries.find((q) => q.includes('FROM Contact')) ?? '';
-      const limitMatches = soql.match(/\bLIMIT\b/gi) ?? [];
-      expect(limitMatches.length, `variant: ${variant} got: ${soql}`).toBe(1);
-      const limitNum = soql.match(/\bLIMIT\s+(\d+)/i);
-      expect(limitNum, `variant: ${variant} got: ${soql}`).not.toBeNull();
-      expect(parseInt(limitNum![1], 10)).toBeLessThanOrEqual(200);
-      // No surviving comment fragments
-      expect(soql).not.toMatch(/\/\//);
-      expect(soql).not.toMatch(/\/\*/);
+      expect(queries.find((q) => q.includes('FROM Contact')), `variant: ${variant}`).toBe(expected);
 
       await testClient.close();
       tempConfig.cleanup();
@@ -459,47 +445,47 @@ describe('M3.2 — OAuth callback bind (VAL-SALESFORCE-017..019)', () => {
 // M3-fix-A — quote-aware SOQL comment stripping (VAL-SALESFORCE-020..021)
 // ---------------------------------------------------------------------------
 
-describe('M3-fix-A — applyQueryLimitCap is quote-aware (VAL-SALESFORCE-020)', () => {
+describe('M3-fix-A — normalizeSoql is quote-aware (VAL-SALESFORCE-020)', () => {
   it("VAL-SALESFORCE-020 — preserves '//' inside a single-quoted URL literal", async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
+    const { normalizeSoql } = await import('../src/tools/query.js');
     const input = "SELECT Id FROM Lead WHERE Website = 'https://example.com/path'";
-    const output = applyQueryLimitCap(input, 200);
+    const output = normalizeSoql(input);
     expect(output).toBe(
-      "SELECT Id FROM Lead WHERE Website = 'https://example.com/path' LIMIT 200",
+      "SELECT Id FROM Lead WHERE Website = 'https://example.com/path'",
     );
   });
 
   it("VAL-SALESFORCE-020 — preserves '/* */' inside a single-quoted literal", async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
+    const { normalizeSoql } = await import('../src/tools/query.js');
     const input = "SELECT Id FROM Lead WHERE Notes__c LIKE '/* keep */ test'";
-    const output = applyQueryLimitCap(input, 200);
+    const output = normalizeSoql(input);
     expect(output).toBe(
-      "SELECT Id FROM Lead WHERE Notes__c LIKE '/* keep */ test' LIMIT 200",
+      "SELECT Id FROM Lead WHERE Notes__c LIKE '/* keep */ test'",
     );
   });
 
   it("VAL-SALESFORCE-020 — turns a doubled apostrophe into \\' and keeps '// ok' literal intact", async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
+    const { normalizeSoql } = await import('../src/tools/query.js');
     const input = "SELECT Id FROM Lead WHERE Name = 'O''Brien // ok'";
-    const output = applyQueryLimitCap(input, 200);
+    const output = normalizeSoql(input);
     expect(output).toBe(
-      "SELECT Id FROM Lead WHERE Name = 'O\\'Brien // ok' LIMIT 200",
+      "SELECT Id FROM Lead WHERE Name = 'O\\'Brien // ok'",
     );
   });
 
   it("VAL-SALESFORCE-020 — respects \\' (backslash-quote) escape inside a literal", async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
+    const { normalizeSoql } = await import('../src/tools/query.js');
     const input = "SELECT Id FROM Lead WHERE Name = 'a\\'b // ok'";
-    const output = applyQueryLimitCap(input, 200);
+    const output = normalizeSoql(input);
     expect(output).toBe(
-      "SELECT Id FROM Lead WHERE Name = 'a\\'b // ok' LIMIT 200",
+      "SELECT Id FROM Lead WHERE Name = 'a\\'b // ok'",
     );
   });
 
   it('VAL-SALESFORCE-020 — quoted literal with // is not corrupted into an unterminated literal', async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
+    const { normalizeSoql } = await import('../src/tools/query.js');
     const input = "SELECT Id FROM Lead WHERE Website = 'https://example.com/path'";
-    const output = applyQueryLimitCap(input, 200);
+    const output = normalizeSoql(input);
     // Quoted literal must remain balanced (count of single quotes is even).
     const quoteCount = (output.match(/'/g) ?? []).length;
     expect(quoteCount % 2).toBe(0);
@@ -508,45 +494,25 @@ describe('M3-fix-A — applyQueryLimitCap is quote-aware (VAL-SALESFORCE-020)', 
   });
 });
 
-describe('M3-fix-A — applyQueryLimitCap LIMIT-bypass guard preserved (VAL-SALESFORCE-021)', () => {
-  it('VAL-SALESFORCE-021 — outside-quote // line comment after LIMIT still stripped', async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
-    const input = 'SELECT Id FROM Lead LIMIT 5000 // bypass';
-    const output = applyQueryLimitCap(input, 200);
-    expect(output).not.toMatch(/\/\//);
-    expect(output).not.toMatch(/bypass/);
-    const limitMatches = output.match(/\bLIMIT\b/gi) ?? [];
-    expect(limitMatches.length).toBe(1);
-    const limitNum = output.match(/\bLIMIT\s+(\d+)/i);
-    expect(limitNum).not.toBeNull();
-    expect(parseInt(limitNum![1], 10)).toBeLessThanOrEqual(200);
+describe('M3-fix-A — normalizeSoql strips comments outside quotes (VAL-SALESFORCE-021)', () => {
+  it('VAL-SALESFORCE-021 — outside-quote // line comment after LIMIT is stripped', async () => {
+    const { normalizeSoql } = await import('../src/tools/query.js');
+    expect(normalizeSoql('SELECT Id FROM Lead LIMIT 5000 // note')).toBe('SELECT Id FROM Lead LIMIT 5000');
   });
 
-  it('VAL-SALESFORCE-021 — outside-quote /* */ block comment after LIMIT still stripped', async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
-    const input = 'SELECT Id FROM Lead LIMIT 5000 /* bypass */';
-    const output = applyQueryLimitCap(input, 200);
-    expect(output).not.toMatch(/\/\*/);
-    expect(output).not.toMatch(/bypass/);
-    const limitMatches = output.match(/\bLIMIT\b/gi) ?? [];
-    expect(limitMatches.length).toBe(1);
-    const limitNum = output.match(/\bLIMIT\s+(\d+)/i);
-    expect(limitNum).not.toBeNull();
-    expect(parseInt(limitNum![1], 10)).toBeLessThanOrEqual(200);
+  it('VAL-SALESFORCE-021 — outside-quote /* */ block comment after LIMIT is stripped', async () => {
+    const { normalizeSoql } = await import('../src/tools/query.js');
+    expect(normalizeSoql('SELECT Id FROM Lead LIMIT 5000 /* note */')).toBe('SELECT Id FROM Lead LIMIT 5000');
   });
 
-  it('VAL-SALESFORCE-021 — LIMIT 5000 OFFSET 100 → LIMIT capped, OFFSET preserved', async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
-    const input = 'SELECT Id FROM Lead LIMIT 5000 OFFSET 100';
-    const output = applyQueryLimitCap(input, 200);
-    expect(output).toBe('SELECT Id FROM Lead LIMIT 200 OFFSET 100');
+  it('VAL-SALESFORCE-021 — LIMIT and OFFSET are kept as written', async () => {
+    const { normalizeSoql } = await import('../src/tools/query.js');
+    expect(normalizeSoql('SELECT Id FROM Lead LIMIT 5000 OFFSET 100')).toBe('SELECT Id FROM Lead LIMIT 5000 OFFSET 100');
   });
 
-  it('VAL-SALESFORCE-021 — OFFSET-only input has LIMIT appended and OFFSET preserved', async () => {
-    const { applyQueryLimitCap } = await import('../src/tools/query.js');
-    const input = 'SELECT Id FROM Lead OFFSET 50';
-    const output = applyQueryLimitCap(input, 200);
-    expect(output).toBe('SELECT Id FROM Lead LIMIT 200 OFFSET 50');
+  it('VAL-SALESFORCE-021 — OFFSET-only input gets no LIMIT added', async () => {
+    const { normalizeSoql } = await import('../src/tools/query.js');
+    expect(normalizeSoql('SELECT Id FROM Lead OFFSET 50')).toBe('SELECT Id FROM Lead OFFSET 50');
   });
 });
 
@@ -572,7 +538,7 @@ describe('M3-fix-A — captured SOQL preserves quoted literals end-to-end (VAL-S
     expect(soql, `expected one SOQL query against Lead, got: ${queries.join(' | ')}`).not.toBe('');
     // Quoted literal preserved verbatim, so the URL with `//` is intact.
     expect(soql).toContain("'https://example.com/path'");
-    // LIMIT cap applied because input had no LIMIT.
-    expect(soql).toMatch(/\bLIMIT\s+200\b/);
+    // No LIMIT is added: Salesforce's own batch size bounds the response.
+    expect(soql).not.toMatch(/\bLIMIT\b/);
   });
 });

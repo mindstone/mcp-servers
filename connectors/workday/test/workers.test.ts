@@ -129,18 +129,66 @@ describe('list_workday_workers', () => {
     expect(json.workers.map((w) => w.id)).toEqual(['w-1', 'w-2']);
   });
 
-  it('flags when the client-side scan limit is reached', async () => {
+  it('scans the whole tenant, past the first 1000 workers, to find a match', async () => {
+    const tenantSize = 2500;
+    let requests = 0;
     mswServer.use(
       http.post(TOKEN_URL, async () =>
         HttpResponse.json(createTokenResponse()),
       ),
       http.get(`${API_BASE}/workers`, async ({ request }) => {
+        requests++;
         const url = new URL(request.url);
         const offset = Number(url.searchParams.get('offset') ?? 0);
-        // Always return a full page and advertise a huge total so the
-        // connector keeps paging until it hits its own scan cap.
+        const limit = Number(url.searchParams.get('limit') ?? 20);
+        const data = Array.from({ length: Math.max(0, Math.min(limit, tenantSize - offset)) }, (_, i) =>
+          createWorker({
+            id: `w-${offset + i}`,
+            descriptor: offset + i === 2345 ? 'Zelda Quartermain' : `Worker ${offset + i}`,
+            primaryWorkEmail: `worker${offset + i}@acme.com`,
+            businessTitle: 'Analyst',
+          }),
+        );
+        return HttpResponse.json({ data, total: tenantSize });
+      }),
+    );
+
+    testClient = await createTestClient({
+      env: {
+        WORKDAY_HOST: MOCK_HOST,
+        WORKDAY_TENANT: MOCK_TENANT,
+        WORKDAY_CLIENT_ID: MOCK_CLIENT_ID,
+        WORKDAY_CLIENT_SECRET: MOCK_CLIENT_SECRET,
+        MCP_HOST_BRIDGE_STATE: '',
+      },
+    });
+
+    const result = await testClient.callTool('list_workday_workers', { search: 'quartermain' });
+    const json = result.json as {
+      ok: boolean;
+      workers: Array<{ id: string }>;
+      total: number;
+      search: { scannedWorkers: number; scanLimitReached?: boolean; incomplete?: boolean };
+    };
+    expect(json.ok).toBe(true);
+    expect(json.workers.map((w) => w.id)).toEqual(['w-2345']);
+    expect(json.total).toBe(1);
+    expect(json.search.scannedWorkers).toBe(tenantSize);
+    expect(json.search.scanLimitReached).toBeUndefined();
+    expect(json.search.incomplete).toBeUndefined();
+    expect(requests).toBe(25);
+  });
+
+  it('stops and says so when Workday ignores offset and repeats a page', async () => {
+    let requests = 0;
+    mswServer.use(
+      http.post(TOKEN_URL, async () =>
+        HttpResponse.json(createTokenResponse()),
+      ),
+      http.get(`${API_BASE}/workers`, async () => {
+        requests++;
         const data = Array.from({ length: 100 }, (_, i) =>
-          createWorker({ id: `w-${offset + i}`, descriptor: `Worker ${offset + i}` }),
+          createWorker({ id: `w-${i}`, descriptor: `Worker ${i}` }),
         );
         return HttpResponse.json({ data, total: 100000 });
       }),
@@ -160,12 +208,145 @@ describe('list_workday_workers', () => {
     const json = result.json as {
       ok: boolean;
       total: number;
-      search: { scannedWorkers: number; scanLimitReached?: boolean };
+      search: { scannedWorkers: number; incomplete?: boolean; note?: string };
     };
     expect(json.ok).toBe(true);
     expect(json.total).toBe(0);
-    expect(json.search.scannedWorkers).toBe(1000);
-    expect(json.search.scanLimitReached).toBe(true);
+    expect(requests).toBe(2);
+    expect(json.search.scannedWorkers).toBe(100);
+    expect(json.search.incomplete).toBe(true);
+    expect(json.search.note).toContain('same page');
+  });
+
+  it('stops when Workday cycles between pages it already sent, even with no total', async () => {
+    let requests = 0;
+    const pageOf = (prefix: string) =>
+      Array.from({ length: 100 }, (_, i) => createWorker({ id: `${prefix}-${i}`, descriptor: `Worker ${prefix} ${i}` }));
+    mswServer.use(
+      http.post(TOKEN_URL, async () => HttpResponse.json(createTokenResponse())),
+      http.get(`${API_BASE}/workers`, async () => {
+        requests++;
+        // A, B, A, B ...: no two pages in a row are the same, and no total is sent.
+        return HttpResponse.json({ data: pageOf(requests % 2 === 1 ? 'a' : 'b') });
+      }),
+    );
+    testClient = await createTestClient({
+      env: {
+        WORKDAY_HOST: MOCK_HOST,
+        WORKDAY_TENANT: MOCK_TENANT,
+        WORKDAY_CLIENT_ID: MOCK_CLIENT_ID,
+        WORKDAY_CLIENT_SECRET: MOCK_CLIENT_SECRET,
+        MCP_HOST_BRIDGE_STATE: '',
+      },
+    });
+
+    const result = await testClient.callTool('list_workday_workers', { search: 'no-such-person' });
+    const json = result.json as { ok: boolean; search: { scannedWorkers: number; incomplete?: boolean; note?: string } };
+    expect(json.ok).toBe(true);
+    expect(requests).toBe(3);
+    expect(json.search.scannedWorkers).toBe(200);
+    expect(json.search.incomplete).toBe(true);
+    expect(json.search.note).toContain('same page');
+  });
+
+  it('stops on a repeated page whose workers carry no id', async () => {
+    let requests = 0;
+    mswServer.use(
+      http.post(TOKEN_URL, async () => HttpResponse.json(createTokenResponse())),
+      http.get(`${API_BASE}/workers`, async () => {
+        requests++;
+        const data = Array.from({ length: 100 }, (_, i) => {
+          const { id: _id, ...worker } = createWorker({ descriptor: `Worker ${i}` });
+          return worker;
+        });
+        return HttpResponse.json({ data });
+      }),
+    );
+    testClient = await createTestClient({
+      env: {
+        WORKDAY_HOST: MOCK_HOST,
+        WORKDAY_TENANT: MOCK_TENANT,
+        WORKDAY_CLIENT_ID: MOCK_CLIENT_ID,
+        WORKDAY_CLIENT_SECRET: MOCK_CLIENT_SECRET,
+        MCP_HOST_BRIDGE_STATE: '',
+      },
+    });
+
+    const result = await testClient.callTool('list_workday_workers', { search: 'no-such-person' });
+    const json = result.json as { ok: boolean; search: { incomplete?: boolean } };
+    expect(json.ok).toBe(true);
+    expect(requests).toBe(2);
+    expect(json.search.incomplete).toBe(true);
+  });
+
+  it('stops scanning when the caller cancels the search', async () => {
+    let requests = 0;
+    const controller = new AbortController();
+    mswServer.use(
+      http.post(TOKEN_URL, async () => HttpResponse.json(createTokenResponse())),
+      http.get(`${API_BASE}/workers`, async ({ request }) => {
+        requests++;
+        if (requests === 3) controller.abort();
+        const offset = Number(new URL(request.url).searchParams.get('offset') ?? 0);
+        const data = Array.from({ length: 100 }, (_, i) =>
+          createWorker({ id: `w-${offset + i}`, descriptor: `Worker ${offset + i}` }),
+        );
+        return HttpResponse.json({ data, total: 100000 });
+      }),
+    );
+    testClient = await createTestClient({
+      env: {
+        WORKDAY_HOST: MOCK_HOST,
+        WORKDAY_TENANT: MOCK_TENANT,
+        WORKDAY_CLIENT_ID: MOCK_CLIENT_ID,
+        WORKDAY_CLIENT_SECRET: MOCK_CLIENT_SECRET,
+        MCP_HOST_BRIDGE_STATE: '',
+      },
+    });
+
+    await expect(
+      testClient.client.callTool(
+        { name: 'list_workday_workers', arguments: { search: 'no-such-person' } },
+        undefined,
+        { signal: controller.signal },
+      ),
+    ).rejects.toThrow();
+    // Give an uncancelled scan time to keep going, then check it did not.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    expect(requests).toBeLessThan(6);
+  });
+
+  it('keeps only the requested window of matches, with the full match count', async () => {
+    mswServer.use(
+      http.post(TOKEN_URL, async () =>
+        HttpResponse.json(createTokenResponse()),
+      ),
+      http.get(`${API_BASE}/workers`, async ({ request }) => {
+        const url = new URL(request.url);
+        const offset = Number(url.searchParams.get('offset') ?? 0);
+        const data = Array.from({ length: Math.max(0, Math.min(100, 300 - offset)) }, (_, i) =>
+          createWorker({ id: `w-${offset + i}`, descriptor: `Analyst ${offset + i}` }),
+        );
+        return HttpResponse.json({ data, total: 300 });
+      }),
+    );
+
+    testClient = await createTestClient({
+      env: {
+        WORKDAY_HOST: MOCK_HOST,
+        WORKDAY_TENANT: MOCK_TENANT,
+        WORKDAY_CLIENT_ID: MOCK_CLIENT_ID,
+        WORKDAY_CLIENT_SECRET: MOCK_CLIENT_SECRET,
+        MCP_HOST_BRIDGE_STATE: '',
+      },
+    });
+
+    const result = await testClient.callTool('list_workday_workers', { search: 'analyst', limit: 10, offset: 150 });
+    const json = result.json as { ok: boolean; workers: Array<{ id: string }>; total: number; pagination: string };
+    expect(json.ok).toBe(true);
+    expect(json.total).toBe(300);
+    expect(json.workers.map((w) => w.id)).toEqual(Array.from({ length: 10 }, (_, i) => `w-${150 + i}`));
+    expect(json.pagination).toContain('offset=160');
   });
 
   it('returns not-configured error when credentials missing', async () => {

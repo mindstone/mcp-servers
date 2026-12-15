@@ -174,7 +174,7 @@ Sign in via [`@mindstone/mcp-server-microsoft-mail`](../microsoft-mail/)'s `auth
 | `get_file` | Get metadata for a specific file or folder. |
 | `download_file` | Get a short-lived download link for a file; it works without sign-in, so it should not be shared. |
 | `search_files` | Search for files in OneDrive by name or content. |
-| `upload_file` | Upload a file to OneDrive (text up to 4 MB; binary as base64 up to 10 MB via a resumable upload session). |
+| `upload_file` | Upload a file to OneDrive (text, or binary as base64; over 4 MB goes through a resumable upload session, up to OneDrive's own file size limit). |
 | `create_folder` | Create a new folder in OneDrive. |
 | `delete_file` | Delete a file or folder (moves to the OneDrive recycle bin). |
 | `move_file` | Move a file or folder to a new location. |

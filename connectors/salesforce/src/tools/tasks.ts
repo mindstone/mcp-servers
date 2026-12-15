@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
 
@@ -9,9 +9,9 @@ export function registerTaskTools(server: McpServer): void {
   server.registerTool(
     'salesforce_get_tasks',
     {
-      description: `Get tasks. Filters: subject_contains, status, priority, who_id, what_id, activity_date_from, activity_date_to. Max 200 (default: 50).`,
+      description: `Get tasks. Filters: subject_contains, status, priority, who_id, what_id, activity_date_from, activity_date_to. Max 2000 (default: 50).`,
       inputSchema: z.object({
-        limit: z.number().int().min(1).max(200).optional().describe('Max results 1-200 (default: 50)'),
+        limit: z.number().int().min(1).max(SALESFORCE_MAX_RECORDS_PER_RESPONSE).optional().describe(LIMIT_DESCRIPTION),
         subject_contains: z.string().optional().describe('Filter by subject'),
         status: z.string().optional().describe('Filter by status'),
         priority: z.string().optional().describe('Filter by priority'),
@@ -37,10 +37,10 @@ export function registerTaskTools(server: McpServer): void {
         if (args.activity_date_from) conditions.push(`ActivityDate >= ${formatSOQLDate(args.activity_date_from, 'activity_date_from')}`);
         if (args.activity_date_to) conditions.push(`ActivityDate <= ${formatSOQLDate(args.activity_date_to, 'activity_date_to')}`);
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
-        const limit = Math.min(Math.max(1, args.limit ?? 50), 200);
+        const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
         const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_tasks:records'), totalSize: result.totalSize });
+        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_tasks:records'), totalSize: result.totalSize, ...queryProgress(result) });
       });
     }),
   );

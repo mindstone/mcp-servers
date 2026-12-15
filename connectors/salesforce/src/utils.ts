@@ -5,6 +5,25 @@ import { getFieldSuggestions } from './field-suggestions.js';
 
 type ToolHandler<T> = (args: T, extra: unknown) => Promise<CallToolResult>;
 
+/**
+ * Salesforce's own ceiling, used as ours: a REST query returns at most 2,000
+ * records per batch (and hands back nextRecordsUrl for the rest), and SOSL
+ * returns at most 2,000 results. A tool's `limit` goes up to this and no
+ * further, because Salesforce would not send more in one response anyway.
+ */
+export const SALESFORCE_MAX_RECORDS_PER_RESPONSE = 2000;
+
+export const LIMIT_DESCRIPTION = 'Max results 1-2000, the most Salesforce sends at once (default: 50)';
+
+/**
+ * Where a query result stands: `done`, plus `nextRecordsUrl` while Salesforce
+ * has more records. Passing that URL to salesforce_query as next_records_url
+ * fetches the next batch.
+ */
+export function queryProgress(result: { done: boolean; nextRecordsUrl?: string }): { done: boolean; nextRecordsUrl?: string } {
+  return result.nextRecordsUrl ? { done: result.done, nextRecordsUrl: result.nextRecordsUrl } : { done: result.done };
+}
+
 const VENDOR_ERROR_RESOLUTIONS = new Map([
   ['INVALID_FIELD', "Check the field's API name with salesforce_describe_object; the field may not exist or may be hidden from this user."],
   ['INVALID_TYPE', "Find the object's API name with salesforce_list_objects (custom_only=false); it may not exist or may be hidden from this user."],

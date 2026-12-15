@@ -3,6 +3,7 @@
  */
 
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import { createHash } from 'node:crypto';
 import { z } from 'zod';
 import {
   WORKER_LIST_FIELDS,
@@ -16,6 +17,7 @@ import {
   paginationHint,
   parseVendorTotal,
   sanitizeVendorTotal,
+  WorkdayError,
 } from '../types.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { withErrorHandling } from '../utils.js';
@@ -34,10 +36,9 @@ function notConfiguredResponse(): string {
 }
 
 // Workday's /workers collection documents only limit/offset — there is no
-// server-side search parameter — so `search` is applied client-side over
-// paged results, bounded to keep a wayward query from paging a huge tenant.
+// server-side search parameter — so `search` is applied client-side over the
+// whole collection, a page at a time at Workday's own maximum page size.
 const SEARCH_PAGE_SIZE = 100;
-const SEARCH_MAX_PAGES = 10; // scans at most 1000 workers
 
 function workerMatchesSearch(worker: Record<string, unknown>, needle: string): boolean {
   for (const field of ['descriptor', 'primaryWorkEmail', 'businessTitle']) {
@@ -47,13 +48,32 @@ function workerMatchesSearch(worker: Record<string, unknown>, needle: string): b
   return false;
 }
 
-async function searchWorkers(search: string, limit: number, offset: number): Promise<string> {
-  const needle = search.toLowerCase();
-  const matched: Record<string, unknown>[] = [];
-  let scanned = 0;
-  let exhausted = false;
+function pageFingerprint(batch: Record<string, unknown>[]): string {
+  return createHash('sha256').update(JSON.stringify(batch)).digest('hex');
+}
 
-  for (let page = 0; page < SEARCH_MAX_PAGES; page++) {
+async function searchWorkers(
+  search: string,
+  limit: number,
+  offset: number,
+  signal: AbortSignal | undefined,
+): Promise<string> {
+  const needle = search.toLowerCase();
+  // Only the requested window of matches is kept, so memory stays bounded by
+  // `limit` however large the tenant; every match is still counted for `total`.
+  const windowMatches: Record<string, unknown>[] = [];
+  let matchCount = 0;
+  let scanned = 0;
+  // Loop guard: a tenant that ignores offset, or cycles through pages it has
+  // already sent, would otherwise be scanned forever. One 64-character hash per
+  // page is kept (about 64 KB for 100,000 workers).
+  const seenPages = new Set<string>();
+  let repeatedPage = false;
+
+  for (let page = 0; ; page++) {
+    if (signal?.aborted) {
+      throw new WorkdayError('Worker search was cancelled', 'CANCELLED', 'The search was stopped before it finished.');
+    }
     const params = new URLSearchParams();
     params.set('limit', String(SEARCH_PAGE_SIZE));
     params.set('offset', String(page * SEARCH_PAGE_SIZE));
@@ -63,38 +83,48 @@ async function searchWorkers(search: string, limit: number, offset: number): Pro
     );
 
     const batch = result.data || [];
+    if (batch.length > 0) {
+      const fingerprint = pageFingerprint(batch);
+      if (seenPages.has(fingerprint)) {
+        repeatedPage = true;
+        break;
+      }
+      seenPages.add(fingerprint);
+    }
+
     scanned += batch.length;
     for (const worker of batch) {
-      if (workerMatchesSearch(worker, needle)) matched.push(worker);
+      if (!workerMatchesSearch(worker, needle)) continue;
+      if (matchCount >= offset && windowMatches.length < limit) windowMatches.push(worker);
+      matchCount++;
     }
 
     const reportedTotal = parseVendorTotal(result.total);
     if (batch.length < SEARCH_PAGE_SIZE || (reportedTotal != null && scanned >= reportedTotal)) {
-      exhausted = true;
       break;
     }
   }
 
-  const workers = matched.slice(offset, offset + limit).map((w) => pickFields(w, WORKER_LIST_FIELDS));
-  const hint = paginationHint(matched.length, offset, workers.length);
+  const workers = windowMatches.map((w) => pickFields(w, WORKER_LIST_FIELDS));
+  const hint = paginationHint(matchCount, offset, workers.length);
 
   return JSON.stringify({
     ok: true,
     workers,
     count: workers.length,
-    total: matched.length,
+    total: matchCount,
     search: {
       // The echoed query is caller-supplied text; envelope it like any other
       // untrusted string so a crafted query cannot break out into tool output.
       query: wrapUntrusted(search, 'workday'),
       mode: 'client-side',
       scannedWorkers: scanned,
-      ...(exhausted
-        ? {}
-        : {
-            scanLimitReached: true,
-            note: `Only the first ${scanned} workers were scanned; narrow the search term for better recall.`,
-          }),
+      ...(repeatedPage
+        ? {
+            incomplete: true,
+            note: `Workday returned the same page twice, so the scan stopped after ${scanned} workers; some matches may be missing.`,
+          }
+        : {}),
     },
     pagination: hint,
   });
@@ -123,18 +153,17 @@ COMMON MISTAKES:
 - search is a free-text filter matched client-side against name, email, and
   business title (case-insensitive substring) — not a Workday query language.
   Workday's /workers collection only supports limit/offset, so the connector
-  pages through workers and filters locally, scanning at most 1000 workers.
-  On larger tenants a search may miss workers beyond that scan window; narrow
-  with a more specific term.
+  pages through every worker and filters locally; on a large tenant a search
+  takes longer than a plain list.
 - Maximum limit is 100 per request; use offset for pagination`,
       inputSchema: z.object({
-        search: searchQuerySchema.optional().describe('Free-text filter on name, email, or title (case-insensitive substring, matched client-side over up to 1000 workers)'),
+        search: searchQuerySchema.optional().describe('Free-text filter on name, email, or title (case-insensitive substring, matched client-side over every worker)'),
         limit: paginationLimitSchema.optional().describe('Max results per page (default 50, max 100)'),
         offset: paginationOffsetSchema.optional().describe('Number of results to skip (for pagination, default 0)'),
       }),
       annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, extra) => {
       if (!isConfigured()) return notConfiguredResponse();
 
       const limit = Math.min(Math.max(Number(args.limit) || 50, 1), 100);
@@ -142,7 +171,8 @@ COMMON MISTAKES:
       const search = typeof args.search === 'string' ? args.search.trim() : '';
 
       if (search) {
-        return searchWorkers(search, limit, offset);
+        const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
+        return searchWorkers(search, limit, offset, signal);
       }
 
       const params = new URLSearchParams();

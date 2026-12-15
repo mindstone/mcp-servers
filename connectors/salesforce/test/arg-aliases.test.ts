@@ -20,7 +20,7 @@ import { mswServer } from './helpers/setup.js';
 import { createSalesforceHandlers, MOCK_ACCESS_TOKEN, MOCK_INSTANCE_URL } from './helpers/salesforce-mock-api.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 import { createTempConfig, type TempConfigResult } from '@mindstone/mcp-test-harness';
-import { applyQueryLimitCap } from '../src/tools/query.js';
+import { normalizeSoql } from '../src/tools/query.js';
 
 interface JsonSchemaShape {
   properties?: Record<string, unknown>;
@@ -168,7 +168,7 @@ describe('argument-name aliases', () => {
     assertGateAdmits('salesforce_query', payload);
     const result = await testClient.callTool('salesforce_query', payload);
     expect(result.json).toHaveProperty('ok', true);
-    expect(captured.soql).toBe('SELECT Id FROM Account LIMIT 200');
+    expect(captured.soql).toBe('SELECT Id FROM Account');
   });
 
   it('salesforce_get_opportunities accepts account_id and status aliases', async () => {
@@ -229,7 +229,7 @@ describe('argument-name aliases', () => {
   it('salesforce_query strips a pasted trailing terminator before it reaches Salesforce', async () => {
     const result = await testClient.callTool('salesforce_query', { soql: 'SELECT Id FROM Account;' });
     expect(result.json).toHaveProperty('ok', true);
-    expect(captured.soql).toBe('SELECT Id FROM Account LIMIT 200');
+    expect(captured.soql).toBe('SELECT Id FROM Account');
   });
 
   // --- Canonical wins when both spellings are supplied.
@@ -387,27 +387,26 @@ describe('argument-name aliases', () => {
 
 /**
  * Callers routinely paste a SQL-style statement terminator. SOQL has none, and
- * the trailing `;` otherwise defeats the LIMIT/OFFSET matchers (and reaches
- * Salesforce as a syntax error). A `;` inside a string literal is data, not a
- * terminator.
+ * a trailing `;` reaches Salesforce as a syntax error. A `;` inside a string
+ * literal is data, not a terminator.
  */
-describe('applyQueryLimitCap — trailing statement terminator', () => {
+describe('normalizeSoql — trailing statement terminator', () => {
   const CASES: Array<[string, string]> = [
-    ['SELECT Id FROM Account;', 'SELECT Id FROM Account LIMIT 200'],
+    ['SELECT Id FROM Account;', 'SELECT Id FROM Account'],
     ['SELECT Id FROM Account LIMIT 10;', 'SELECT Id FROM Account LIMIT 10'],
-    ['SELECT Id FROM Account;;', 'SELECT Id FROM Account LIMIT 200'],
-    ['SELECT Id FROM Account; ;', 'SELECT Id FROM Account LIMIT 200'],
-    ['SELECT Id FROM Account; ', 'SELECT Id FROM Account LIMIT 200'],
+    ['SELECT Id FROM Account;;', 'SELECT Id FROM Account'],
+    ['SELECT Id FROM Account; ;', 'SELECT Id FROM Account'],
+    ['SELECT Id FROM Account; ', 'SELECT Id FROM Account'],
     ['SELECT Id FROM Account LIMIT 10 OFFSET 5;', 'SELECT Id FROM Account LIMIT 10 OFFSET 5'],
-    ["SELECT Id FROM Account WHERE Name = 'a;b'", "SELECT Id FROM Account WHERE Name = 'a;b' LIMIT 200"],
-    ["SELECT Id FROM Account WHERE Name = 'x;'", "SELECT Id FROM Account WHERE Name = 'x;' LIMIT 200"],
-    ["SELECT Id FROM Account WHERE Name = 'a;b';", "SELECT Id FROM Account WHERE Name = 'a;b' LIMIT 200"],
-    ['SELECT Id FROM Lead LIMIT 5000; // bypass', 'SELECT Id FROM Lead LIMIT 200'],
+    ["SELECT Id FROM Account WHERE Name = 'a;b'", "SELECT Id FROM Account WHERE Name = 'a;b'"],
+    ["SELECT Id FROM Account WHERE Name = 'x;'", "SELECT Id FROM Account WHERE Name = 'x;'"],
+    ["SELECT Id FROM Account WHERE Name = 'a;b';", "SELECT Id FROM Account WHERE Name = 'a;b'"],
+    ['SELECT Id FROM Lead LIMIT 5000; // note', 'SELECT Id FROM Lead LIMIT 5000'],
   ];
 
   for (const [input, expected] of CASES) {
     it(`${input} -> ${expected}`, () => {
-      expect(applyQueryLimitCap(input, 200)).toBe(expected);
+      expect(normalizeSoql(input)).toBe(expected);
     });
   }
 
@@ -415,12 +414,8 @@ describe('applyQueryLimitCap — trailing statement terminator', () => {
     // The literal never closes, so the trailing ';' is part of the data the
     // caller typed, not a statement terminator. Salesforce will reject the
     // query; we must not silently rewrite it into something different.
-    expect(applyQueryLimitCap("SELECT Id FROM Account WHERE Name = 'x;", 200)).toBe(
-      "SELECT Id FROM Account WHERE Name = 'x; LIMIT 200",
+    expect(normalizeSoql("SELECT Id FROM Account WHERE Name = 'x;")).toBe(
+      "SELECT Id FROM Account WHERE Name = 'x;",
     );
-  });
-
-  it('still caps an over-large LIMIT that carries a terminator', () => {
-    expect(applyQueryLimitCap('SELECT Id FROM Account LIMIT 5000;', 200)).toBe('SELECT Id FROM Account LIMIT 200');
   });
 });

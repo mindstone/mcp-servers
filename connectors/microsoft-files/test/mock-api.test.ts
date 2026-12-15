@@ -146,17 +146,21 @@ describe('microsoft-files mock-API integration', () => {
     expect(call).toBeDefined();
   });
 
-  it('upload_file rejects oversized content (>4MB)', async () => {
+  it('upload_file sends text over 4MB through a resumable upload session', async () => {
     const big = 'a'.repeat(4 * 1024 * 1024 + 1);
     const result = await client.callTool('upload_file', {
       path: '/Documents/big.txt',
       content: big,
     });
-    expect(result.isError).toBe(true);
-    const json = result.json as { ok: boolean; error: string; next_step: string };
-    expect(json.ok).toBe(false);
-    expect(json.error).toContain('Maximum size is 4MB');
-    expect(json.next_step).toBe('upload_file');
+    expect(result.isError).not.toBe(true);
+    const json = result.json as { ok?: unknown; success: boolean; id: string };
+    expect(json.success).toBe(true);
+    expect(json.id).toBe('new-file-large');
+    const chunks = state.requests.filter((r) =>
+      r.url.startsWith('https://contoso-my.sharepoint.com/'),
+    );
+    expect(chunks).toHaveLength(2);
+    expect(chunks[1]?.contentRange).toBe(`bytes 3276800-${big.length - 1}/${big.length}`);
   });
 
   it('upload_file rejects missing fields', async () => {
@@ -236,18 +240,23 @@ describe('microsoft-files mock-API integration', () => {
     expect(chunks[0]?.authorization).toBeUndefined();
   });
 
-  it('upload_file rejects base64 content over the 10MB cap', async () => {
+  it('upload_file uploads base64 content over 10MB in 320 KiB-multiple chunks', async () => {
     const bytes = Buffer.alloc(10 * 1024 * 1024 + 1, 0x61);
     const result = await client.callTool('upload_file', {
       path: '/Documents/huge.bin',
       content: bytes.toString('base64'),
       encoding: 'base64',
     });
-    expect(result.isError).toBe(true);
-    const json = result.json as { ok: boolean; error: string; next_step: string };
-    expect(json.ok).toBe(false);
-    expect(json.error).toContain('Maximum upload size');
-    expect(json.next_step).toBe('upload_file');
+    expect(result.isError).not.toBe(true);
+    const json = result.json as { ok?: unknown; success: boolean; id: string };
+    expect(json.success).toBe(true);
+    expect(json.id).toBe('new-file-large');
+    const total = bytes.length;
+    const chunks = state.requests.filter((r) =>
+      r.url.startsWith('https://contoso-my.sharepoint.com/'),
+    );
+    expect(chunks).toHaveLength(4);
+    expect(chunks[3]?.contentRange).toBe(`bytes 9830400-${total - 1}/${total}`);
   });
 
   // -------------------------------------------------------------------------
