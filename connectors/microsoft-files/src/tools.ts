@@ -23,6 +23,7 @@ import {
   searchFiles,
   shareFile,
   uploadFile,
+  UPLOAD_SIZE_DESCRIPTION,
 } from './files.js';
 
 const LinkTypeEnum = z.enum(['view', 'edit']);
@@ -162,7 +163,8 @@ export function registerFilesTools(server: McpServer): void {
     'upload_file',
     {
       description:
-        'Upload a file to OneDrive at the given path. If a file already exists there it is replaced; OneDrive normally keeps the old content in its version history (see list_file_versions). Anyone the destination folder is shared with can see the file. Text content, or binary content as base64; uploads over 4MB go through a resumable upload session, so the only size limit is the one OneDrive sets per file.',
+        'Upload a file to OneDrive at the given path. If a file already exists there it is replaced; OneDrive normally keeps the old content in its version history (see list_file_versions). Anyone the destination folder is shared with can see the file. Text content, or binary content as base64. ' +
+        UPLOAD_SIZE_DESCRIPTION,
       inputSchema: z.object({
         path: z
           .string()

@@ -2,7 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
 import type jsforce from 'jsforce';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, pickArg, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDate, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, pickArg, queryProgress, queryWithinReplyLimit, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection, isSessionExpiredError } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -145,23 +145,26 @@ export function registerOpportunityTools(server: McpServer): void {
         const recordTypes = await settle(hasOpportunityRecordTypes(conn));
         const withRecordTypes = 'value' in recordTypes && recordTypes.value;
         const selected = withRecordTypes && !fields.some((f) => f.toLowerCase() === 'recordtypeid') ? [...fields, 'RecordTypeId'] : fields;
-        const [result, stages] = await Promise.all([conn.query(`SELECT ${selected.join(', ')} FROM Opportunity${where}`), stagesRead]);
-
-        let stageOrder: StageOrder;
-        if ('error' in recordTypes || 'error' in stages) {
-          stageOrder = unavailable([recordTypes, stages].flatMap((read) => ('error' in read ? [read.error] : [])));
-        } else {
-          const sanitize = (entries: StageEntry[]) => sanitizeExternalData(entries, STAGE_ORDER_SOURCE);
-          try {
-            const byRecordType = withRecordTypes ? await readRecordTypeStages(conn, stages.value, distinctRecordTypeIds(result.records)) : undefined;
-            stageOrder = byRecordType
-              ? { stageOrder: sanitize(stages.value), stageOrderByRecordType: Object.fromEntries(Object.entries(byRecordType).map(([id, list]) => [id, sanitize(list)])) }
-              : { stageOrder: sanitize(stages.value) };
-          } catch (error) {
-            stageOrder = unavailable(error instanceof RecordTypeStagesError ? error.errors : [error]);
+        // The stage order is worked out from the batch actually returned, so it
+        // is redone if the batch is asked for again in a smaller size.
+        return queryWithinReplyLimit((options) => conn.query(`SELECT ${selected.join(', ')} FROM Opportunity${where}`, options), async (result) => {
+          const stages = await stagesRead;
+          let stageOrder: StageOrder;
+          if ('error' in recordTypes || 'error' in stages) {
+            stageOrder = unavailable([recordTypes, stages].flatMap((read) => ('error' in read ? [read.error] : [])));
+          } else {
+            const sanitize = (entries: StageEntry[]) => sanitizeExternalData(entries, STAGE_ORDER_SOURCE);
+            try {
+              const byRecordType = withRecordTypes ? await readRecordTypeStages(conn, stages.value, distinctRecordTypeIds(result.records)) : undefined;
+              stageOrder = byRecordType
+                ? { stageOrder: sanitize(stages.value), stageOrderByRecordType: Object.fromEntries(Object.entries(byRecordType).map(([id, list]) => [id, sanitize(list)])) }
+                : { stageOrder: sanitize(stages.value) };
+            } catch (error) {
+              stageOrder = unavailable(error instanceof RecordTypeStagesError ? error.errors : [error]);
+            }
           }
-        }
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_opportunities:records'), totalSize: result.totalSize, ...queryProgress(result), ...stageOrder });
+          return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_opportunities:records'), totalSize: result.totalSize, ...queryProgress(result), ...stageOrder });
+        });
       });
     }),
   );

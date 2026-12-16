@@ -1,5 +1,14 @@
-import { describe, expect, it } from 'vitest';
-import { abortableSignal, runWithSignal } from '../src/utils.js';
+import { describe, expect, it, vi } from 'vitest';
+import { abortableSignal, buildErrorResponse, runWithSignal } from '../src/utils.js';
+import { callGraph, callGraphPerRequest } from '../src/client.js';
+
+// A configured Graph client, so a call reaches its work unless something
+// stops it first (an unconfigured one would throw before). The work below
+// never uses it, so nothing is read from this directory or sent anywhere.
+vi.hoisted(() => {
+  process.env.MS_CONFIG_DIR = '/nonexistent/ms-config';
+  process.env.MS_CLIENT_ID = 'test-client-id';
+});
 
 describe('runWithSignal', () => {
   it('resolves with the promise value when the signal does not fire', async () => {
@@ -57,5 +66,58 @@ describe('abortableSignal composes caller + cohort timeout', () => {
     const timeoutSignal = AbortSignal.timeout(10);
     const slow = new Promise<string>((resolve) => setTimeout(() => resolve('late'), 500));
     await expect(runWithSignal(slow, timeoutSignal)).rejects.toBeDefined();
+  });
+
+  it('leaves no unhandled rejection behind when the signal had already fired', async () => {
+    const unhandled: unknown[] = [];
+    const onUnhandled = (reason: unknown) => unhandled.push(reason);
+    process.on('unhandledRejection', onUnhandled);
+    try {
+      const ac = new AbortController();
+      ac.abort(new Error('cancelled'));
+      let fail!: (err: Error) => void;
+      const work = new Promise<string>((_resolve, reject) => { fail = reject; });
+      await expect(runWithSignal(work, ac.signal)).rejects.toThrow('cancelled');
+      fail(new Error('the abandoned work failed later'));
+      await new Promise((resolve) => setTimeout(resolve, 20));
+      expect(unhandled).toEqual([]);
+    } finally {
+      process.off('unhandledRejection', onUnhandled);
+    }
+  });
+});
+
+describe('a call already cancelled when it arrives', () => {
+  it.each([
+    ['callGraph', callGraph],
+    ['callGraphPerRequest', callGraphPerRequest],
+  ] as const)('%s starts no Graph work', async (_name, call) => {
+    const ac = new AbortController();
+    ac.abort(new Error('cancelled'));
+    const work = vi.fn(async () => 'done');
+    await expect(call({ signal: ac.signal }, work)).rejects.toThrow('cancelled');
+    expect(work).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ['callGraph', callGraph],
+    ['callGraphPerRequest', callGraphPerRequest],
+  ] as const)('%s does its work when not cancelled', async (_name, call) => {
+    const work = vi.fn(async () => 'done');
+    await expect(call({ signal: new AbortController().signal }, work)).resolves.toBe('done');
+    expect(work).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('the reply to a call that timed out or was cancelled', () => {
+  it.each([
+    ['TimeoutError', 'Microsoft did not respond within the request timeout.'],
+    ['AbortError', 'The request was cancelled.'],
+  ])('%s says what happened, without sending the caller to sign in again', (name, error) => {
+    const reply = buildErrorResponse(new DOMException('stopped', name));
+    expect(reply.isError).toBe(true);
+    const json = JSON.parse((reply.content[0] as { text: string }).text);
+    expect(json).toMatchObject({ ok: false, error, next_step: 'list_files' });
+    expect(json.action_required).toMatch(/check whether it went through/);
   });
 });

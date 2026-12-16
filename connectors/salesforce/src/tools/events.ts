@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDateTime, formatVendorErrors, sanitizeRecords, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, formatSOQLDateTime, formatVendorErrors, sanitizeRecords, queryRecordsReply, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError } from '../types.js';
 
@@ -36,8 +36,7 @@ export function registerEventTools(server: McpServer): void {
         query += ' ORDER BY StartDateTime ASC';
         const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
-        const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_events:records'), totalSize: result.totalSize, ...queryProgress(result) });
+        return queryRecordsReply((options) => conn.query(query, options), (records) => sanitizeRecords(records, 'salesforce:get_events:records'));
       });
     }),
   );

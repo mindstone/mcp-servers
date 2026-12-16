@@ -16,6 +16,7 @@ are maintained manually as part of the PR review checklist.
 - `salesforce_query` no longer adds or lowers a LIMIT to 200. Salesforce's own batch of up to 2,000 records bounds each response; when more are left the result carries `done: false` and `nextRecordsUrl`, and passing that back as the new `next_records_url` input returns the next batch. Only the query locator is used, so the request always goes to the connected org. Two limits Salesforce sets itself are still applied: `FIELDS(ALL)` and `FIELDS(CUSTOM)` queries get a LIMIT of at most 200, and a `GROUP BY` query with no LIMIT gets LIMIT 2000, since Salesforce cannot page grouped results.
 - The object tools and `salesforce_get_records` accept a `limit` up to 2,000 (was 200), and return `done` and `nextRecordsUrl` when Salesforce has more records.
 - `salesforce_search` accepts a `limit` up to 2,000 (was 200), the most SOSL returns.
+- A reply must fit in one MCP message (10 MB). When a batch of wide records would not, the query is asked again for a smaller batch, down to 200 records, and the rest stay reachable through `nextRecordsUrl`. A query Salesforce cannot page (one with `OFFSET` or `GROUP BY`) is not cut short this way. A reply that still does not fit, or any other reply that large, error replies and the MCP SDK's own argument errors included, returns a `REPLY_TOO_LARGE` error saying to ask for fewer fields or records, instead of being lost on the way.
 
 ## [0.4.1] - 2026-12-09
 

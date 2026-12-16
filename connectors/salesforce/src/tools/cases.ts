@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
+import { withErrorHandling, escapeSOQL, escapeSOQLLike, validateFields, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, queryRecordsReply, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { ConnectorError, type SaveResult } from '../types.js';
 
@@ -37,8 +37,7 @@ export function registerCaseTools(server: McpServer): void {
         if (conditions.length > 0) query += ` WHERE ${conditions.join(' AND ')}`;
         const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         query += ` LIMIT ${limit}`;
-        const result = await conn.query(query);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_cases:records'), totalSize: result.totalSize, ...queryProgress(result) });
+        return queryRecordsReply((options) => conn.query(query, options), (records) => sanitizeRecords(records, 'salesforce:get_cases:records'));
       });
     }),
   );

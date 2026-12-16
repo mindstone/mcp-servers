@@ -26,10 +26,14 @@ function wrapGraphError(err: unknown): string {
  * OR `REQUEST_TIMEOUT_MS` elapses, whichever is sooner.
  */
 export function abortableSignal(callerSignal?: AbortSignal): AbortSignal {
-  const timeoutSignal = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
-  if (!callerSignal) return timeoutSignal;
+  return eitherSignal(callerSignal, AbortSignal.timeout(REQUEST_TIMEOUT_MS));
+}
+
+/** A signal that aborts when either input does, with that input's reason. */
+export function eitherSignal(callerSignal: AbortSignal | undefined, other: AbortSignal): AbortSignal {
+  if (!callerSignal) return other;
   if (typeof AbortSignal.any === 'function') {
-    return AbortSignal.any([callerSignal, timeoutSignal]);
+    return AbortSignal.any([callerSignal, other]);
   }
   const controller = new AbortController();
   const onAbort = (reason: unknown) => controller.abort(reason);
@@ -38,10 +42,10 @@ export function abortableSignal(callerSignal?: AbortSignal): AbortSignal {
   } else {
     callerSignal.addEventListener('abort', () => onAbort(callerSignal.reason), { once: true });
   }
-  if (timeoutSignal.aborted) {
-    controller.abort(timeoutSignal.reason);
+  if (other.aborted) {
+    controller.abort(other.reason);
   } else {
-    timeoutSignal.addEventListener('abort', () => onAbort(timeoutSignal.reason), { once: true });
+    other.addEventListener('abort', () => onAbort(other.reason), { once: true });
   }
   return controller.signal;
 }
@@ -67,6 +71,9 @@ export function extractCallerSignal(extra: unknown): AbortSignal | undefined {
 export function runWithSignal<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
   return new Promise<T>((resolve, reject) => {
     if (signal.aborted) {
+      // Nobody waits for the work now; a later failure of it must not surface
+      // as an unhandled rejection, which would end the process.
+      promise.catch(() => {});
       reject(signal.reason ?? new Error('Request aborted'));
       return;
     }
@@ -208,6 +215,24 @@ export function buildErrorResponse(err: unknown): CallToolResult {
       error: err.message,
       action_required: 'Adjust the arguments per the message above and try again.',
       next_step: err.nextStep,
+    });
+  }
+  // The request deadline or the caller's cancellation, both DOMExceptions
+  // (whose numeric `code` the shared auth classifier cannot read). Neither is
+  // a sign-in problem, and a change may have gone through before either.
+  if (err instanceof Error && err.name === 'TimeoutError') {
+    return errorResponse({
+      error: 'Microsoft did not respond within the request timeout.',
+      action_required:
+        'Microsoft may be slow or throttling. If this was a change (an upload, move, copy or delete), check whether it went through before trying again.',
+      next_step: 'list_files',
+    });
+  }
+  if (err instanceof Error && err.name === 'AbortError') {
+    return errorResponse({
+      error: 'The request was cancelled.',
+      action_required: 'Nothing, unless it is still wanted. If it was a change, check whether it went through before asking again.',
+      next_step: 'list_files',
     });
   }
   if (isRefreshDisabledError(err)) {

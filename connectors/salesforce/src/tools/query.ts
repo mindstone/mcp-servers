@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg, queryProgress, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
+import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg, queryRecordsReply, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -206,7 +206,7 @@ export function registerQueryTools(server: McpServer): void {
   server.registerTool(
     'salesforce_query',
     {
-      description: `Execute a raw SOQL query. For advanced queries only — prefer dedicated tools for standard operations. Requires query (or its alias soql). Salesforce returns up to 2,000 records at a time; when more are left the result has done=false and a nextRecordsUrl, which you pass back as next_records_url (with no query) to get the next batch. totalSize is the full count. Add a LIMIT when you need only a few records. Salesforce's own limits: FIELDS(ALL) and FIELDS(CUSTOM) return at most 200 records (page with OFFSET), and a GROUP BY query returns one batch of at most 2,000 rows with no nextRecordsUrl, so narrow the WHERE clause if you need more groups.`,
+      description: `Execute a raw SOQL query. For advanced queries only — prefer dedicated tools for standard operations. Requires query (or its alias soql). Salesforce returns up to 2,000 records at a time (fewer when the records are too wide to send at once); when more are left the result has done=false and a nextRecordsUrl, which you pass back as next_records_url (with no query) to get the next batch. totalSize is the full count. Add a LIMIT when you need only a few records. Salesforce's own limits: FIELDS(ALL) and FIELDS(CUSTOM) return at most 200 records (page with OFFSET), and a GROUP BY query returns one batch of at most 2,000 rows with no nextRecordsUrl, so narrow the WHERE clause if you need more groups.`,
       inputSchema: z.object({
         query: z.string().min(1).optional().describe('SOQL query string'),
         soql: z.string().min(1).optional().describe('Alias of query.'),
@@ -219,8 +219,14 @@ export function registerQueryTools(server: McpServer): void {
         ? { locator: queryLocator(args.next_records_url) }
         : { soql: normalizeSoql(requireArg({ query: args.query, soql: args.soql })) };
       return withConnection(undefined, async (conn) => {
-        const result = 'locator' in request ? await conn.queryMore(request.locator) : await conn.query(request.soql);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:query:records'), totalSize: result.totalSize, ...queryProgress(result) });
+        return queryRecordsReply(
+          (options) => ('locator' in request
+            // jsforce types queryMore's options as complete, but fills in the
+            // defaults itself, as it does for query.
+            ? conn.queryMore(request.locator, options as Parameters<typeof conn.queryMore>[1])
+            : conn.query(request.soql, options)),
+          (records) => sanitizeRecords(records, 'salesforce:query:records'),
+        );
       });
     }),
   );
@@ -398,8 +404,7 @@ export function registerQueryTools(server: McpServer): void {
         if (conditions.length > 0) soql += ` WHERE ${conditions.join(' AND ')}`;
         const limit = Math.min(Math.max(1, args.limit ?? 50), SALESFORCE_MAX_RECORDS_PER_RESPONSE);
         soql += ` LIMIT ${limit}`;
-        const result = await conn.query(soql);
-        return JSON.stringify({ ok: true, records: sanitizeRecords(result.records, 'salesforce:get_records:records'), totalSize: result.totalSize, ...queryProgress(result) });
+        return queryRecordsReply((options) => conn.query(soql, options), (records) => sanitizeRecords(records, 'salesforce:get_records:records'));
       });
     }),
   );

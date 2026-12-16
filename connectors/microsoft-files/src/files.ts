@@ -83,12 +83,35 @@ function assertPositiveIntegerLimit(
 }
 
 // Payloads up to 4 MiB go in one simple PUT /content; larger ones go through
-// a resumable upload session, which has no size cap of its own (OneDrive's
-// per-file limit is enforced by Graph and its error reaches the caller).
-// Graph requires each session chunk to be a multiple of 320 KiB and under
-// 60 MiB.
+// a resumable upload session. Graph requires each session chunk to be a
+// multiple of 320 KiB and under 60 MiB.
 const SIMPLE_UPLOAD_MAX_BYTES = 4 * 1024 * 1024;
 const UPLOAD_CHUNK_BYTES = 10 * 320 * 1024;
+
+// The largest upload is set by MCP, not OneDrive: the whole upload_file request,
+// content included, is one MCP message, and the MCP SDK's stdio transport (in
+// this connector and in the hosts that relay to it) refuses a message over
+// 10 MiB and closes the connection. A request that big never reaches this code,
+// so there is nothing to refuse here; the tool description states the ceiling.
+// Kept as our own constant because older SDK versions in our semver range do
+// not export theirs; a test checks the two agree.
+export const MCP_MESSAGE_MAX_BYTES = 10 * 1024 * 1024;
+// Room for the rest of the request: the JSON-RPC envelope, path and metadata.
+const UPLOAD_REQUEST_OVERHEAD_BYTES = 64 * 1024;
+/** Largest text content (plain text; quotes, backslashes and control characters take more once JSON-escaped). */
+export const UPLOAD_TEXT_MAX_BYTES = MCP_MESSAGE_MAX_BYTES - UPLOAD_REQUEST_OVERHEAD_BYTES;
+/** Largest binary file: base64 makes it a third larger on the wire. */
+export const UPLOAD_BINARY_MAX_BYTES = Math.floor(UPLOAD_TEXT_MAX_BYTES / 4) * 3;
+
+function formatMegabytes(bytes: number): string {
+  return `${Math.floor((bytes / (1024 * 1024)) * 10) / 10} MB`;
+}
+
+export const UPLOAD_SIZE_DESCRIPTION =
+  `The whole request travels as one MCP message of at most ${formatMegabytes(MCP_MESSAGE_MAX_BYTES)}, so content can be up to about ` +
+  `${formatMegabytes(UPLOAD_TEXT_MAX_BYTES)} of plain text (less when it has many line breaks, quotes or backslashes, which take two bytes each in the message) ` +
+  `or ${formatMegabytes(UPLOAD_BINARY_MAX_BYTES)} of binary (base64 adds a third); ` +
+  'uploads over 4 MB go through a resumable upload session. For a larger file, ask the user to upload it in OneDrive directly.';
 
 // A regex like /^(?:[A-Za-z0-9+/]{4})*...$/ overflows V8's regexp stack on
 // multi-MB inputs, so validate base64 with a plain linear scan instead.

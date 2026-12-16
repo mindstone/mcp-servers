@@ -5,7 +5,8 @@ import {
   type GraphClientWithRetry,
   type TokenProvider,
 } from '@mindstone/mcp-server-microsoft-shared';
-import { abortableSignal, extractCallerSignal, runWithSignal } from './utils.js';
+import { REQUEST_TIMEOUT_MS } from './types.js';
+import { abortableSignal, eitherSignal, extractCallerSignal, runWithSignal } from './utils.js';
 
 const log = createLogger('microsoft-files-mcp');
 
@@ -95,20 +96,43 @@ export async function callGraph<T>(
   fn: (client: Client, signal: AbortSignal) => Promise<T>,
 ): Promise<T> {
   const signal = abortableSignal(extractCallerSignal(extra));
+  // A call cancelled before it arrived starts no Graph work.
+  signal.throwIfAborted();
   return runWithSignal(withGraphRetry(fn, signal), signal);
 }
 
 /**
- * Like callGraph, for an operation made of many requests (a chunked upload):
- * `nextSignal()` gives each request its own timeout, still cancelled by the
- * caller, so the timeout bounds one request rather than the whole operation.
+ * Like callGraph, for an operation made of many requests (a chunked upload).
+ * The timeout is a deadline that each request restarts: `nextSignal()` is
+ * called as a request starts, and the whole operation fails once
+ * `REQUEST_TIMEOUT_MS` passes with no new request. So a long upload of many
+ * chunks finishes, while one stalled request ends on time, including time the
+ * Graph client spends outside any fetch (its sleep on a 429 Retry-After, a
+ * token refresh), which a signal on the fetch alone would not bound.
  */
 export async function callGraphPerRequest<T>(
   extra: unknown,
   fn: (client: Client, nextSignal: () => AbortSignal) => Promise<T>,
 ): Promise<T> {
-  const callerSignal = extractCallerSignal(extra);
-  const nextSignal = () => abortableSignal(callerSignal);
-  const outer = callerSignal ?? new AbortController().signal;
-  return runWithSignal(withGraphRetry((client) => fn(client, nextSignal), outer), outer);
+  const deadline = new AbortController();
+  const signal = eitherSignal(extractCallerSignal(extra), deadline.signal);
+  signal.throwIfAborted();
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const restartDeadline = () => {
+    clearTimeout(timer);
+    timer = setTimeout(
+      () => deadline.abort(new DOMException('The operation was aborted due to timeout', 'TimeoutError')),
+      REQUEST_TIMEOUT_MS,
+    );
+  };
+  const nextSignal = () => {
+    if (!signal.aborted) restartDeadline();
+    return signal;
+  };
+  restartDeadline();
+  try {
+    return await runWithSignal(withGraphRetry((client) => fn(client, nextSignal), signal), signal);
+  } finally {
+    clearTimeout(timer);
+  }
 }

@@ -8,7 +8,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ### Changed
 
-- `upload_file` no longer refuses base64 content over 10MB or text over 4MB: anything over 4MB goes through the resumable upload session, so OneDrive's own file size limit is the only cap. The request timeout (`MICROSOFT_REQUEST_TIMEOUT_MS`) now applies to each request of an upload, not to the whole upload.
+- `upload_file` no longer refuses base64 content over 10MB or text over 4MB: anything over 4MB goes through the resumable upload session. The real ceiling is MCP's own: the whole request is one MCP message of at most 10 MB, so content can be up to about 9.9 MB of plain text (less when it has many line breaks, quotes or backslashes) or 7.4 MB of binary, and the tool description now says so. The request timeout (`MICROSOFT_REQUEST_TIMEOUT_MS`) is now a deadline each request of an upload restarts, so a long upload finishes while a stalled one still ends, including while the Graph client waits out a `Retry-After`.
+
+### Fixed
+
+- A request that times out or is cancelled now returns a plain error saying so ("Microsoft did not respond within the request timeout." or "The request was cancelled.") instead of an internal type error, and says to check whether a change went through rather than to sign in again.
+- A call cancelled before it starts no longer begins any Microsoft request, and its abandoned work can no longer surface as an unhandled rejection.
 
 ## [0.2.2] - 2026-12-03
 

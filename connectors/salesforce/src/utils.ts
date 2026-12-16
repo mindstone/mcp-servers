@@ -1,3 +1,4 @@
+import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ConnectorError } from './types.js';
 import { wrapUntrusted } from './untrusted-content.js';
@@ -24,39 +25,156 @@ export function queryProgress(result: { done: boolean; nextRecordsUrl?: string }
   return result.nextRecordsUrl ? { done: result.done, nextRecordsUrl: result.nextRecordsUrl } : { done: result.done };
 }
 
+/**
+ * A reply goes back to the host as one MCP message, and the MCP SDK's stdio
+ * transport (in the hosts that relay this connector) drops any message over
+ * 10 MiB, losing the whole reply. Kept as our own constant because older SDK
+ * versions in our semver range do not export theirs; a test checks they agree.
+ */
+export const MCP_MESSAGE_MAX_BYTES = 10 * 1024 * 1024;
+// The most one outgoing message may take: a little under the limit, since the
+// host's reader counts any start of the next message it already holds.
+const MAX_MESSAGE_BYTES = MCP_MESSAGE_MAX_BYTES - 32 * 1024;
+// The most a reply's text may take, leaving room for the JSON-RPC envelope.
+const MAX_REPLY_BYTES = MAX_MESSAGE_BYTES - 32 * 1024;
+// The smallest batch Salesforce accepts in Sforce-Query-Options: batchSize.
+const SALESFORCE_MIN_BATCH_SIZE = 200;
+
+/** Bytes the reply text takes in its message: it is JSON-escaped again there. */
+function replyBytes(text: string): number {
+  return Buffer.byteLength(JSON.stringify(text));
+}
+
+const REPLY_TOO_LARGE_RESOLUTION =
+  'Ask for fewer fields (long text fields such as descriptions are the usual cause) or fewer records with a smaller LIMIT.';
+
+function replyTooLarge(bytes: number, roomBytes = MAX_REPLY_BYTES, resolution = REPLY_TOO_LARGE_RESOLUTION): ConnectorError {
+  const count = (n: number) => n.toLocaleString('en-US');
+  return new ConnectorError(
+    `The reply would take ${count(bytes)} bytes, and one MCP message has room for ${count(roomBytes)}`,
+    'REPLY_TOO_LARGE',
+    resolution,
+  );
+}
+
+export interface QueryRequestOptions {
+  headers?: Record<string, string>;
+}
+
+/**
+ * Run a query and render its reply so that it fits in one MCP message.
+ *
+ * A batch is up to 2,000 records, and 2,000 wide records can pass 10 MiB. When
+ * the rendered reply is too big, the same request is made again asking
+ * Salesforce for a smaller batch (`Sforce-Query-Options: batchSize`, 200 to
+ * 2,000), sized from how far over the reply was. Salesforce then returns
+ * nextRecordsUrl for the rest, so every record stays reachable. A smaller
+ * batch is used only when it comes with that nextRecordsUrl: some queries
+ * (OFFSET, GROUP BY) have no continuation, and there the records left out
+ * could not be reached. If 200 records still do not fit, Salesforce does not
+ * send a smaller batch, or the smaller batch has no continuation, the caller
+ * is told to ask for fewer fields or records.
+ */
+export async function queryWithinReplyLimit<R extends { records: unknown[]; nextRecordsUrl?: string | null }>(
+  run: (options?: QueryRequestOptions) => PromiseLike<R>,
+  render: (result: R) => string | Promise<string>,
+): Promise<string> {
+  let result = await run();
+  let text = await render(result);
+  for (;;) {
+    const bytes = replyBytes(text);
+    if (bytes <= MAX_REPLY_BYTES) return text;
+    const count = result.records.length;
+    if (count <= SALESFORCE_MIN_BATCH_SIZE) throw replyTooLarge(bytes);
+    // Aim a tenth under the limit, since records vary in width.
+    const batchSize = Math.max(
+      SALESFORCE_MIN_BATCH_SIZE,
+      Math.min(count - 1, Math.floor(((count * MAX_REPLY_BYTES) / bytes) * 0.9)),
+    );
+    result = await run({ headers: { 'Sforce-Query-Options': `batchSize=${batchSize}` } });
+    // Records left out of a smaller batch are reachable only through its
+    // nextRecordsUrl.
+    if (result.records.length < count && !result.nextRecordsUrl) throw replyTooLarge(bytes);
+    text = await render(result);
+    // Salesforce treats batchSize as a hint; if it did not shrink the batch,
+    // asking again would not help.
+    if (result.records.length >= count) {
+      const retriedBytes = replyBytes(text);
+      if (retriedBytes > MAX_REPLY_BYTES) throw replyTooLarge(retriedBytes);
+    }
+  }
+}
+
+/**
+ * The usual reply of a tool that lists records: the batch, the full count and
+ * where the query stands, kept within the message limit as above. Each tool
+ * passes its own sanitizeRecords call, so the envelope stays visible where the
+ * records are returned.
+ */
+export function queryRecordsReply(
+  run: (options?: QueryRequestOptions) => PromiseLike<{ records: unknown[]; totalSize: number; done: boolean; nextRecordsUrl?: string }>,
+  sanitize: (records: unknown[]) => unknown[],
+): Promise<string> {
+  return queryWithinReplyLimit(run, (result) =>
+    JSON.stringify({ ok: true, records: sanitize(result.records), totalSize: result.totalSize, ...queryProgress(result) }),
+  );
+}
+
 const VENDOR_ERROR_RESOLUTIONS = new Map([
   ['INVALID_FIELD', "Check the field's API name with salesforce_describe_object; the field may not exist or may be hidden from this user."],
   ['INVALID_TYPE', "Find the object's API name with salesforce_list_objects (custom_only=false); it may not exist or may be hidden from this user."],
   ['MALFORMED_QUERY', 'Check the SOQL syntax in the error; dates are written unquoted.'],
 ]);
 
+function connectorErrorReply(error: ConnectorError): CallToolResult {
+  return {
+    content: [
+      {
+        type: 'text',
+        text: JSON.stringify({
+          ok: false,
+          error: error.message,
+          code: error.code,
+          resolution: error.resolution,
+        }),
+      },
+    ],
+    isError: true,
+  };
+}
+
 /**
- * Wraps a tool handler with standard error handling.
+ * Every message to the host leaves through the transport's send, so the
+ * message limit is checked there, for every reply: the tools' own, their
+ * errors (one can quote a large request back) and the argument errors the MCP
+ * SDK writes before any tool code runs. A reply over the limit would be
+ * dropped on the way, with no error the caller could act on, so it becomes a
+ * short one saying what to change.
  */
+export function limitReplySize(transport: Transport): Transport {
+  const send = transport.send.bind(transport);
+  transport.send = (message, options) => {
+    if ('result' in message && Array.isArray((message.result as { content?: unknown }).content)) {
+      const bytes = Buffer.byteLength(JSON.stringify(message));
+      if (bytes > MAX_MESSAGE_BYTES) {
+        const resolution = `${REPLY_TOO_LARGE_RESOLUTION} If the reply was an error, it may quote the arguments back: check them and send fewer or shorter ones.`;
+        return send({ ...message, result: connectorErrorReply(replyTooLarge(bytes, MAX_MESSAGE_BYTES, resolution)) }, options);
+      }
+    }
+    return send(message, options);
+  };
+  return transport;
+}
+
+/** Wraps a tool handler with standard error handling. */
 export function withErrorHandling<T>(
   fn: (args: T, extra: unknown) => Promise<string>,
 ): ToolHandler<T> {
   return async (args, extra) => {
     try {
-      const result = await fn(args, extra);
-      return { content: [{ type: 'text', text: result }] };
+      return { content: [{ type: 'text', text: await fn(args, extra) }] };
     } catch (error) {
-      if (error instanceof ConnectorError) {
-        return {
-          content: [
-            {
-              type: 'text',
-              text: JSON.stringify({
-                ok: false,
-                error: error.message,
-                code: error.code,
-                resolution: error.resolution,
-              }),
-            },
-          ],
-          isError: true,
-        };
-      }
+      if (error instanceof ConnectorError) return connectorErrorReply(error);
       // Unexpected errors: log the raw detail locally for diagnostics, then
       // decide what the model may see.
       console.error('[Salesforce MCP] Unexpected error while handling tool call:', error);
