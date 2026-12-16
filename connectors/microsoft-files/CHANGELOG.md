@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.2.3] - 2026-12-16
+
+### Changed
+
+- Uploads go up to the MCP message ceiling through a resumable session; each request gets its own deadline, and timeouts and cancellations return plain errors.
+
 ### Changed
 
 - `upload_file` no longer refuses base64 content over 10MB or text over 4MB: anything over 4MB goes through the resumable upload session. The real ceiling is MCP's own: the whole request is one MCP message of at most 10 MB, so content can be up to about 9.9 MB of plain text (less when it has many line breaks, quotes or backslashes) or 7.4 MB of binary, and the tool description now says so. The request timeout (`MICROSOFT_REQUEST_TIMEOUT_MS`) is now a deadline each request of an upload restarts, so a long upload finishes while a stalled one still ends, including while the Graph client waits out a `Retry-After`.
