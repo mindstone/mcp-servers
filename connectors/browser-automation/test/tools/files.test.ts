@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, beforeEach, vi } from 'vitest';
+import { viaStdin } from '../helpers/cli-input.js';
 import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
@@ -53,10 +54,10 @@ describe('browser_upload', () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
       callback(null, '', '');
-    });
+    }));
   });
 
   afterEach(async () => {
@@ -104,12 +105,12 @@ describe('browser_upload', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
     let stagedDuringCli: string | undefined;
     let stagedContent: string | undefined;
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
       stagedDuringCli = args[2];
       stagedContent = fs.readFileSync(stagedDuringCli, 'utf8');
       callback(null, '', '');
-    });
+    }));
 
     testClient = await createTestClient({
       env: { AGENT_BROWSER_SHOW_WINDOW: 'false', MCP_WORKSPACE_PATH: workspace },
@@ -178,11 +179,11 @@ describe('browser_upload', () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
     let stagedDuringCli: string | undefined;
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
       stagedDuringCli = args[2];
       callback(Object.assign(new Error('boom'), { code: 1, stderr: 'upload failed', stdout: '' }));
-    });
+    }));
 
     testClient = await createTestClient({
       env: { AGENT_BROWSER_SHOW_WINDOW: 'false', MCP_WORKSPACE_PATH: workspace },

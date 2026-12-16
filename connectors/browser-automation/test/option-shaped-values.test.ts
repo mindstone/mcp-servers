@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { viaStdin } from './helpers/cli-input.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 
@@ -25,7 +26,7 @@ describe('values shaped like command-line options', () => {
     const childProcess = await import('node:child_process');
     execFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
     execFile.mockReset();
-    execFile.mockImplementation((_file: string, _args: string[], _options: unknown, done: Function) => done(null, '', ''));
+    execFile.mockImplementation(viaStdin((_file: string, _args: string[], _options: unknown, done: Function) => done(null, '', '')));
     ({ execAgentBrowser } = await import('../src/browser-client.js'));
   });
 

@@ -1,4 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
+import { viaStdin } from './helpers/cli-input.js';
 
 vi.mock('node:child_process', () => {
   const execFile = vi.fn();
@@ -46,10 +47,10 @@ describe('execAgentBrowser — argument shape', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     let capturedArgs: string[] | undefined;
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs = args;
       callback(null, '', '');
-    });
+    }));
 
     await execAgentBrowser(['open', 'https://example.com']);
 
@@ -61,10 +62,10 @@ describe('execAgentBrowser — argument shape', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     let capturedArgs: string[] | undefined;
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs = args;
       callback(null, '', '');
-    });
+    }));
 
     await execAgentBrowser(['snapshot', '-i']);
 
@@ -72,24 +73,41 @@ describe('execAgentBrowser — argument shape', () => {
     expect(capturedArgs).toEqual(['snapshot', '-i']);
   });
 
-  it('injects --headed AFTER the command (not before) when headed=true', async () => {
-    // Critical: agent-browser parses the first positional as the command name.
-    // Putting --headed first would make the CLI report
-    // "Unknown command: --headed" and exit 1.
+  it('passes only fixed options on the command line and the command on standard input', async () => {
+    // A process's arguments can be read by every account on the machine, and
+    // the values here include what a person typed.
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
-    let capturedArgs: string[] | undefined;
+    let argv: string[] | undefined;
+    let input = '';
     mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
-      capturedArgs = args;
-      callback(null, '', '');
+      argv = args;
+      return { stdin: { on: () => undefined, end: (data: string) => { input = data; callback(null, '', ''); } } };
     });
 
-    await execAgentBrowser(['open', 'https://example.com'], { headed: true });
+    await execAgentBrowser(['fill', '@e3', 'hunter2'], { headed: true });
 
-    expect(capturedArgs).toBeDefined();
-    expect(capturedArgs![0]).toBe('open');
-    expect(capturedArgs).toEqual(['open', '--headed', 'https://example.com']);
+    expect(argv).toEqual(['batch', '--bail', '--headed']);
+    expect(JSON.parse(input)).toEqual([['fill', '@e3', 'hunter2']]);
+  });
+
+  it('runs several commands as one JSON batch, every command reported', async () => {
+    const childProcess = await import('node:child_process');
+    const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
+
+    let argv: string[] | undefined;
+    let input = '';
+    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+      argv = args;
+      return { stdin: { on: () => undefined, end: (data: string) => { input = data; callback(null, '[]', ''); } } };
+    });
+    const { execAgentBrowserBatch } = await import('../src/browser-client.js');
+
+    await execAgentBrowserBatch([['get', 'attr', '@e1', 'type'], ['get', 'attr', '@e1', 'autocomplete']]);
+
+    expect(argv).toEqual(['batch', '--json']);
+    expect(JSON.parse(input)).toEqual([['get', 'attr', '@e1', 'type'], ['get', 'attr', '@e1', 'autocomplete']]);
   });
 
   it('omits --headed when env opts out (AGENT_BROWSER_SHOW_WINDOW=false) and no caller override', async () => {
@@ -97,10 +115,10 @@ describe('execAgentBrowser — argument shape', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     let capturedArgs: string[] | undefined;
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs = args;
       callback(null, '', '');
-    });
+    }));
 
     await execAgentBrowser(['click', '@e1']);
 
@@ -130,12 +148,12 @@ describe('execAgentBrowser — the bundled agent-browser', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     const calls: Array<{ cmd: string; args: string[]; opts: Record<string, unknown> }> = [];
-    mockExecFile.mockImplementation(
+    mockExecFile.mockImplementation(viaStdin(
       (cmd: string, args: string[], opts: Record<string, unknown>, callback: Function) => {
         calls.push({ cmd, args, opts });
         callback(null, 'ok', '');
       },
-    );
+    ));
 
     const { execAgentBrowser } = await import('../src/browser-client.js');
     const result = await execAgentBrowser(callerArgs, options);
@@ -154,7 +172,7 @@ describe('execAgentBrowser — the bundled agent-browser', () => {
     expect(stdout).toBe('ok');
   });
 
-  it('keeps --headed after the command in the bundled run', async () => {
+  it('adds --headed in the bundled run', async () => {
     process.env.AGENT_BROWSER_SHOW_WINDOW = 'true';
     const { calls } = await runBundled(['open', 'https://example.com']);
 
@@ -186,10 +204,10 @@ describe('execAgentBrowser — visibility resolution', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     let captured: string[] | undefined;
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       captured = args;
       callback(null, '', '');
-    });
+    }));
 
     await execAgentBrowser(callerArgs, options);
     return captured ?? [];
@@ -253,12 +271,12 @@ describe('execAgentBrowser — session autosave', () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
     let env: Record<string, string> | undefined;
-    mockExecFile.mockImplementation(
+    mockExecFile.mockImplementation(viaStdin(
       (_cmd: string, _args: string[], opts: { env?: Record<string, string> }, callback: Function) => {
         env = opts.env;
         callback(null, '', '');
       },
-    );
+    ));
     const { execAgentBrowser } = await import('../src/browser-client.js');
     await execAgentBrowser(['snapshot']);
     return env;

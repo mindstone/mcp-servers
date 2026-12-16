@@ -1,4 +1,5 @@
 import { describe, it, expect, afterEach, vi } from 'vitest';
+import { viaStdin } from '../helpers/cli-input.js';
 import { createTestClient, type McpTestClient } from '../helpers/mcp-test-client.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn(), spawn: vi.fn() }));
@@ -26,16 +27,17 @@ describe('Session tools — Browser Automation', () => {
   it('browser_tabs switches by the id the tab list shows', async () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
-    mockExecFile.mockImplementation((_cmd: string, _args: string[], _opts: unknown, callback: Function) => {
+    let args: string[] = [];
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, command: string[], _opts: unknown, callback: Function) => {
+      args = command;
       callback(null, '', '');
-    });
+    }));
     testClient = await createTestClient();
 
     const result = await testClient.client.callTool({ name: 'browser_tabs', arguments: { tab_number: 2 } });
 
     const parsed = JSON.parse((result.content as Array<{ type: string; text: string }>)[0].text);
     expect(parsed.ok).toBe(true);
-    const args = mockExecFile.mock.calls.at(-1)?.[1] as string[];
     expect(args[0]).toBe('tab');
     expect(args.at(-1)).toBe('t2');
   });

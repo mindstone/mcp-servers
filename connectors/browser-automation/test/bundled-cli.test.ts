@@ -1,8 +1,23 @@
 import { mkdirSync, mkdtempSync, rmSync, rmdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { execAgentBrowser } from '../src/browser-client.js';
+
+// These run the real CLI. `close` with no browser running starts neither a
+// browser nor the CLI's background daemon, and the daemon address is a folder
+// of the test's own, so no real browser session is touched.
+let sockets: string;
+beforeEach(() => {
+  sockets = mkdtempSync(join(tmpdir(), 'browser-automation-sockets-'));
+  vi.stubEnv('AGENT_BROWSER_SOCKET_DIR', sockets);
+  vi.stubEnv('AGENT_BROWSER_SESSION', 'bundled-cli-test');
+  vi.stubEnv('AGENT_BROWSER_NAMESPACE', '');
+});
+afterEach(() => {
+  vi.unstubAllEnvs();
+  rmSync(sockets, { recursive: true, force: true });
+});
 
 it('runs the real bundled binary, whatever is on PATH', async () => {
   const emptyPath = mkdtempSync(join(tmpdir(), 'browser-automation-path-'));
@@ -10,18 +25,18 @@ it('runs the real bundled binary, whatever is on PATH', async () => {
     vi.stubEnv('PATH', emptyPath);
     vi.stubEnv('AGENT_BROWSER_SHOW_WINDOW', 'false');
 
-    const { stdout } = await execAgentBrowser(['--version']);
+    const { stdout } = await execAgentBrowser(['close']);
 
-    expect(stdout).toContain('agent-browser 0.43.0');
+    expect(stdout).toContain('Browser closed');
   } finally {
-    vi.unstubAllEnvs();
     rmdirSync(emptyPath);
   }
 });
 
 it("ignores a project config in the host's working directory and keeps the user's own", async () => {
-  // The CLI warns about a config file it cannot parse, even for --version, so
-  // an unparseable file shows whether it was read without starting a browser.
+  // The CLI warns about a config file it cannot parse, even for a close with
+  // no browser running, so an unparseable file shows whether it was read
+  // without starting a browser.
   const root = mkdtempSync(join(tmpdir(), 'browser-automation-config-'));
   const project = join(root, 'project');
   const home = join(root, 'home');
@@ -38,7 +53,7 @@ it("ignores a project config in the host's working directory and keeps the user'
     vi.stubEnv('AGENT_BROWSER_SHOW_WINDOW', 'false');
     vi.stubEnv('HOME', home);
 
-    const { stderr } = await execAgentBrowser(['--version']);
+    const { stderr } = await execAgentBrowser(['close']);
 
     expect(stderr).not.toContain('agent-browser.json');
     // On Windows the CLI finds the home folder from the system, not from HOME
@@ -49,12 +64,13 @@ it("ignores a project config in the host's working directory and keeps the user'
 
     // A config file the user names is still read, on every platform (the CLI
     // refuses to start when that file is unparseable); this also shows the
-    // CLI names the config files it reads, so the check above can fail.
+    // CLI names the config files it reads, so the check above can fail. A
+    // close passes on only the daemon's address, so this asks for the URL,
+    // which the CLI refuses before starting anything.
     vi.stubEnv('AGENT_BROWSER_CONFIG', explicit);
-    await expect(execAgentBrowser(['--version'])).rejects.toThrow('explicit-config.json');
+    await expect(execAgentBrowser(['get', 'url'])).rejects.toThrow('explicit-config.json');
   } finally {
     process.chdir(hostCwd);
-    vi.unstubAllEnvs();
     rmSync(root, { recursive: true, force: true });
   }
 });

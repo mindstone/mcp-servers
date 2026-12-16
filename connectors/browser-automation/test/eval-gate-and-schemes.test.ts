@@ -12,6 +12,7 @@
  */
 
 import { describe, it, expect, afterAll, afterEach, beforeEach, vi } from 'vitest';
+import { viaStdin } from './helpers/cli-input.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
@@ -119,11 +120,11 @@ describe('M3.12 — browser_navigate scheme deny-list (VAL-BROWSER-101..111)', (
     vi.resetModules();
     const childProcess = await import('node:child_process');
     mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
-    mockExecFile.mockImplementation(
+    mockExecFile.mockImplementation(viaStdin(
       (_cmd: string, _args: string[], _opts: unknown, callback: Function) => {
         callback(null, '', '');
       },
-    );
+    ));
   });
 
   afterEach(async () => {
@@ -217,11 +218,11 @@ describe('M3.12 — browser_authenticate scheme deny-list (VAL-BROWSER-121..130)
     vi.resetModules();
     const childProcess = await import('node:child_process');
     mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
-    mockExecFile.mockImplementation(
+    mockExecFile.mockImplementation(viaStdin(
       (_cmd: string, _args: string[], _opts: unknown, callback: Function) => {
         callback(null, '', '');
       },
-    );
+    ));
   });
 
   afterEach(async () => {
@@ -279,8 +280,8 @@ describe('M3.12 — browser_authenticate scheme deny-list (VAL-BROWSER-121..130)
 
     expect(parsed.ok).toBe(true);
     expect(mockExecFile.mock.calls.length).toBeGreaterThan(0);
+    // --headed is one of the CLI's own options, so it is on the command line.
     const firstCallArgs = mockExecFile.mock.calls[0][1] as string[];
-    // browser-client.ts injects --headed AFTER the command (positional 1).
     expect(firstCallArgs).toContain('--headed');
   });
 });

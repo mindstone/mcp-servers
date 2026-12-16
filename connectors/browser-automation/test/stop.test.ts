@@ -3,6 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { viaStdin } from './helpers/cli-input.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 
@@ -32,7 +33,7 @@ async function mockCommands(respond?: (call: Call, timeoutMs: number, done: Func
   const execFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
   execFile.mockReset();
   const calls: Call[] = [];
-  execFile.mockImplementation((file: string, args: string[], ...rest: unknown[]) => {
+  execFile.mockImplementation(viaStdin((file: string, args: string[], ...rest: unknown[]) => {
     const done = rest.at(-1) as Function;
     const options = rest.length > 1
       ? (rest[0] as { env?: Record<string, string>; timeout?: number; signal?: AbortSignal })
@@ -41,7 +42,7 @@ async function mockCommands(respond?: (call: Call, timeoutMs: number, done: Func
     calls.push(call);
     if (respond) respond(call, options.timeout ?? 0, done);
     else done(null, '', '');
-  });
+  }));
   return calls;
 }
 
@@ -131,9 +132,9 @@ describe('stopping the server', () => {
     const childProcess = await import('node:child_process');
     const execFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
     // As execFile does: the client runs until its signal aborts, then is killed.
-    execFile.mockImplementation((_file: string, _args: string[], options: { signal: AbortSignal }, done: Function) => {
+    execFile.mockImplementation(viaStdin((_file: string, _args: string[], options: { signal: AbortSignal }, done: Function) => {
       options.signal.addEventListener('abort', () => done(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })));
-    });
+    }));
     const running = browserClient.execAgentBrowser(['open', 'https://example.org']);
     const outcome = running.then(() => 'finished', () => 'ended');
     await new Promise((resolve) => setImmediate(resolve));

@@ -1,4 +1,5 @@
 import { describe, it, expect, afterAll, afterEach, vi, beforeEach } from 'vitest';
+import { viaStdin } from '../helpers/cli-input.js';
 import { createTestClient, type McpTestClient } from '../helpers/mcp-test-client.js';
 
 vi.mock('node:child_process', () => {
@@ -33,7 +34,7 @@ describe('Interaction tools — Browser Automation', () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       const command = args?.join(' ') ?? '';
 
       if (command.includes('snapshot')) {
@@ -45,7 +46,7 @@ describe('Interaction tools — Browser Automation', () => {
       } else {
         callback(null, '', '');
       }
-    });
+    }));
   });
 
   afterEach(() => {

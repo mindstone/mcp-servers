@@ -1,4 +1,5 @@
 import { describe, it, expect, afterAll, afterEach, vi, beforeEach } from 'vitest';
+import { viaStdin } from '../helpers/cli-input.js';
 import { createTestClient, type McpTestClient } from '../helpers/mcp-test-client.js';
 
 // Mock the execFile function used by browser-client
@@ -38,7 +39,7 @@ describe('Navigation tools — Browser Automation', () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       const command = args?.join(' ') ?? '';
 
       if (command.includes('open')) {
@@ -54,7 +55,7 @@ describe('Navigation tools — Browser Automation', () => {
       } else {
         callback(null, '', '');
       }
-    });
+    }));
   });
 
   afterEach(() => {
@@ -122,10 +123,10 @@ describe('Navigation tools — Browser Automation', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     const capturedCalls: string[][] = [];
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedCalls.push(args);
       callback(null, '', '');
-    });
+    }));
 
     testClient = await createTestClient();
 
@@ -152,10 +153,10 @@ describe('Navigation tools — Browser Automation', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     const capturedCalls: string[][] = [];
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedCalls.push(args);
       callback(null, '', '');
-    });
+    }));
 
     testClient = await createTestClient();
 
@@ -176,10 +177,10 @@ describe('Navigation tools — Browser Automation', () => {
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
     const allCapturedArgs: string[][] = [];
-    mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+    mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       allCapturedArgs.push(args);
       callback(null, '', '');
-    });
+    }));
 
     testClient = await createTestClient();
 

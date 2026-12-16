@@ -1,4 +1,4 @@
-import { execFile, spawn } from 'node:child_process';
+import { execFile, spawn, type ExecFileOptions } from 'node:child_process';
 import { chmodSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -32,7 +32,6 @@ const OPTION_SHAPED = /^--?[a-zA-Z][\w-]*(=[\s\S]*)?$/;
 // The options this connector itself passes, by command.
 const OWN_OPTIONS: Record<string, string[]> = {
   snapshot: ['-i'],
-  batch: ['--json'],
   screenshot: ['--full', '--annotate'],
 };
 
@@ -185,10 +184,10 @@ function cliFailureMessage(
 /**
  * Execute an agent-browser CLI command.
  *
- * Argument shape: `agent-browser <command> [args] [options]`. The CLI parses
- * the FIRST positional as the command, so flags like `--headed` MUST come
- * AFTER the command — putting them first makes the CLI report
- * "Unknown command: --headed" and exit 1.
+ * The command and its values go to the CLI on standard input, never as
+ * arguments: a process's arguments can be read by every account on the
+ * machine (ps, /proc/<pid>/cmdline, Task Manager), and the values here include
+ * what a person typed, passwords among them. See runAgentBrowser.
  *
  * Visibility default is HEADED — users see the browser window so they can
  * watch what the agent is doing (the trust-by-transparency choice). Hosts
@@ -198,11 +197,31 @@ function cliFailureMessage(
  * of `--headed`.
  *
  * Runs the native binary of the connector's own agent-browser dependency, with
- * execFile and no shell, so no argument is ever interpreted by a shell.
+ * execFile and no shell, so nothing is ever interpreted by a shell.
  */
 export function execAgentBrowser(
   args: string[],
   options?: ExecOptions,
+): Promise<ExecResult> {
+  return execAgentBrowserCommands([args], options, false);
+}
+
+/**
+ * Execute several read-only agent-browser commands in one CLI run. Every
+ * command runs even if an earlier one fails, and stdout is the CLI's JSON
+ * array of results, one per command.
+ */
+export function execAgentBrowserBatch(
+  commands: string[][],
+  options?: ExecOptions,
+): Promise<ExecResult> {
+  return execAgentBrowserCommands(commands, options, true);
+}
+
+function execAgentBrowserCommands(
+  commands: string[][],
+  options: ExecOptions | undefined,
+  json: boolean,
 ): Promise<ExecResult> {
   if (stopping.signal.aborted) {
     return Promise.reject(new ConnectorError(
@@ -211,36 +230,43 @@ export function execAgentBrowser(
       'Try again once the app is running again.',
     ));
   }
-  const [command, ...values] = args;
-  if (values.some((value) => OPTION_SHAPED.test(value) && !OWN_OPTIONS[command]?.includes(value))) {
-    return Promise.reject(new ConnectorError(
-      'This value cannot be used because the browser tool would read it as a command-line option',
-      'OPTION_SHAPED_VALUE',
-      'Use a different value. An exact option such as --name or -n cannot be typed, selected or passed to the browser.',
-    ));
+  for (const [command, ...values] of commands) {
+    if (values.some((value) => OPTION_SHAPED.test(value) && !OWN_OPTIONS[command]?.includes(value))) {
+      return Promise.reject(new ConnectorError(
+        'This value cannot be used because the browser tool would read it as a command-line option',
+        'OPTION_SHAPED_VALUE',
+        'Use a different value. An exact option such as --name or -n cannot be typed, selected or passed to the browser.',
+      ));
+    }
   }
-  return runAgentBrowser(args, options);
+  return runAgentBrowser(commands, options, json);
 }
 
+/**
+ * Run commands through the CLI's `batch` command, which reads them from
+ * standard input as a JSON array of string arrays, so no value is ever on the
+ * command line. For one command, the CLI's output and exit status are the
+ * same as running it directly. `--bail` stops at a failing command and exits
+ * non-zero; with `--json` every command runs and each result is reported.
+ */
 async function runAgentBrowser(
-  args: string[],
+  commands: string[][],
   options?: ExecOptions,
+  json = false,
 ): Promise<ExecResult> {
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
-  const closing = args[0] === 'close';
+  const command = commands.length === 1 ? commands[0][0] : 'batch';
+  const closing = command === 'close';
   const env = closing ? withoutLaunchSettings(buildEnv()) : buildEnv();
   ranBrowserCommand = true;
 
-  // Inject --headed AFTER the command (positional index 1). The CLI parses
-  // the first positional as the command name, so flags must follow it.
-  // Headless is the absence of --headed; the CLI has no --headless flag.
-  if (!closing && resolveHeaded(options?.headed, env) && args.length > 0) {
-    args = [args[0], '--headed', ...args.slice(1)];
-  }
+  // Only fixed options go on the command line. Headless is the absence of
+  // --headed; the CLI has no --headless flag.
+  const args = ['batch', json ? '--json' : '--bail'];
+  if (!closing && resolveHeaded(options?.headed, env)) args.push('--headed');
 
   try {
-    // execFile is safe against command injection (no shell interpretation)
-    const result = await execFileAsync(resolveBundledBinary(), args, {
+    return await execFileWithInput(resolveBundledBinary(), args, JSON.stringify(commands), {
       env,
       // The CLI loads a project config, agent-browser.json, from its working
       // directory, and that file can choose what it launches. The host's
@@ -254,10 +280,28 @@ async function runAgentBrowser(
       // GUI hosts should not open a console window for each CLI call on Windows.
       windowsHide: true,
     });
-    return { stdout: result.stdout, stderr: result.stderr ?? '' };
   } catch (error: unknown) {
-    throw classifyFailure(error, args[0], timeoutMs);
+    throw classifyFailure(error, command, timeoutMs);
   }
+}
+
+/** execFile, with `input` written to the child's standard input. */
+function execFileWithInput(
+  file: string,
+  args: string[],
+  input: string,
+  options: ExecFileOptions,
+): Promise<ExecResult> {
+  return new Promise((resolve, reject) => {
+    const child = execFile(file, args, { ...options, encoding: 'utf8' }, (error, stdout, stderr) => {
+      if (error) reject(Object.assign(error, { stdout, stderr }));
+      else resolve({ stdout, stderr: stderr ?? '' });
+    });
+    // A CLI that exits before reading its input (it failed to start, or was
+    // stopped) closes the pipe; the exit itself is what the callback reports.
+    child.stdin?.on('error', () => {});
+    child.stdin?.end(input);
+  });
 }
 
 function classifyFailure(error: unknown, command: string, timeoutMs: number): ConnectorError {
@@ -332,7 +376,7 @@ export async function closeBrowserOnStop(): Promise<void> {
  */
 export async function closeBrowserForGood(): Promise<void> {
   const daemon = runningDaemonPid();
-  await runAgentBrowser(['close'], { timeoutMs: CLOSE_BUDGET_MS }).catch(() => {});
+  await runAgentBrowser([['close']], { timeoutMs: CLOSE_BUDGET_MS }).catch(() => {});
   if (daemon === null) return;
 
   const deadline = Date.now() + DAEMON_EXIT_WAIT_MS;

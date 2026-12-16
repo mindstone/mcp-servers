@@ -1,7 +1,7 @@
 import { fileWriteContext } from '../file-write-context.js';
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { execAgentBrowser } from '../browser-client.js';
+import { execAgentBrowser, execAgentBrowserBatch } from '../browser-client.js';
 import { withErrorHandling, withErrorHandlingRaw } from '../utils.js';
 import { SNAPSHOT_TIMEOUT_MS, SCREENSHOT_TIMEOUT_MS } from '../types.js';
 import { wrapUntrusted } from '../untrusted-content.js';
@@ -12,8 +12,8 @@ async function snapshotFields(snapshot: string): Promise<string> {
   const fields = [...snapshot.matchAll(/^\s*- (textbox|searchbox|combobox|spinbutton)(?: "(.*)")? \[ref=(e\d+)\]/gm)]
     .map((match) => ({ ref: `@${match[3]}`, label: match[2] ?? '', role: match[1] }));
   if (fields.length === 0) return '[]';
-  const commands = fields.flatMap(({ ref }) => [`get attr ${ref} type`, `get attr ${ref} autocomplete`]);
-  const result = await execAgentBrowser(['batch', '--json', ...commands], { timeoutMs: SNAPSHOT_TIMEOUT_MS });
+  const commands = fields.flatMap(({ ref }) => [['get', 'attr', ref, 'type'], ['get', 'attr', ref, 'autocomplete']]);
+  const result = await execAgentBrowserBatch(commands, { timeoutMs: SNAPSHOT_TIMEOUT_MS });
   const attrs = z.array(z.object({ success: z.boolean(), result: z.object({ value: z.string().nullable() }).nullish() }))
     .length(commands.length).parse(JSON.parse(result.stdout));
   const value = (i: number) => (attrs[i].success && attrs[i].result ? { value: attrs[i].result.value } : null);
