@@ -34,6 +34,39 @@ const OWN_OPTIONS: Record<string, string[]> = {
   snapshot: ['-i'],
   screenshot: ['--full', '--annotate'],
 };
+// Commands that run directly, not through `batch`, because the CLI handles them
+// fully only then: `close` clears stored session settings the CLI refuses to
+// load (in a batch the daemon must start first, and that is what fails), and
+// `--annotate` is a global option, which the CLI refuses inside a batch item.
+// Neither ever carries a tool value, so nothing is exposed on the command line.
+const DIRECT_COMMANDS = new Set(['close', 'screenshot']);
+// What the CLI prints, with exit status 0, for an action its own settings
+// (confirm-actions) hold for confirmation. The action has not run, and this
+// connector cannot confirm it.
+const CONFIRMATION_REQUIRED = /^Confirmation required:\n[\s\S]*\n\s*Run: agent-browser confirm \S+\n\s*Or: +agent-browser deny \S+\s*$/;
+/**
+ * Whether the CLI held the command for confirmation. With the CLI's json
+ * setting on (a user config can turn it on, and the environment cannot turn
+ * it off), the hold is a field of the result: of the batch item that echoes
+ * the command sent, or of `data` for a direct run. The CLI can hold reads too
+ * (`get text` is its action `gettext`). In text form, page text that is exactly
+ * a hold notice, and nothing else, reads as a hold: the read then fails rather
+ * than a real hold passing as page text. (`eval` prints its value as JSON, so
+ * a string cannot imitate the text form.)
+ */
+function heldForConfirmation(stdout: string, commands: string[][], direct: boolean): boolean {
+  if (CONFIRMATION_REQUIRED.test(stdout)) return true;
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(stdout);
+  } catch {
+    return false; // Text output, checked above.
+  }
+  const held = (result: unknown) => (result as { confirmation_required?: unknown } | null | undefined)?.confirmation_required === true;
+  if (direct) return held((parsed as { data?: unknown } | null)?.data);
+  return Array.isArray(parsed) && parsed.some((item: { command?: unknown; result?: unknown } | null, i) =>
+    JSON.stringify(item?.command) === JSON.stringify(commands[i]) && held(item?.result));
+}
 
 // Whether this process has run an agent-browser command, so it may have started
 // (or picked up) the background agent-browser daemon. See closeBrowserOnStop.
@@ -187,7 +220,9 @@ function cliFailureMessage(
  * The command and its values go to the CLI on standard input, never as
  * arguments: a process's arguments can be read by every account on the
  * machine (ps, /proc/<pid>/cmdline, Task Manager), and the values here include
- * what a person typed, passwords among them. See runAgentBrowser.
+ * what a person typed, passwords among them. See runAgentBrowser. An action
+ * the CLI's own settings hold for confirmation fails with
+ * CONFIRMATION_REQUIRED, since it has not run.
  *
  * Visibility default is HEADED — users see the browser window so they can
  * watch what the agent is doing (the trust-by-transparency choice). Hosts
@@ -248,6 +283,7 @@ function execAgentBrowserCommands(
  * command line. For one command, the CLI's output and exit status are the
  * same as running it directly. `--bail` stops at a failing command and exits
  * non-zero; with `--json` every command runs and each result is reported.
+ * The DIRECT_COMMANDS, which carry no values, run directly instead.
  */
 async function runAgentBrowser(
   commands: string[][],
@@ -257,32 +293,51 @@ async function runAgentBrowser(
   const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const command = commands.length === 1 ? commands[0][0] : 'batch';
   const closing = command === 'close';
+  const direct = !json && DIRECT_COMMANDS.has(command);
   const env = closing ? withoutLaunchSettings(buildEnv()) : buildEnv();
   ranBrowserCommand = true;
 
-  // Only fixed options go on the command line. Headless is the absence of
-  // --headed; the CLI has no --headless flag.
-  const args = ['batch', json ? '--json' : '--bail'];
-  if (!closing && resolveHeaded(options?.headed, env)) args.push('--headed');
+  // Headless is the absence of --headed; the CLI has no --headless flag. A
+  // direct run takes it after the command name, which the CLI reads first.
+  const headed = !closing && resolveHeaded(options?.headed, env) ? ['--headed'] : [];
+  const execOptions: ExecFileOptions = {
+    env,
+    // The CLI loads a project config, agent-browser.json, from its working
+    // directory, and that file can choose what it launches. The host's
+    // working directory may be any project, so the CLI runs in this
+    // connector's own folder, which has none. The user's own config in
+    // ~/.agent-browser still applies.
+    cwd: CONNECTOR_DIR,
+    timeout: timeoutMs,
+    signal: stopping.signal,
+    maxBuffer: MAX_BUFFER,
+    // GUI hosts should not open a console window for each CLI call on Windows.
+    windowsHide: true,
+  };
 
+  let result: ExecResult;
   try {
-    return await execFileWithInput(resolveBundledBinary(), args, JSON.stringify(commands), {
-      env,
-      // The CLI loads a project config, agent-browser.json, from its working
-      // directory, and that file can choose what it launches. The host's
-      // working directory may be any project, so the CLI runs in this
-      // connector's own folder, which has none. The user's own config in
-      // ~/.agent-browser still applies.
-      cwd: CONNECTOR_DIR,
-      timeout: timeoutMs,
-      signal: stopping.signal,
-      maxBuffer: MAX_BUFFER,
-      // GUI hosts should not open a console window for each CLI call on Windows.
-      windowsHide: true,
-    });
+    if (direct) {
+      const [[, ...values]] = commands;
+      const { stdout, stderr } = await execFileAsync(resolveBundledBinary(), [command, ...headed, ...values], { ...execOptions, encoding: 'utf8' });
+      result = { stdout, stderr: stderr ?? '' };
+    } else {
+      // Only fixed options go on the command line.
+      const args = ['batch', json ? '--json' : '--bail', ...headed];
+      result = await execFileWithInput(resolveBundledBinary(), args, JSON.stringify(commands), execOptions);
+    }
   } catch (error: unknown) {
     throw classifyFailure(error, command, timeoutMs);
   }
+
+  if (!json && heldForConfirmation(result.stdout, commands, direct)) {
+    throw new ConnectorError(
+      `The browser did not run ${command}: agent-browser's own settings on this computer hold it for a confirmation, which this connector cannot give`,
+      'CONFIRMATION_REQUIRED',
+      "Ask the person to do this step in the browser window, or to remove it from agent-browser's confirm-actions setting (AGENT_BROWSER_CONFIRM_ACTIONS, or confirmActions in ~/.agent-browser/config.json).",
+    );
+  }
+  return result;
 }
 
 /** execFile, with `input` written to the child's standard input. */

@@ -12,9 +12,13 @@
  * Anything else on the command line, or more than one command in a run that
  * stops at the first failure, is refused, so a test cannot pass over it.
  *
- * Runs that are not batch runs (pgrep, taskkill) reach the implementation as
- * they are. Like Node's execFile, the callback's stdout and stderr also stand
- * in for an error's own, so an implementation may pass either.
+ * Like the real CLI, a batch item carrying a global option (`--annotate`) fails
+ * the run without reaching the implementation.
+ *
+ * Runs that are not batch runs (pgrep, taskkill, and the commands the connector
+ * runs directly) reach the implementation as they are. Like Node's execFile, the
+ * callback's stdout and stderr also stand in for an error's own, so an
+ * implementation may pass either.
  */
 type Callback = (error: (Error & { stdout?: string; stderr?: string }) | null, stdout?: string, stderr?: string) => void;
 type Implementation = (file: string, args: string[], ...rest: any[]) => unknown;
@@ -51,7 +55,13 @@ export function viaStdin(implementation: Implementation): Implementation {
       stdin: {
         on: () => undefined,
         end: (input: string) => {
-          implementation(file, decodeRun(argv, input), ...options, done);
+          const run = decodeRun(argv, input);
+          if ((JSON.parse(input) as string[][]).some((command) => command.includes('--annotate'))) {
+            const stderr = '✗ Command 1: Pass global flags on the outer batch invocation, not inside a batch item.';
+            done(Object.assign(new Error('Command failed'), { code: 1, stderr }), '', stderr);
+            return;
+          }
+          implementation(file, run, ...options, done);
         },
       },
     };

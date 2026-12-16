@@ -15,6 +15,11 @@ are maintained manually as part of the PR review checklist.
 
 - `browser_click`'s description no longer tells the AI to check with the user before a click that submits, sends, deletes or pays; the person's permission settings decide that
 
+### Fixed
+
+- agent-browser no longer refuses annotated screenshots, and closing the browser again clears stored session settings agent-browser refuses to load.
+- An action that agent-browser's own confirm-actions setting holds for confirmation is reported as not done, instead of as done.
+
 ### Security
 
 - Text the connector types into web pages no longer appears on the browser tool's command line.
