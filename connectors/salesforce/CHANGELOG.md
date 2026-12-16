@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-16
+
+### Changed
+
+- Queries page through results in Salesforce's own batches instead of stopping at 200 records, and a reply too large for one message comes back in smaller batches or as a plain error.
+
 ### Changed
 
 - `salesforce_query` no longer adds or lowers a LIMIT to 200. Salesforce's own batch of up to 2,000 records bounds each response; when more are left the result carries `done: false` and `nextRecordsUrl`, and passing that back as the new `next_records_url` input returns the next batch. Only the query locator is used, so the request always goes to the connected org. Two limits Salesforce sets itself are still applied: `FIELDS(ALL)` and `FIELDS(CUSTOM)` queries get a LIMIT of at most 200, and a `GROUP BY` query with no LIMIT gets LIMIT 2000, since Salesforce cannot page grouped results.
