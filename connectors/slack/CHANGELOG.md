@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.15] - 2026-12-17
+
+### Changed
+
+- When a personal Slack app can't see a private channel or DM, thread replies now return a clear reason and nothing is posted.
+
 ### Fixed
 
 - When a personal Slack app can't see a private channel or DM, thread replies now return a clear reason and nothing is posted.
