@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.14] - 2026-12-17
+
+### Changed
+
+- Rate-limited Slack calls are answered at once instead of waited out; word-for-word sends refuse text Slack would cut
+
 ### Changed
 
 - Rate limits are answered at once instead of waited out: a Slack Web API call refused with HTTP 429 and a Retry-After, a file download or upload refused with 429, or a call to a method Slack asked to rest, answers `rate_limited` straight away, with the seconds left when Slack gives them (`next_step: 'continue_without_waiting'`), and the guidance tells the AI not to call that kind of request again, retry, poll or sleep in the same request, but to carry on or answer now with what it has and tell the person when they can ask again (or that Slack gave no time); a call to a held method, a draft's person look-up included, also says it was already refused and not sent to Slack (for a page walk, the next page). A refused call is never sent again. A search page walk, name-filtered user list or thread permalink refused part way returns the results already found, marked `incomplete` (for a permalink, saying the linked reply was not reached). A rate-limited token refresh, a connection status check and a Web API 429 with no Retry-After header keep their earlier wording.
