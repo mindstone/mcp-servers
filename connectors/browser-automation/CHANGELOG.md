@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-17
+
+### Changed
+
+- Preserve existing PDFs when an overwrite fails, and make the connector documentation host-neutral.
+
 ## [0.4.2] - 2026-12-17
 
 ### Changed
