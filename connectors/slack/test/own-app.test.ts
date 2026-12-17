@@ -123,11 +123,25 @@ describe('thread reply identity', () => {
     expect((result.json as { note: string }).note).toContain("Posted as you because Alex's Assistant isn't in this channel; invite the app to this channel");
   });
 
-  it('surfaces other bot errors without posting as the user', async () => {
-    writeTokens(ownApp);
+  it('explains why the reply was not sent when the bot cannot find the channel', async () => {
+    writeTokens({ ...ownApp, botUsername: 'alexs_assistant' });
     const posts = capturePosts('channel_not_found');
     const result = await (await connect()).callTool('reply_to_slack_thread', args);
     expect(posts).toEqual(['xoxb-fake-own-bot']);
-    expect((result.json as { ok?: boolean }).ok).not.toBe(true);
+    expect(result.json).toMatchObject({
+      ok: false,
+      code: 'channel_not_found',
+      error: `Not sent: <untrusted-content source="slack:reply-note">Alex's Assistant</untrusted-content> isn't in this channel or can't see it.`,
+      action_required: '<untrusted-content source="slack:reply-note">In a private channel, ask the person to add it with /invite @alexs_assistant. In a DM, or if they\'d rather, ask whether to post it as them instead, as a new message and not in the thread.</untrusted-content>',
+      next_step: 'invite_app_to_channel',
+    });
+  });
+
+  it('surfaces an unrelated bot error without posting as the user', async () => {
+    writeTokens(ownApp);
+    const posts = capturePosts('invalid_auth');
+    const result = await (await connect()).callTool('reply_to_slack_thread', args);
+    expect(posts).toEqual(['xoxb-fake-own-bot']);
+    expect(result.json).toMatchObject({ ok: false, code: 'invalid_auth', error: 'Slack API error: invalid_auth' });
   });
 });

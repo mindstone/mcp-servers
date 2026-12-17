@@ -1126,7 +1126,7 @@ Posted as the user — messages are editable in Slack.`,
   server.registerTool(
     'reply_to_slack_thread',
     {
-      description: `Reply to an existing message thread in Slack. A personal app replies as its bot; shared apps reply as you. If a personal app's bot is not in the channel, the reply is posted as you with a hint to invite the app.
+      description: `Reply to an existing message thread in Slack. A personal app replies as its bot; shared apps reply as you. If a personal app's bot is not in the channel, the reply is posted as you with a hint to invite the app. If the app can't see a private channel or DM, nothing is posted and the reason is returned.
 
 PREVIEW FIRST: If the person, or instructions you are following, ask to see, preview or approve the reply before it is sent, do not call this tool; show it as an editable draft instead, and post only when they send it.
 
@@ -1191,6 +1191,17 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
         markDispatched();
         result = await client.chat.postMessage(post);
       } catch (error) {
+        if (ownApp && expectedUserId === undefined && (error as { data?: { error?: string } })?.data?.error === 'channel_not_found') {
+          const hint = app.botUsername
+            ? `In a private channel, ask the person to add it with /invite @${app.botUsername}. In a DM, or if they'd rather, ask whether to post it as them instead, as a new message and not in the thread.`
+            : `In a private channel, ask the person to invite the app. In a DM, or if they'd rather, ask whether to post it as them instead, as a new message and not in the thread.`;
+          return errorJson({
+            code: 'channel_not_found',
+            error: `Not sent: ${wrapUntrusted(appName, 'slack:reply-note')} isn't in this channel or can't see it.`,
+            action_required: wrapUntrusted(hint, 'slack:reply-note') ?? hint,
+            next_step: 'invite_app_to_channel',
+          });
+        }
         if (expectedUserId !== undefined || !ownApp || (error as { data?: { error?: string } })?.data?.error !== 'not_in_channel') throw error;
         const userClient = await getSlackUserClient();
         if (!userClient) {
