@@ -35,6 +35,7 @@ async function setup(options: {
   postError?: string;
   postedUser?: string;
   losePostResponse?: boolean;
+  postWarning?: Record<string, unknown>;
 } = {}) {
   cfg = createSlackConfigDir({ tokens: { botToken: 'xoxb-fake-bot' } });
   writeFileSync(join(cfg.configPath, 'workspaces/T123.json'), JSON.stringify({
@@ -60,7 +61,7 @@ async function setup(options: {
       if (options.losePostResponse) return HttpResponse.error();
       const error = auth === BOT_AUTH ? 'not_in_channel' : options.postError;
       if (error) return HttpResponse.json({ ok: false, error });
-      return HttpResponse.json({ ok: true, channel, ts: TS, message: {
+      return HttpResponse.json({ ok: true, channel, ts: TS, ...options.postWarning, message: {
         text, user: options.postedUser ?? USER, ts: TS, ...(thread && { thread_ts: thread }),
       } });
     }),
@@ -156,6 +157,27 @@ describe.each(tools)('$name literal delivery', ({ name, target }) => {
     expect(result.json).toMatchObject({ ok: false, code: 'delivery_unconfirmed' });
     expect(result.json).not.toHaveProperty('status', 'not_executed');
     expect(posts.map(post => post.auth)).toEqual([USER_AUTH]);
+  });
+
+  it.each([
+    { warning: 'message_truncated' },
+    { warning: 'missing_charset,message_truncated' },
+    { response_metadata: { warnings: ['message_truncated'] } },
+  ])('leaves a post Slack reports as cut unconfirmed %j', async (postWarning) => {
+    const { client, posts } = await setup({ postWarning });
+    const result = await client.callTool(name, { ...target, text: LITERAL, expected_user_id: USER });
+    expect(result.json).toMatchObject({ ok: false, code: 'delivery_unconfirmed' });
+    expect(result.json).not.toHaveProperty('status', 'not_executed');
+    expect(posts.map(post => post.auth)).toEqual([USER_AUTH]);
+  });
+
+  it('refuses a literal message longer than Slack would keep, before sending it', async () => {
+    const { client, posts, authChecks } = await setup();
+    const result = await client.callTool(name, { ...target, text: 'é'.repeat(40_001), expected_user_id: USER });
+    expect(result.json).toMatchObject({ ok: false, status: 'not_executed', code: 'text_too_long' });
+    expect({ posts, authChecks }).toEqual({ posts: [], authChecks: [] });
+    const atLimit = await client.callTool(name, { ...target, text: '😀'.repeat(40_000), expected_user_id: USER });
+    expect(atLimit.json).toMatchObject({ ok: true });
   });
 
   it('refuses mention markup when the connector cannot verify its own bot', async () => {

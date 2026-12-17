@@ -105,7 +105,14 @@ function literalSendError(code: string, error: string): string {
   });
 }
 
+// Slack cuts a message longer than this many characters and still answers ok,
+// so a longer literal message could never be delivered as approved.
+const SLACK_MAX_MESSAGE_CHARS = 40_000;
+
 async function checkLiteralSend(client: WebClient, text: string, expectedUserId: string): Promise<string | undefined> {
+  if ([...text].length > SLACK_MAX_MESSAGE_CHARS) {
+    return literalSendError('text_too_long', `The message is longer than Slack's ${SLACK_MAX_MESSAGE_CHARS.toLocaleString('en-US')}-character limit, so Slack would cut it.`);
+  }
   const userId = await resolveAuthedUserId(client);
   if (!userId) return literalSendError('sender_unverified', 'Could not verify the posting Slack user.');
   if (userId !== expectedUserId) {
@@ -127,7 +134,19 @@ const literalPostReceipt = z.object({
   message: z.object({ user: SLACK_USER_ID, bot_id: z.undefined(), thread_ts: z.string().optional() }),
 });
 
+const TRUNCATED = 'message_truncated';
+
+/** Slack reports a cut message as a warning on an ok answer, in `warning` or `response_metadata.warnings`. */
+function reportsTruncation(result: unknown): boolean {
+  const answer = result as { warning?: unknown; response_metadata?: { warnings?: unknown } } | undefined;
+  const warning = answer?.warning;
+  const warnings = answer?.response_metadata?.warnings;
+  return (typeof warning === 'string' && warning.split(',').includes(TRUNCATED))
+    || (Array.isArray(warnings) && warnings.includes(TRUNCATED));
+}
+
 function confirmsLiteralPost(result: unknown, channel: string, userId: string, threadTs?: string): boolean {
+  if (reportsTruncation(result)) return false;
   const receipt = literalPostReceipt.safeParse(result).data;
   return receipt?.channel === channel && receipt.message.user === userId && receipt.message.thread_ts === threadTs;
 }
