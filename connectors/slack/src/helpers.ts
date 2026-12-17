@@ -8,7 +8,6 @@ import type { WebClient } from '@slack/web-api';
 import { z } from 'zod';
 import { getSlackReaderClient, getSlackUserClient, getTokenProvider, runSlackRead } from './client.js';
 import { ConnectorError, type DmRecipient } from './types.js';
-import { withoutRateLimitWait } from './rateLimitHold.js';
 import {
   AUTH_REQUIRED_CODES,
   errorJson,
@@ -17,6 +16,7 @@ import {
   isTokenExpiredError,
   rateLimitRetryAfterSeconds,
   rateLimitResolution,
+  isHeldRefusal,
   sanitizeErrorMessage,
 } from './utils.js';
 import { wrapUntrusted } from './untrusted-content.js';
@@ -175,8 +175,9 @@ function userNamesNote(failure: { error: unknown } | undefined): UserNamesNote {
     const retryAfter = rateLimitRetryAfterSeconds(failure.error);
     return {
       user_names_note:
-        'Some user names could not be looked up because Slack was rate-limiting requests; those users are shown by ID only.' +
-        (retryAfter ? ` Names should resolve again after about ${retryAfter} seconds.` : ''),
+        'Some user names could not be looked up because Slack was rate-limiting requests; those users are shown by ID only. ' +
+        'Do not look the names up again, retry, poll or sleep for them in this request: carry on with what you have.' +
+        (retryAfter ? ` Slack refused name look-ups for about ${retryAfter} more seconds.` : ''),
       ...(retryAfter ? { user_names_retry_after_seconds: retryAfter } : {}),
     };
   }
@@ -217,7 +218,7 @@ export async function resolveUserIdsToCache(userIds: string[]): Promise<UserName
     try {
       // Names are a best-effort extra: a rate limit ends the look-ups at
       // once rather than holding up the messages already fetched.
-      const resolved = await withoutRateLimitWait(() => runSlackRead(async (client) => {
+      const resolved = await runSlackRead(async (client) => {
         const users = new Map<string, CachedUser>();
         let upstreamFailure: { error: unknown } | undefined;
         const CONCURRENCY = 5;
@@ -250,7 +251,7 @@ export async function resolveUserIdsToCache(userIds: string[]): Promise<UserName
           }
         }
         return { users, upstreamFailure };
-      }));
+      });
       for (const [id, user] of resolved?.users ?? []) userCache.set(id, user);
       return userNamesNote(resolved?.upstreamFailure);
     } catch (error) {
@@ -377,7 +378,7 @@ export async function resolveChannelId(channelInput: string): Promise<string> {
       throw new ConnectorError(
         `Rate limited while searching for channel.`,
         'rate_limited',
-        `${rateLimitResolution(retryAfter)} A channel ID (e.g. C1234567890) needs no lookup.`,
+        `${rateLimitResolution(retryAfter, isHeldRefusal(error))} A channel ID (e.g. C1234567890) needs no lookup.`,
         retryAfter ? { retry_after_seconds: retryAfter } : undefined,
       );
     }

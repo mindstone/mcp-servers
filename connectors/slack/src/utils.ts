@@ -6,7 +6,6 @@ import {
   REQUEST_TIMEOUT_MS,
   TOKEN_EXPIRED_REFRESH_DISABLED,
 } from './types.js';
-import { runWithToolCallSignal } from './rateLimitHold.js';
 
 /**
  * Error codes that should be routed to the structured `auth_required`
@@ -111,8 +110,7 @@ export function withErrorHandling<T>(
 ): ToolHandler<T> {
   return async (args, extra) => {
     try {
-      const signal = (extra as { signal?: AbortSignal } | undefined)?.signal;
-      const result = await runWithToolCallSignal(signal, () => fn(args, extra));
+      const result = await fn(args, extra);
       return { content: [{ type: 'text', text: result }] };
     } catch (error) {
       const tokenRole = (error && typeof error === 'object' ? errorTokenRoles.get(error) : undefined)
@@ -428,8 +426,8 @@ function extractSlackErrorCode(error: unknown): SlackErrorInfo | null {
     const retryAfter = rateLimitRetryAfterSeconds(error);
     return {
       code: 'rate_limited',
-      resolution: rateLimitResolution(retryAfter),
-      next_step: 'retry_after_delay',
+      resolution: rateLimitResolution(retryAfter, isHeldRefusal(error)),
+      next_step: RATE_LIMITED_NEXT_STEP,
       retry_after_seconds: retryAfter,
     };
   }
@@ -521,15 +519,98 @@ function isHoldableDelay(value: unknown): value is number {
 }
 
 /**
- * What a `rate_limited` answer tells the AI. With Slack's Retry-After the
- * connector holds the method, so calling again at once is right; a shell
- * sleep would only add a model round. Without one there is no hold to lean on.
+ * `next_step` of every `rate_limited` answer. The AI reads it literally, so it
+ * says to carry on rather than to wait.
  */
-export function rateLimitResolution(retryAfterSeconds: number | undefined): string {
-  if (retryAfterSeconds === undefined) return 'Slack rate-limited the request. Wait a moment and retry.';
-  return `Slack is rate-limiting this kind of request and asked for ${retryAfterSeconds} seconds. ` +
-    'You can call again straight away: the connector holds the call until Slack allows it, so do not pause or sleep first. ' +
-    'Fewer Slack calls in parallel helps.';
+export const RATE_LIMITED_NEXT_STEP = 'continue_without_waiting';
+
+/**
+ * When the person can ask again, in words. Rounded up to whole minutes so the
+ * number does not count down from one refusal to the next (a countdown reads
+ * as an invitation to poll).
+ */
+function askAgainIn(retryAfterSeconds: number): string {
+  const minutes = Math.max(1, Math.ceil(retryAfterSeconds / 60));
+  return minutes === 1 ? 'in about a minute' : `in about ${minutes} minutes`;
+}
+
+/**
+ * What a `rate_limited` answer tells the AI. The connector never waits on a
+ * rate limit, and Slack usually asks for 30-60 seconds, which is longer than
+ * the person should wait, so the AI is told to answer now rather than poll or
+ * sleep. When Slack gave no time (a file transfer 429 without Retry-After, or
+ * a Retry-After of 0), the words say so instead of guessing one. `held` is a
+ * call refused by the connector's own hold, without a Slack request: Slack
+ * refused that kind of request a moment ago, so the AI has already been told
+ * once and gets the firmer words. `unsent` names what the hold kept from Slack
+ * (a page walk's next page, where earlier pages did reach Slack).
+ */
+export function rateLimitResolution(
+  retryAfterSeconds: number | undefined,
+  held = false,
+  unsent = 'This call',
+): string {
+  const seconds = retryAfterSeconds === undefined ? '' : ` for about ${retryAfterSeconds} more seconds`;
+  const refused = held
+    ? `Slack already refused this kind of request a moment ago. ${unsent} was not sent to Slack, and every call of this kind is refused the same way${seconds}. `
+    : `Slack has refused this kind of request${seconds}. `;
+  const why = retryAfterSeconds === undefined
+    ? 'Slack did not say for how long, so do not call this kind of request again, retry, poll or sleep in this request. '
+    : 'That is longer than the person should wait, so do not call this kind of request again, retry, poll or sleep in this request. ';
+  const when = retryAfterSeconds === undefined
+    ? 'it can be asked again later; Slack gave no time.'
+    : `it can be asked again ${askAgainIn(retryAfterSeconds)}.`;
+  return refused + why +
+    `Carry on with the rest of the request, or answer now with what you have: say what was left out, and tell the person ${when}`;
+}
+
+/** True for a rate-limit error the connector made itself for a held method (no Slack request). */
+export function isHeldRefusal(error: unknown): boolean {
+  return !!error && typeof error === 'object' && (error as { heldByConnector?: unknown }).heldByConnector === true;
+}
+
+/**
+ * A `rate_limited` error answer built by a tool itself: raw file transfers, or a
+ * caught Slack error (pass `held` from `isHeldRefusal` so a held call keeps its words).
+ */
+export function rateLimitedErrorJson(
+  error: string,
+  retryAfterSeconds: number | undefined,
+  extra: Record<string, unknown> = {},
+  held = false,
+): string {
+  const resolution = rateLimitResolution(retryAfterSeconds, held);
+  return errorJson({
+    error,
+    code: 'rate_limited',
+    resolution,
+    action_required: resolution,
+    next_step: RATE_LIMITED_NEXT_STEP,
+    ...(retryAfterSeconds ? { retry_after_seconds: retryAfterSeconds } : {}),
+    ...extra,
+  });
+}
+
+/**
+ * Fields a page walk adds to its `ok: true` answer when Slack refused a later
+ * page for rate limit, so the pages already fetched are returned, marked
+ * incomplete. Undefined when `error` is not a rate limit: the caller rethrows.
+ * Use only after at least one page, so a refusal is never an empty "no results".
+ */
+export function rateLimitedPartial(error: unknown): {
+  incomplete: true;
+  incomplete_reason: 'rate_limited';
+  incomplete_note: string;
+  retry_after_seconds?: number;
+} | undefined {
+  if (!isRateLimitError(error)) return undefined;
+  const retryAfter = rateLimitRetryAfterSeconds(error);
+  return {
+    incomplete: true,
+    incomplete_reason: 'rate_limited',
+    incomplete_note: `These are only the results found before a Slack rate limit stopped the request part way. ${rateLimitResolution(retryAfter, isHeldRefusal(error), 'The next page')}`,
+    ...(retryAfter ? { retry_after_seconds: retryAfter } : {}),
+  };
 }
 
 /**

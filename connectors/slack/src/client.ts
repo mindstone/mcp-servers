@@ -14,7 +14,7 @@ import * as path from 'node:path';
 import { ConnectorError, REQUEST_TIMEOUT_MS, SLACK_RETRY_CONFIG, type SlackWorkspace } from './types.js';
 import { SlackTokenProvider } from './tokenProvider.js';
 import { readRegularFileNoFollow, UnsafeTokenFileError } from './safeTokenFileRead.js';
-import { holdMethod, isReadMethod, mayWaitForRateLimit, waitForMethod } from './rateLimitHold.js';
+import { holdMethod, refuseIfHeld } from './rateLimitHold.js';
 import {
   AUTH_REQUIRED_CODES,
   isMissingScopeError,
@@ -145,8 +145,8 @@ const testFetchAdapter: ((config: any) => Promise<any>) | undefined =
  *
  * `rejectRateLimitedCalls` makes an HTTP 429 fail at once with Slack's
  * retry-after seconds instead of the library pausing every method and
- * retrying up to `retryConfig` times; `RateLimitAwareWebClient` then waits
- * out that one method, once. `retryConfig` is the explicit capped policy in
+ * retrying up to `retryConfig` times; `RateLimitAwareWebClient` then holds
+ * that one method and answers at once. `retryConfig` is the explicit capped policy in
  * `SLACK_RETRY_CONFIG`.
  */
 const baseClientOpts: WebClientOptions = {
@@ -161,26 +161,17 @@ const clientOpts: WebClientOptions = testFetchAdapter
   : baseClientOpts;
 
 /**
- * A WebClient that follows Slack's advice on HTTP 429: it holds the method for
- * the Retry-After seconds and, for a method that only reads, waits that out
- * and sends the call once more. A refused write reaches the tool as
- * `rate_limited` at once (see `isReadMethod`). Every new call to a held method
- * waits for the hold first, so calls made in parallel do not keep using a
- * method Slack asked us to rest; retries already inside the library's own
- * backoff are not held. A second refusal reaches the tool as `rate_limited`,
- * and the method stays held. Best-effort calls (`withoutRateLimitWait`)
- * neither wait nor retry. Every Slack Web API method goes through `apiCall`,
- * including pagination.
+ * A WebClient that follows Slack's advice on HTTP 429 without waiting: it
+ * holds the method for the Retry-After seconds and passes the refusal on at
+ * once. A call to a held method is refused without a Slack request, so calls
+ * made in parallel do not keep using a method Slack asked us to rest. A
+ * refused call, read or write, is never sent again by the connector; retries
+ * inside the library's own backoff (network and server errors) are not held.
+ * Every Slack Web API method goes through `apiCall`, including pagination.
  */
 class RateLimitAwareWebClient extends WebClient {
   override async apiCall(method: string, options?: Record<string, unknown>) {
-    await waitForMethod(method);
-    try {
-      return await super.apiCall(method, options);
-    } catch (error) {
-      if (!holdAfterRateLimit(method, error) || !isReadMethod(method) || !mayWaitForRateLimit()) throw error;
-    }
-    await waitForMethod(method);
+    refuseIfHeld(method);
     try {
       return await super.apiCall(method, options);
     } catch (error) {
@@ -190,12 +181,10 @@ class RateLimitAwareWebClient extends WebClient {
   }
 }
 
-/** Holds `method` when `error` is a rate limit carrying Slack's Retry-After; says whether it did. */
-function holdAfterRateLimit(method: string, error: unknown): boolean {
+/** Holds `method` when `error` is a rate limit carrying Slack's Retry-After. */
+function holdAfterRateLimit(method: string, error: unknown): void {
   const retryAfter = isRateLimitError(error) ? rateLimitRetryAfterSeconds(error) : undefined;
-  if (retryAfter === undefined) return false;
-  holdMethod(method, retryAfter);
-  return true;
+  if (retryAfter !== undefined) holdMethod(method, retryAfter);
 }
 
 let _botClient: WebClient | null = null;

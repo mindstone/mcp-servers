@@ -1,7 +1,7 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { ConnectorError } from '../types.js';
-import { errorJson, sanitizeErrorMessage, withErrorHandling } from '../utils.js';
+import { errorJson, rateLimitedPartial, sanitizeErrorMessage, withErrorHandling } from '../utils.js';
 import { getSlackUserClient, runSlackRead } from '../client.js';
 import { resolveUserId, SLACK_USER_PROFILE_SOURCE } from '../helpers.js';
 import { wrapUntrusted } from '../untrusted-content.js';
@@ -58,8 +58,17 @@ matches. For exact email match, prefer lookup_user_by_email.`,
           const allMatches: UserEntry[] = [];
           let pagesSearched = 0;
           let usersCursor: string | undefined;
+          let partial: ReturnType<typeof rateLimitedPartial>;
           do {
-            const page = await client.users.list({ limit: 200, cursor: usersCursor });
+            let page;
+            try {
+              page = await client.users.list({ limit: 200, cursor: usersCursor });
+            } catch (error) {
+              // Refused after the first page: return the matches found so far.
+              partial = pagesSearched > 0 ? rateLimitedPartial(error) : undefined;
+              if (!partial) throw error;
+              break;
+            }
             pagesSearched++;
             const members = page.members?.filter((u) => !u.is_bot && !u.deleted) || [];
             const filtered = members.filter(
@@ -90,7 +99,8 @@ matches. For exact email match, prefer lookup_user_by_email.`,
             ok: true,
             users: allMatches,
             pagesSearched,
-            ...(allMatches.length === 0
+            ...partial,
+            ...(allMatches.length === 0 && !partial
               ? {
                   hint: `No users matching "${args.name}" found after searching ${pagesSearched} pages. Try lookup_user_by_email for exact match.`,
                 }

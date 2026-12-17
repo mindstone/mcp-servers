@@ -8,6 +8,7 @@ import {
   errorJson,
   parseRetryAfterHeader,
   parseSlackFileId,
+  rateLimitedErrorJson,
   withErrorHandling,
 } from '../utils.js';
 import { getSlackClient, getSlackUserClient } from '../client.js';
@@ -149,17 +150,11 @@ default (max 50MB via max_size_mb). Don't pass message permalinks or thread_ts.`
         token,
       );
       if (downloadResponse.status === 429) {
-        const retryAfter = parseRetryAfterHeader(downloadResponse.headers.get('retry-after'));
-        const resolution = `Slack rate-limited the request. Wait ${retryAfter ? `${retryAfter} seconds` : 'a moment'} and retry.`;
-        return errorJson({
-          error: 'Download failed: Slack rate-limited the request (HTTP 429)',
-          code: 'rate_limited',
-          resolution,
-          action_required: resolution,
-          next_step: 'retry_after_delay',
-          ...(retryAfter ? { retry_after_seconds: retryAfter } : {}),
-          file_id: fileId,
-        });
+        return rateLimitedErrorJson(
+          'Download failed: Slack rate-limited the request (HTTP 429)',
+          parseRetryAfterHeader(downloadResponse.headers.get('retry-after')),
+          { file_id: fileId },
+        );
       }
       if (!downloadResponse.ok) {
         return errorJson({
@@ -346,6 +341,13 @@ ${DM_SAFETY_GUIDANCE}`,
       // pre-signed. Redirects are followed manually with each hop
       // re-validated (never auto-follow; invariant #7).
       const uploadResponse = await postSlackFileToUploadUrl(uploadUrl, buffer);
+      if (uploadResponse.status === 429) {
+        return rateLimitedErrorJson(
+          'Upload failed: Slack rate-limited the request (HTTP 429). The file was not shared.',
+          parseRetryAfterHeader(uploadResponse.headers.get('retry-after')),
+          { file_id: fileId },
+        );
+      }
       if (!uploadResponse.ok) {
         return errorJson({
           error: `Upload failed: Slack returned HTTP ${uploadResponse.status}`,

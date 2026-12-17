@@ -102,7 +102,7 @@ export const DEFAULT_NEXT_STEP_BY_CODE: Record<string, string> = {
   REFRESH_NO_CLIENT_CREDENTIALS: 'authenticate_slack_workspace',
   NOT_CONNECTED: 'authenticate_slack_workspace',
   MISSING_SCOPE: 'authenticate_slack_workspace',
-  rate_limited: 'retry_after_delay',
+  rate_limited: 'continue_without_waiting',
   CHANNEL_LOOKUP_FAILED: 'list_slack_channels',
   CHANNEL_NOT_FOUND: 'list_slack_channels',
   USER_NOT_FOUND: 'lookup_user_by_email',

@@ -4,7 +4,18 @@ import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import type { WebClient } from '@slack/web-api';
 import { z } from 'zod';
-import { errorJson, parseSlackPermalink, sanitizeErrorMessage, slackTsToDatetime, withErrorHandling } from '../utils.js';
+import {
+  errorJson,
+  isRateLimitError,
+  parseSlackPermalink,
+  rateLimitedErrorJson,
+  isHeldRefusal,
+  rateLimitedPartial,
+  rateLimitRetryAfterSeconds,
+  sanitizeErrorMessage,
+  slackTsToDatetime,
+  withErrorHandling,
+} from '../utils.js';
 import type { DmRecipient } from '../types.js';
 import { getSlackClient, getSlackReaderClient, getSlackUserClient, getSlackAppIdentity } from '../client.js';
 import {
@@ -25,7 +36,6 @@ import {
 } from '../helpers.js';
 import { notConnectedJson } from './auth.js';
 import { wrapUntrusted } from '../untrusted-content.js';
-import { runWithToolCallSignal } from '../rateLimitHold.js';
 
 const RESPONSE_FORMAT_ENUM = z.enum(['concise', 'detailed']).optional();
 
@@ -252,6 +262,8 @@ interface MessageSearchResult {
   /** Slack error code that forced the legacy fallback, when observed. */
   fallbackReason?: string;
   pageWalkTruncated?: boolean;
+  /** Set when Slack refused a later page for rate limit: `matches` holds every page fetched before it. */
+  partial?: NonNullable<ReturnType<typeof rateLimitedPartial>>;
 }
 
 interface RtsSearchMessage {
@@ -276,25 +288,37 @@ async function searchViaRealTimeSearch(
   let cursor: string | undefined;
   let page = 0;
   let data: RtsSearchResponse = {};
+  const fetched: RtsSearchMessage[] = [];
+  let partial: MessageSearchResult['partial'];
   do {
-    page += 1;
     // `assistant.search.context` has no typed WebClient method in this SDK
     // version; apiCall posts to the same /api/<method> endpoint.
-    data = (await userClient.apiCall('assistant.search.context', {
-      query: opts.query,
-      limit,
-      sort: opts.sort,
-      ...(opts.sort_dir ? { sort_dir: opts.sort_dir } : {}),
-      // Ask for every conversation type so results match the legacy "search
-      // everywhere the user can see" semantics. A token missing one of the
-      // granular scopes gets missing_scope → loud legacy fallback.
-      channel_types: 'public_channel,private_channel,mpim,im',
-      ...(cursor ? { cursor } : {}),
-    })) as unknown as RtsSearchResponse;
+    try {
+      data = (await userClient.apiCall('assistant.search.context', {
+        query: opts.query,
+        limit,
+        sort: opts.sort,
+        ...(opts.sort_dir ? { sort_dir: opts.sort_dir } : {}),
+        // Ask for every conversation type so results match the legacy "search
+        // everywhere the user can see" semantics. A token missing one of the
+        // granular scopes gets missing_scope → loud legacy fallback.
+        channel_types: 'public_channel,private_channel,mpim,im',
+        ...(cursor ? { cursor } : {}),
+      })) as unknown as RtsSearchResponse;
+    } catch (error) {
+      // Refused on the first page: nothing found yet, so it stays an error.
+      partial = page > 0 ? rateLimitedPartial(error) : undefined;
+      if (!partial) throw error;
+      break;
+    }
+    page += 1;
+    fetched.push(...(data.results?.messages ?? []));
     const nextCursor = data.response_metadata?.next_cursor;
     cursor = nextCursor ? nextCursor : undefined;
   } while (page < opts.page && cursor && page < MAX_RTS_PAGE_WALKS);
-  const rawMessages = data.results?.messages ?? [];
+  // A walk Slack refused part way returns every match it fetched; otherwise
+  // only the page reached, as before.
+  const rawMessages = partial ? fetched : data.results?.messages ?? [];
   return {
     matches: rawMessages.map((m) => ({
       ts: m.message_ts,
@@ -303,13 +327,26 @@ async function searchViaRealTimeSearch(
       text: m.content,
       permalink: m.permalink,
     })),
-    // RTS returns no total hit count; the number of matches on the final
-    // fetched page is the only honest figure available.
+    // RTS returns no total hit count; the number of matches returned is the
+    // only honest figure available.
     total: rawMessages.length,
     page,
-    pageCount: cursor ? page + 1 : page,
-    hasMore: Boolean(cursor),
+    // While search is held there is no next page to offer.
+    pageCount: cursor && !partial ? page + 1 : page,
+    hasMore: Boolean(cursor) && !partial,
     ...(page < opts.page ? { pageWalkTruncated: true } : {}),
+    ...(partial ? { partial } : {}),
+  };
+}
+
+/** Fields both search tools add when a Real-Time Search page walk stopped short of the page asked for. */
+function pageWalkFields(result: MessageSearchResult, requestedPage: number | undefined): Record<string, unknown> {
+  if (!result.pageWalkTruncated) return {};
+  return {
+    page_walk_truncated: true,
+    page_walk_note: result.partial
+      ? `Slack stopped the page walk after page ${result.page} of the requested page ${requestedPage}; showing every result from pages 1 to ${result.page}.`
+      : `Real-Time Search is cursor-paginated; deep page walks are capped. Showing page ${result.page} of the requested page ${requestedPage}.`,
   };
 }
 
@@ -506,12 +543,8 @@ left out when to_me, after or before is set.`,
         ...(result.hasMore
           ? { hint: 'More results available. Use page parameter to fetch next page.' }
           : {}),
-        ...(result.pageWalkTruncated
-          ? {
-              page_walk_truncated: true,
-              page_walk_note: `Real-Time Search is cursor-paginated; deep page walks are capped. Showing page ${result.page} of the requested page ${args.page}.`,
-            }
-          : {}),
+        ...pageWalkFields(result, args.page),
+        ...result.partial,
       });
     }),
   );
@@ -591,13 +624,10 @@ Additional filters: in:#channel, from:@username, before:/after:DATE, has:link, h
         ...(result.hasMore
           ? { hint: 'More results available. Use page parameter to fetch next page.' }
           : {}),
-        ...(result.pageWalkTruncated
-          ? {
-              page_walk_truncated: true,
-              page_walk_note: `Real-Time Search is cursor-paginated; deep page walks are capped. Showing page ${result.page} of the requested page ${args.page}.`,
-            }
-          : {}),
-        ...(result.total === 0
+        ...pageWalkFields(result, args.page),
+        ...result.partial,
+        // An incomplete walk has not looked everywhere, so it cannot say there are none.
+        ...(result.total === 0 && !result.partial
           ? { note: 'No saved messages found. Save messages in Slack using "Save for later".' }
           : {}),
       });
@@ -665,13 +695,23 @@ Prefers user token (broader read access to public channels).`,
           files?: Array<{ id?: string; name?: string; mimetype?: string; size?: number }>;
         }> = [];
         let found: (typeof threadContext)[number] | undefined;
+        let partial: ReturnType<typeof rateLimitedPartial>;
         do {
-          const result = await reader.conversations.replies({
-            channel: parsed.channelId,
-            ts: parsed.threadTs,
-            limit: 100,
-            cursor,
-          });
+          let result;
+          try {
+            result = await reader.conversations.replies({
+              channel: parsed.channelId,
+              ts: parsed.threadTs,
+              limit: 100,
+              cursor,
+            });
+          } catch (error) {
+            // Refused after the first page: return the thread read so far. With
+            // include_thread=false nothing read so far is returned, so it stays an error.
+            partial = pagesSearched > 0 && includeThread ? rateLimitedPartial(error) : undefined;
+            if (!partial) throw error;
+            break;
+          }
           const pageMessages = (result.messages || []).map((m) => ({
             ts_slack: m.ts,
             ts_iso: m.ts ? slackTsToDatetime(m.ts) : undefined,
@@ -687,6 +727,26 @@ Prefers user token (broader read access to public channels).`,
           cursor = result.response_metadata?.next_cursor || undefined;
           pagesSearched += 1;
         } while (cursor && pagesSearched < MAX_PAGES);
+
+        if (partial) {
+          // The walk only stops early before the linked reply is found.
+          const userNames = await resolveUserIdsToCache(extractUserIdsFromMessages(threadContext));
+          return JSON.stringify({
+            ok: true,
+            ...userNames,
+            url: args.url,
+            channel: parsed.channelId,
+            is_thread_reply: true,
+            thread_ts_slack: parsed.threadTs,
+            thread_ts_iso: slackTsToDatetime(parsed.threadTs),
+            requested_ts: parsed.messageTs,
+            message: null,
+            linked_message_found: false,
+            thread_context: threadContext.map((m) => enrichMessageWithUserInfo(m)),
+            ...partial,
+            incomplete_note: `The linked reply was not reached: thread_context holds only the earlier replies. ${partial.incomplete_note}`,
+          });
+        }
 
         if (!found) {
           return errorJson({
@@ -855,8 +915,7 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
         openWorldHint: true,
       },
     },
-    // Under the call context, so a cancelled draft stops waiting on a held lookup.
-    async (args, extra): Promise<CallToolResult> => runWithToolCallSignal(extra.signal, async () => {
+    async (args): Promise<CallToolResult> => {
         const target = typeof args.target === 'string' ? args.target.trim() : '';
         const text = typeof args.text === 'string' ? args.text : '';
         if (target.length === 0 || text.trim().length === 0) {
@@ -891,6 +950,16 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
             if (!resolution.ok) return refused(resolution.refusal);
             people = resolution.people ?? (resolution.person ? [resolution.person] : undefined);
           } catch (err) {
+            if (isRateLimitError(err)) {
+              return refused(
+                rateLimitedErrorJson(
+                  'Could not check who this message is for: Slack is rate-limiting look-ups. No draft was opened.',
+                  rateLimitRetryAfterSeconds(err),
+                  {},
+                  isHeldRefusal(err),
+                ),
+              );
+            }
             const message = err instanceof Error ? err.message : String(err);
             return refused(
               errorJson({
@@ -947,7 +1016,7 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
           },
           structuredContent,
         };
-    }),
+    },
   );
 
   // ---------------------------------------------------------------------
