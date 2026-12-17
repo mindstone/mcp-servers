@@ -161,9 +161,11 @@ When connected to a host that authorizes file writes, its path permission decisi
       const writes = fileWriteContext(server.server.getClientCapabilities(), extra);
       // The CLI writes into a private staging dir. Install then re-verifies
       // the destination directory's canonical identity (pinned before the
-      // CLI ran) and writes with exclusive-create, so a post-validation swap
-      // of an intermediate directory or the leaf is refused rather than
-      // followed outside the workspace.
+      // CLI ran), so a post-validation swap of an intermediate directory is
+      // refused rather than followed. A new file is written with
+      // exclusive-create, so a planted leaf is refused; an overwrite goes to
+      // a temp file renamed over the leaf, so the existing file survives a
+      // failed write.
       const target = createPdfStagingTarget(args.file_path, args.overwrite, writes);
       try {
         await execAgentBrowser(['pdf', target.stagingPath]);

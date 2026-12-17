@@ -3,6 +3,7 @@ import { centralReadPath, type FileReadContext } from './file-read-context.js';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
 import * as os from 'node:os';
+import { randomBytes } from 'node:crypto';
 import { ConnectorError } from './types.js';
 import { wrapUntrusted } from './untrusted-content.js';
 
@@ -352,6 +353,12 @@ export interface PdfStagingTarget {
    * the workspace.
    */
   canonicalParentDir: string;
+  /**
+   * Device and inode of that parent, pinned with it. A different directory
+   * put at the same path (the approved one renamed away, a new one made in
+   * its place) has the same canonical path but not this identity.
+   */
+  canonicalParentId: FileId;
   /** Private staging path the CLI should write to. */
   stagingPath: string;
   /** Remove with discardStagingDir once installed (or on failure). */
@@ -404,13 +411,48 @@ export function createPdfStagingTarget(filePath: string, overwrite: boolean, con
     );
   }
 
+  const canonicalParentId = fileIdOf(fs.statSync(canonicalParentDir));
   const stagingDir = createStagingDir('browser-pdf-');
   return {
     destPath: resolved.path,
     canonicalParentDir,
+    canonicalParentId,
     stagingPath: path.join(stagingDir, sanitiseBasename(resolved.path, 'page.pdf')),
     stagingDir,
   };
+}
+
+/** The filesystem calls installStagedFile makes; injectable for failure tests only. */
+export type InstallFs = Pick<typeof fs, 'copyFileSync' | 'openSync' | 'writeSync' | 'fsyncSync' | 'renameSync'>;
+
+/** A filesystem entry's identity: the same path can name a different entry later. */
+export interface FileId {
+  dev: number;
+  ino: number;
+}
+
+export function fileIdOf(stats: fs.Stats): FileId {
+  return { dev: stats.dev, ino: stats.ino };
+}
+
+function sameFileId(stats: fs.Stats, id: FileId): boolean {
+  return stats.dev === id.dev && stats.ino === id.ino;
+}
+
+function destinationIsDirectoryError(destPath: string): ConnectorError {
+  return new ConnectorError(
+    `Destination is a directory, not a file: ${untrustedPath(destPath)}`,
+    'DESTINATION_IS_DIRECTORY',
+    'Choose a file_path that does not collide with an existing directory.',
+  );
+}
+
+function isDirectory(p: string): boolean {
+  try {
+    return fs.lstatSync(p).isDirectory();
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -418,23 +460,27 @@ export function createPdfStagingTarget(filePath: string, overwrite: boolean, con
  *
  * Two defences, one per path component class:
  *   - Leaf: the install never writes through a pre-existing filesystem
- *     entry. Exclusive-create (COPYFILE_EXCL) fails with EEXIST on anything
- *     already at the destination — including a planted symlink. With
- *     `overwrite`, the old entry is removed first and the same
- *     exclusive-create follows, so a leaf swap planted in between surfaces
- *     as an EEXIST refusal instead of a write through an attacker-chosen
- *     path.
+ *     entry. Without `overwrite`, exclusive-create (COPYFILE_EXCL) fails with
+ *     EEXIST on anything already at the destination — including a planted
+ *     symlink. With `overwrite`, the PDF is first written to a fresh
+ *     exclusive-create temp file beside the destination, then renamed over
+ *     it. rename replaces the destination entry itself (a symlink there is
+ *     replaced, never followed) and is atomic on one filesystem, so the
+ *     existing file stays intact until the new one is complete: a failed
+ *     write (disk full, permissions) or a refused rename (on Windows, a file
+ *     another program holds open) leaves it untouched.
  *   - Intermediate directories: exclusive-create guards only the final
  *     component, so the parent's canonical identity (pinned at validation,
- *     before the CLI ran) is re-verified immediately before installing. A
- *     directory swapped to a symlink during the CLI call is refused rather
- *     than followed outside the workspace — for the write and, with
- *     `overwrite`, for the preceding delete. (A swap landing after this
- *     re-check but before the copy is a sub-millisecond residual window, on
- *     par with any local check-then-use race.)
+ *     before the CLI ran) is re-verified immediately before installing, and
+ *     with `overwrite` again immediately before the rename and before
+ *     removing a temp file after a failure. A directory swapped to a symlink
+ *     during the CLI call or the copy is refused rather than followed outside
+ *     the workspace. (A swap landing between a re-check and the call after it
+ *     is a residual window, as with any local check-then-use race.)
  */
-export function installStagedFile(target: PdfStagingTarget, overwrite: boolean): void {
-  const { stagingPath, destPath, canonicalParentDir } = target;
+export function installStagedFile(target: PdfStagingTarget, overwrite: boolean, ops: InstallFs = fs): void {
+  const { stagingPath, destPath } = target;
+  const parent: PinnedParent = { dir: target.canonicalParentDir, id: target.canonicalParentId };
   let staged: fs.Stats;
   try {
     staged = fs.lstatSync(stagingPath);
@@ -453,53 +499,14 @@ export function installStagedFile(target: PdfStagingTarget, overwrite: boolean):
     );
   }
 
-  const parentDir = path.dirname(destPath);
-  let currentParentDir: string;
-  try {
-    currentParentDir = fs.realpathSync(parentDir);
-  } catch (err) {
-    const reason = err instanceof Error ? err.message : String(err);
-    throw new ConnectorError(
-      `Destination directory cannot be resolved: ${untrustedPath(`${destPath} (${reason})`)}`,
-      'PATH_OUTSIDE_WORKSPACE',
-      'Retry the call, or choose a different file_path inside the workspace directory.',
-    );
-  }
-  if (currentParentDir !== canonicalParentDir) {
-    throw new ConnectorError(
-      `Destination directory changed while the PDF was being generated: ${untrustedPath(destPath)}`,
-      'PATH_OUTSIDE_WORKSPACE',
-      'Retry the call, or choose a different file_path inside the workspace directory.',
-    );
-  }
+  assertParentUnchanged(destPath, parent);
 
   if (overwrite) {
-    // unlinkSync, not rmSync: only a regular file or symlink may ever be
-    // removed here. unlink refuses directories atomically in the kernel
-    // (no lstat pre-check to race, as rmSync's ERR_FS_EISDIR path has) and
-    // can never recurse — deleting a directory tree as a PDF-overwrite
-    // side effect would be far worse than refusing.
-    try {
-      fs.unlinkSync(destPath);
-    } catch (err) {
-      const code = (err as NodeJS.ErrnoException).code;
-      if (code === 'EISDIR' || code === 'EPERM') {
-        // EISDIR on Linux, EPERM on macOS: the destination is a directory.
-        throw new ConnectorError(
-          `Destination is a directory, not a file: ${untrustedPath(destPath)}`,
-          'DESTINATION_IS_DIRECTORY',
-          'Choose a file_path that does not collide with an existing directory.',
-        );
-      }
-      if (code !== 'ENOENT') {
-        throw err;
-      }
-      // ENOENT: nothing to overwrite — the exclusive-create below installs
-      // the staged file.
-    }
+    replaceDestination(stagingPath, staged, destPath, parent, ops);
+    return;
   }
   try {
-    fs.copyFileSync(stagingPath, destPath, fs.constants.COPYFILE_EXCL);
+    ops.copyFileSync(stagingPath, destPath, fs.constants.COPYFILE_EXCL);
   } catch (err) {
     if ((err as NodeJS.ErrnoException).code === 'EEXIST') {
       throw new ConnectorError(
@@ -510,4 +517,230 @@ export function installStagedFile(target: PdfStagingTarget, overwrite: boolean):
     }
     throw err;
   }
+}
+
+interface PinnedParent {
+  /** Canonical path of the approved folder. */
+  dir: string;
+  /** Its identity at validation. */
+  id: FileId;
+}
+
+/** Whether destPath's parent still resolves to the approved folder: same canonical path, same entry. */
+function parentUnchanged(destPath: string, parent: PinnedParent): boolean {
+  const parentPath = path.dirname(destPath);
+  return fs.realpathSync(parentPath) === parent.dir && sameFileId(fs.statSync(parentPath), parent.id);
+}
+
+/** Refuse if destPath's parent no longer resolves to the folder pinned at validation. */
+function assertParentUnchanged(destPath: string, parent: PinnedParent): void {
+  let unchanged: boolean;
+  try {
+    unchanged = parentUnchanged(destPath, parent);
+  } catch (err) {
+    const reason = err instanceof Error ? err.message : String(err);
+    throw new ConnectorError(
+      `Destination directory cannot be resolved: ${untrustedPath(`${destPath} (${reason})`)}`,
+      'PATH_OUTSIDE_WORKSPACE',
+      'Retry the call, or choose a different file_path inside the workspace directory.',
+    );
+  }
+  if (!unchanged) {
+    throw new ConnectorError(
+      `Destination directory changed while the PDF was being generated: ${untrustedPath(destPath)}`,
+      'PATH_OUTSIDE_WORKSPACE',
+      'Retry the call, or choose a different file_path inside the workspace directory.',
+    );
+  }
+}
+
+/** Whether the entry at tempPath is still the temp file this call created. */
+function tempIsOurs(tempPath: string, tempId: FileId): boolean {
+  try {
+    const current = fs.lstatSync(tempPath);
+    return current.isFile() && sameFileId(current, tempId);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * The overwrite install: write a same-directory temp file, then rename it
+ * over the destination. Same directory keeps the rename on one filesystem,
+ * where it is atomic. On Windows, Node's rename replaces an existing file
+ * too, but fails (EPERM, EACCES or EBUSY) when another program holds the
+ * destination open or it is read-only; that failure is reported, never
+ * retried around or worked around by deleting the destination first.
+ *
+ * The temp file is created owner-only (0600) through this call's own
+ * descriptor, so a failed overwrite shows the PDF to no one else, even in
+ * a shared folder. Its identity is checked before the rename and before
+ * removing it, so an entry put at its name is neither installed nor
+ * deleted. Only once the rename succeeds does the file get the staged
+ * file's mode, as 0.4.2 gave it. (Node has no directory-relative rename,
+ * so a swap landing between a check and the call after it remains a
+ * residual window; making one needs write access to the approved folder
+ * or a folder above it.)
+ */
+function replaceDestination(stagingPath: string, staged: fs.Stats, destPath: string, parent: PinnedParent, ops: InstallFs): void {
+  // A directory is refused before anything is written beside it. rename
+  // would refuse it too, but with an errno that differs by platform.
+  if (isDirectory(destPath)) {
+    throw destinationIsDirectoryError(destPath);
+  }
+
+  let inFd: number;
+  try {
+    inFd = fs.openSync(stagingPath, 'r');
+  } catch (err) {
+    throw overwriteFailedError(err, destPath);
+  }
+  try {
+    // Random name, exclusive-create ('wx' is O_CREAT|O_EXCL): the temp file
+    // is always new, so nothing planted at its name is written through.
+    const tempPath = path.join(path.dirname(destPath), `.browser-pdf-${randomBytes(8).toString('hex')}.tmp`);
+    let outFd: number;
+    try {
+      outFd = ops.openSync(tempPath, 'wx', STAGING_FILE_MODE);
+    } catch (err) {
+      // Nothing was created, or the entry at tempPath is not ours: either
+      // way there is nothing of ours to remove.
+      throw overwriteFailedError(err, destPath);
+    }
+    try {
+      const tempId = fileIdOf(fs.fstatSync(outFd));
+      try {
+        const chunk = Buffer.allocUnsafe(COPY_CHUNK_BYTES);
+        let bytesRead: number;
+        do {
+          bytesRead = fs.readSync(inFd, chunk, 0, chunk.length, null);
+          let written = 0;
+          while (written < bytesRead) written += ops.writeSync(outFd, chunk, written, bytesRead - written);
+        } while (bytesRead > 0);
+        // Flush before the rename. Some filesystems (a network drive over
+        // its quota) accept writes and report the failure only when the data
+        // reaches the disk; this makes it fail here, while the existing file
+        // is still in place, rather than after the rename.
+        ops.fsyncSync(outFd);
+      } catch (err) {
+        removeTempFile(tempPath, tempId, destPath, parent);
+        throw overwriteFailedError(err, destPath);
+      }
+
+      try {
+        // The copy can take a while for a large PDF: re-verify the folder
+        // and the temp file so the rename installs only this call's PDF,
+        // only in the folder that was approved.
+        assertParentUnchanged(destPath, parent);
+        if (!tempIsOurs(tempPath, tempId)) {
+          throw new Error('the temporary file was replaced while the PDF was being written');
+        }
+      } catch (err) {
+        removeTempFile(tempPath, tempId, destPath, parent);
+        if (err instanceof ConnectorError) throw err;
+        throw overwriteFailedError(err, destPath);
+      }
+
+      try {
+        ops.renameSync(tempPath, destPath);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        if (renameTookEffect(destPath, tempId, parent)) {
+          // A network filesystem can carry out a rename and still report it
+          // failed (an NFS server restarting before it replies). The new PDF
+          // is in place, so the call succeeded; say what was reported.
+          console.error(`[browser-automation] Saving the PDF reported an error, but the new PDF is in place: ${untrustedPath(`${destPath} (${reason})`)}`);
+        } else {
+          removeTempFile(tempPath, tempId, destPath, parent);
+          const code = (err as NodeJS.ErrnoException).code;
+          // A directory that appeared after the check above (EISDIR on Linux
+          // and macOS; EPERM or EACCES on Windows).
+          if (code === 'EISDIR' || ((code === 'EPERM' || code === 'EACCES') && isDirectory(destPath))) {
+            throw destinationIsDirectoryError(destPath);
+          }
+          throw overwriteFailedError(err, destPath);
+        }
+      }
+
+      // Installed. Give it the staged file's mode through the same
+      // descriptor, as the copy in 0.4.2 did.
+      try {
+        fs.fchmodSync(outFd, staged.mode & 0o777);
+      } catch (err) {
+        const reason = err instanceof Error ? err.message : String(err);
+        console.error(`[browser-automation] The PDF was saved but kept owner-only permissions: ${untrustedPath(`${destPath} (${reason})`)}`);
+      }
+    } finally {
+      fs.closeSync(outFd);
+    }
+  } finally {
+    fs.closeSync(inFd);
+  }
+}
+
+/**
+ * After a rename reported an error: true when the folder is still the
+ * approved one and the entry at the destination is the temp file this call
+ * wrote, so the rename did take effect.
+ */
+function renameTookEffect(destPath: string, tempId: FileId, parent: PinnedParent): boolean {
+  try {
+    if (!parentUnchanged(destPath, parent)) return false;
+    const current = fs.lstatSync(destPath);
+    return current.isFile() && sameFileId(current, tempId);
+  } catch {
+    return false;
+  }
+}
+
+function overwriteFailedError(err: unknown, destPath: string): ConnectorError {
+  const reason = err instanceof Error ? err.message : String(err);
+  return new ConnectorError(
+    `Could not save the PDF; any existing file at this path was left unchanged: ${untrustedPath(`${destPath} (${reason})`)}`,
+    'OVERWRITE_FAILED',
+    'Any existing file was left unchanged. If another program has it open, close it; check that the disk has free space and that the file and its folder are writable; then retry, or choose a different file_path.',
+  );
+}
+
+/**
+ * Best-effort removal of the overwrite temp file after a failure. It is
+ * removed only while the folder is still the approved one and the entry at
+ * its name is still the file this call created. If it is already gone, there
+ * is nothing to do. If it is left behind, or cannot be checked, that is said
+ * on stderr; the original error is still the one reported.
+ */
+function removeTempFile(tempPath: string, tempId: FileId, destPath: string, parent: PinnedParent): void {
+  let unchanged = false;
+  try {
+    unchanged = parentUnchanged(destPath, parent);
+  } catch {
+    unchanged = false;
+  }
+  if (!unchanged) {
+    reportTempLeftBehind(tempPath, 'its folder moved or changed, so it was not removed');
+    return;
+  }
+  let current: fs.Stats;
+  try {
+    current = fs.lstatSync(tempPath);
+  } catch (err) {
+    // Only an entry known to be gone is a quiet exit.
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    reportTempLeftBehind(tempPath, `it could not be checked (${err instanceof Error ? err.message : String(err)}), so it was not removed`);
+    return;
+  }
+  if (!(current.isFile() && sameFileId(current, tempId))) {
+    reportTempLeftBehind(tempPath, 'another entry took its name, so it was not removed');
+    return;
+  }
+  try {
+    fs.unlinkSync(tempPath);
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException).code === 'ENOENT') return;
+    reportTempLeftBehind(tempPath, err instanceof Error ? err.message : String(err));
+  }
+}
+
+function reportTempLeftBehind(tempPath: string, reason: string): void {
+  console.error(`[browser-automation] A temporary file from a failed PDF overwrite was left behind: ${untrustedPath(`${tempPath} (${reason})`)}`);
 }

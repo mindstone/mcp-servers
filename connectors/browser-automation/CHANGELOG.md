@@ -45,7 +45,7 @@ are maintained manually as part of the PR review checklist.
 
 ### Changed
 
-- Under Rebel, saves and downloads go where Rebel's own file permissions allow, with its usual approval for other folders; standalone keeps the workspace check.
+- Under a host that authorizes file writes, saves and downloads go where the host's own file permissions allow, with its usual approval for other folders; standalone keeps the workspace check.
 
 ### Changed
 
@@ -183,7 +183,7 @@ are maintained manually as part of the PR review checklist.
 
 ## [0.1.7] - 2026-05-14
 ### Added
-- **browser-automation**: Visible by default, gated by AGENT_BROWSER_SHOW_WINDOW. Restores the trust-by-transparency UX (regressed in 0.1.5) so users see Rebel work; hosts can opt out by setting AGENT_BROWSER_SHOW_WINDOW=false.
+- **browser-automation**: Visible by default, gated by AGENT_BROWSER_SHOW_WINDOW. Restores the trust-by-transparency UX (regressed in 0.1.5) so users can watch the browser work; hosts can opt out by setting AGENT_BROWSER_SHOW_WINDOW=false.
 
 ### Fixed
 - **ci**: Add npm overrides for fast-uri, hono, ip-address across all connectors.
@@ -195,7 +195,7 @@ are maintained manually as part of the PR review checklist.
 
 ### Added
 - **registry**: Cohort B + C backfill — 13 OSS connectors get server.json (12 also get mcpName). google-analytics, hubspot, outreach, quickbooks, salesforce, servicenow, slack, workday, zendesk, office (5-service consolidator), apple-shortcuts, browser-automation, email-imap each gain a registry-shaped server.json validated against registry.modelcontextprotocol.io. mcpName added to 12 of 13 package.json files; browser-automation deferred due to a concurrent agent's uncommitted 0.1.5→0.1.6 version bump in the same file.
-- **registry**: cohort review fixes + Office REBEL_OFFICE_* → MCP_OFFICE_* rename + browser-automation mcpName.
+- **registry**: cohort review fixes + Office environment variables renamed to the MCP_OFFICE_* prefix + browser-automation mcpName.
 
 ### Fixed
 - **browser-automation**: gate browser_evaluate + scheme deny-list (M3.12)

@@ -51,8 +51,9 @@ jobs:
             exit 1
           fi
 
-  # The connector must start its CLI on Windows without a shell.
-  # Linux runners cannot catch a Windows shim failure.
+  # The connector must start its CLI on Windows without a shell, and a PDF
+  # overwrite must keep or replace the file whole on Windows (a file held open
+  # by another program, a read-only file). Linux runners cannot catch either.
   browser-automation-windows:
     runs-on: windows-latest
     timeout-minutes: 15
@@ -70,7 +71,7 @@ jobs:
           node-version: '22'
       - run: npm ci --ignore-scripts
       - run: npm run build
-      - run: npx vitest run test/bundled-cli.test.ts
+      - run: npx vitest run test/bundled-cli.test.ts test/path-safety.windows.test.ts
 
   discover-connectors:
     name: Discover connectors for status-check

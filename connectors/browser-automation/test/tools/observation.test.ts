@@ -486,8 +486,8 @@ describe('browser_pdf', () => {
     });
     const parsed = parseResult(result);
 
-    // The overwrite delete must refuse a directory (raw ERR_FS_EISDIR
-    // mapped to a ConnectorError), not delete the tree or crash.
+    // An overwrite must refuse a directory with a ConnectorError, not
+    // replace or delete the tree or crash.
     expect(parsed.ok).toBe(false);
     expect(result.isError).toBe(true);
     expect(parsed.code).toBe('DESTINATION_IS_DIRECTORY');
@@ -580,7 +580,7 @@ describe('browser_pdf', () => {
         if (args[0] === 'pdf') {
           fs.writeFileSync(args[1], 'pdf-bytes');
           // Replace the validated parent with a symlink whose target holds a
-          // same-named file: the overwrite delete must not reach it.
+          // same-named file: the overwrite must not reach it.
           fs.rmSync(reportsDir, { recursive: true, force: true });
           fs.symlinkSync(outsideDir, reportsDir);
         }
