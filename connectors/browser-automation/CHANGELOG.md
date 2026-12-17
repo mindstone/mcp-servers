@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-17
+
+### Changed
+
+- Typed text stays off the browser tool's command line; held actions report as not done; annotated screenshots and close work again.
+
 ### Changed
 
 - `browser_click`'s description no longer tells the AI to check with the user before a click that submits, sends, deletes or pays; the person's permission settings decide that
