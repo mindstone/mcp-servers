@@ -18,6 +18,12 @@ export interface ExecResult {
 export interface ExecOptions {
   timeoutMs?: number;
   headed?: boolean;
+  /**
+   * The command prints page text: have the CLI mark it as page content
+   * (`--content-boundaries`), so page text can never read as the CLI's own
+   * confirmation request, and return it without the marks.
+   */
+  pageText?: boolean;
 }
 
 const MAX_BUFFER = 10 * 1024 * 1024; // 10MB for large snapshots
@@ -44,15 +50,18 @@ const DIRECT_COMMANDS = new Set(['close', 'screenshot']);
 // (confirm-actions) hold for confirmation. The action has not run, and this
 // connector cannot confirm it.
 const CONFIRMATION_REQUIRED = /^Confirmation required:\n[\s\S]*\n\s*Run: agent-browser confirm \S+\n\s*Or: +agent-browser deny \S+\s*$/;
+// How the CLI marks page text with `--content-boundaries`: a line before and
+// after it carrying a nonce the CLI picks at random for each run, so a page
+// cannot write the closing line. A confirmation request is never marked.
+const PAGE_CONTENT = /^--- AGENT_BROWSER_PAGE_CONTENT nonce=(\S+) [^\n]*---\n([\s\S]*?)\n?--- END_AGENT_BROWSER_PAGE_CONTENT nonce=\1 ---\n?$/;
 /**
  * Whether the CLI held the command for confirmation. With the CLI's json
  * setting on (a user config can turn it on, and the environment cannot turn
  * it off), the hold is a field of the result: of the batch item that echoes
  * the command sent, or of `data` for a direct run. The CLI can hold reads too
- * (`get text` is its action `gettext`). In text form, page text that is exactly
- * a hold notice, and nothing else, reads as a hold: the read then fails rather
- * than a real hold passing as page text. (`eval` prints its value as JSON, so
- * a string cannot imitate the text form.)
+ * (`get text` is its action `gettext`); its page text is marked
+ * (ExecOptions.pageText), so it cannot read as a hold. (`eval` prints its
+ * value as JSON, so a string cannot imitate the text form.)
  */
 function heldForConfirmation(stdout: string, commands: string[][], direct: boolean): boolean {
   if (CONFIRMATION_REQUIRED.test(stdout)) return true;
@@ -323,7 +332,8 @@ async function runAgentBrowser(
       result = { stdout, stderr: stderr ?? '' };
     } else {
       // Only fixed options go on the command line.
-      const args = ['batch', json ? '--json' : '--bail', ...headed];
+      const marked = options?.pageText ? ['--content-boundaries'] : [];
+      const args = ['batch', json ? '--json' : '--bail', ...headed, ...marked];
       result = await execFileWithInput(resolveBundledBinary(), args, JSON.stringify(commands), execOptions);
     }
   } catch (error: unknown) {
@@ -337,6 +347,10 @@ async function runAgentBrowser(
       "Ask the person to do this step in the browser window, or to remove it from agent-browser's confirm-actions setting (AGENT_BROWSER_CONFIRM_ACTIONS, or confirmActions in ~/.agent-browser/config.json).",
     );
   }
+  // With the CLI's json setting on, the text is a field of the JSON and is
+  // left as the CLI printed it.
+  const page = options?.pageText ? PAGE_CONTENT.exec(result.stdout) : null;
+  if (page) return { ...result, stdout: page[2] };
   return result;
 }
 

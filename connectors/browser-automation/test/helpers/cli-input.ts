@@ -23,9 +23,13 @@
 type Callback = (error: (Error & { stdout?: string; stderr?: string }) | null, stdout?: string, stderr?: string) => void;
 type Implementation = (file: string, args: string[], ...rest: any[]) => unknown;
 
+// `--content-boundaries` marks page text (ExecOptions.pageText); it changes
+// only how the CLI prints, so the run is seen without it.
 const FIXED_ARGV = [
   ['batch', '--bail'],
   ['batch', '--bail', '--headed'],
+  ['batch', '--bail', '--content-boundaries'],
+  ['batch', '--bail', '--headed', '--content-boundaries'],
   ['batch', '--json'],
   ['batch', '--json', '--headed'],
 ].map((argv) => argv.join(' '));

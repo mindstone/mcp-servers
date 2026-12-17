@@ -133,7 +133,7 @@ Use this for reading and summarising page content — it returns clean text, unl
     },
     withErrorHandling(async (args) => {
       const selector = args.ref ?? 'body';
-      const result = await execAgentBrowser(['get', 'text', selector]);
+      const result = await execAgentBrowser(['get', 'text', selector], { pageText: true });
       return JSON.stringify({ ok: true, text: wrapUntrusted(result.stdout.trim(), 'browser-automation:page-text') });
     }),
   );

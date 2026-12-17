@@ -36,6 +36,8 @@ interface Run {
 const FIXED_ARGV = [
   ['batch', '--bail'],
   ['batch', '--bail', '--headed'],
+  ['batch', '--bail', '--content-boundaries'],
+  ['batch', '--bail', '--headed', '--content-boundaries'],
   ['batch', '--json'],
   ['batch', '--json', '--headed'],
 ];
