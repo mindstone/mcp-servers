@@ -39,6 +39,8 @@ export interface ConferenceData {
 
 export interface EventResponse {
   id: string;
+  /** True only when this event or occurrence was deleted or cancelled; its other details may then be empty. */
+  deleted?: boolean;
   summary: string;
   description?: string;
   location?: string;

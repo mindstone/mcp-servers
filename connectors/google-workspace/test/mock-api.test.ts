@@ -3709,6 +3709,35 @@ describe('Calendar attachments are Drive references', () => {
     expect(event.attachments![0].mimeType).toContain('application/pdf');
   });
 
+  it.each([
+    { status: 'cancelled', deleted: true },
+    { status: 'confirmed', deleted: undefined },
+    { status: 'tentative', deleted: undefined },
+  ])('get_workspace_calendar_event on a $status event reports deleted as $deleted', async ({ status, deleted }) => {
+    // Google can keep answering events.get for a deleted event with its details.
+    mswServer.use(http.get('https://www.googleapis.com/calendar/v3/calendars/primary/events/abc123', () => HttpResponse.json({ ...eventWithAttachments, status })));
+    const handlers = await loadHandlers();
+
+    const event = await handlers.handleGetWorkspaceCalendarEvent({ event_id: 'abc123' }) as { id: string; deleted?: boolean };
+
+    expect(event.id).toContain('abc123');
+    expect(event.deleted).toBe(deleted);
+  });
+
+  it('get_workspace_calendar_event reports a cancelled occurrence that comes back with few details as deleted', async () => {
+    mswServer.use(http.get('https://www.googleapis.com/calendar/v3/calendars/primary/events/abc123_20260303T090000Z', () => HttpResponse.json({
+      id: 'abc123_20260303T090000Z',
+      status: 'cancelled',
+      recurringEventId: 'abc123',
+      originalStartTime: { dateTime: '2026-03-03T09:00:00Z' },
+    })));
+    const handlers = await loadHandlers();
+
+    const event = await handlers.handleGetWorkspaceCalendarEvent({ event_id: 'abc123_20260303T090000Z' }) as { deleted?: boolean };
+
+    expect(event.deleted).toBe(true);
+  });
+
   it('list_workspace_calendar_events returns each attachment as its Drive reference', async () => {
     mswServer.use(http.get('https://www.googleapis.com/calendar/v3/calendars/primary/events', () => HttpResponse.json({ items: [eventWithAttachments] })));
     const handlers = await loadHandlers();

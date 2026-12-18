@@ -19,6 +19,7 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 - The start-up sign-in banner is written to stderr in every log mode, so it never reaches the MCP protocol stream. The README now documents `LOG_MODE=strict` for stdio hosts.
 - The live probes take the OAuth client only from `GOOGLE_CLIENT_ID` and `GOOGLE_CLIENT_SECRET`, use only the chosen account, and expect the server's real tool list.
 - Editing a calendar event (`manage_workspace_calendar_event` with `update_time`) now takes every field creating one does: description, location, guests, attachments, repeat rule, reminders and busy/free, as well as time, title and color, all in one update. Guests who stay on an edited guest list keep their replies, and new attachments are added to the ones already there.
+- Getting a calendar event by its ID (`get_workspace_calendar_event`) now returns `deleted: true` when that event, or that occurrence of a repeating one, was deleted or cancelled. Google still answers for a deleted event, sometimes with few details, so it used to look live.
 
 ## [0.5.14] - 2026-12-04
 

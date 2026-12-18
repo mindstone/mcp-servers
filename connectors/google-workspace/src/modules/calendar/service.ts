@@ -571,6 +571,8 @@ export class CalendarService {
     
     return {
       id: event.id!,
+      // events.get still answers for a deleted event or occurrence, sometimes with little more than this status.
+      deleted: event.status === 'cancelled' || undefined,
       summary: event.summary || '',
       description: event.description || undefined,
       location: event.location || undefined,
