@@ -1515,7 +1515,8 @@ ${f.cc ? `        var cc = normalizeAddressList(payload.cc).join(',');
       }
 
       function assistantSentOriginal() {
-        return !sent && draftApplied && !!deferredHostOutcome && deferredHostOutcome.by === 'agent';
+        return !sent && draftApplied && !!deferredHostOutcome && deferredHostOutcome.by === 'agent' &&
+          (deferredHostOutcome.outcome === 'sent' || deferredHostOutcome.outcome === 'submitted');
       }
 
       function applyCardOutcome(o) {

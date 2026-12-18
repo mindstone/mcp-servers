@@ -30,7 +30,8 @@ omits an account choice, and a string selects that account. Older drafts without
 
 Host outcomes with `by:'agent'` apply after prefill. The card compares the current
 form to its prefilled baseline: an unchanged draft shows "Sent by your assistant"; an
-edited draft stays editable with "Your assistant sent the original version".
+edited draft stays editable with "Your assistant sent the original version". Only
+a `sent` or `submitted` outcome shows either message.
 
 ## Config surface
 

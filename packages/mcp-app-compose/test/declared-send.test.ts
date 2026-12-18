@@ -136,6 +136,16 @@ describe.each(cases.filter((value, index) => [0, 2, 5].includes(index)))('assist
     expect(body.value).toBe('My edited version\n');
   });
 
+  it.each(['failed', 'awaiting-approval'])('does not say the original was sent after an assistant outcome of %s', result => {
+    const window = mount(config, { ...outcome, outcome: result });
+    notify(window, 'ui/notifications/tool-result', { structuredContent: draft });
+    window.document.getElementById('cancelButton')!.click();
+    expect(window.document.getElementById('collapsedMessage')!.textContent).toBe('Draft collapsed. Nothing sent.');
+    window.document.getElementById('reopenButton')!.click();
+    expect(window.document.getElementById('successBox')!.textContent).toBe('');
+    expect(window.document.getElementById('successBox')!.classList.contains('hidden')).toBe(true);
+  });
+
   it('preserves the person-sent treatment when attribution is absent', () => {
     const window = mount(config);
     notify(window, 'ui/notifications/tool-result', { structuredContent: draft });

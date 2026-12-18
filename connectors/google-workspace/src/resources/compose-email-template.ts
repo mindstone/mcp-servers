@@ -1190,7 +1190,8 @@ export const COMPOSE_EMAIL_HTML = `
       }
 
       function assistantSentOriginal() {
-        return !sent && draftApplied && !!deferredHostOutcome && deferredHostOutcome.by === 'agent';
+        return !sent && draftApplied && !!deferredHostOutcome && deferredHostOutcome.by === 'agent' &&
+          (deferredHostOutcome.outcome === 'sent' || deferredHostOutcome.outcome === 'submitted');
       }
 
       function applyCardOutcome(o) {
