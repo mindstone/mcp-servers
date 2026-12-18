@@ -22,7 +22,7 @@ const EVENT_FIELDS = {
       },
       required: []
     },
-    description: 'Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies).'
+    description: 'Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies), and pass expected_etag.'
   },
   attachments: {
     type: 'array',
@@ -348,7 +348,7 @@ Usage examples:
     Common Actions:
     - Accept/Decline invitations
     - Propose alternative times
-    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are
+    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To change guests, pass attendees as the whole new list with expected_etag, the etag of the event as you read it
     - Add comments to responses
     - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars
     
@@ -430,6 +430,10 @@ Usage examples:
         calendar_id: {
           type: 'string',
           description: "Calendar ID holding the event. Defaults to 'primary' (your calendar). Get shared calendar IDs from list_workspace_calendars."
+        },
+        expected_etag: {
+          type: 'string',
+          description: 'Required with attendees: the etag of the event as you read it (get_workspace_calendar_event returns it). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry.'
         }
       },
       required: ['event_id', 'action']

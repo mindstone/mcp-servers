@@ -110,6 +110,32 @@ export function mayHaveWritten(error: unknown): boolean {
   return hasMark(error, MAY_HAVE_WRITTEN);
 }
 
+const FILES_LEFT_IN_DRIVE = Symbol.for('google-workspace.files-left-in-drive');
+
+/** Records, on a failure, the files the call uploaded that are still in Drive, so the reply names them. */
+export function noteFilesLeftInDrive(error: object, note: string): void {
+  Object.defineProperty(error, FILES_LEFT_IN_DRIVE, { value: note });
+}
+
+/** The note on a failure, or on what it wraps (a tool wraps the service's error as its cause). */
+export function filesLeftInDrive(error: unknown): string | undefined {
+  let current: unknown = error;
+  for (let depth = 0; depth < 8 && typeof current === 'object' && current !== null; depth += 1) {
+    const note = (current as { [FILES_LEFT_IN_DRIVE]?: unknown })[FILES_LEFT_IN_DRIVE];
+    if (typeof note === 'string') return note;
+    current = (current as { cause?: unknown }).cause;
+  }
+  return undefined;
+}
+
+/** Marks a failure that replaces `from` as one that may have written, keeping `from`'s note of files left in Drive. */
+export function carryWriteMarks<T extends object>(target: T, from: unknown): T {
+  markMayHaveWritten(target);
+  const note = filesLeftInDrive(from);
+  if (note && !filesLeftInDrive(target)) noteFilesLeftInDrive(target, note);
+  return target;
+}
+
 export function preserveGoogleRetryDecision<T extends object>(target: T, cause: unknown): T {
   if (isGoogleRecoveryExhausted(cause)) Object.defineProperty(target, TERMINAL_RETRY_DECISION, { value: true });
   if (mayHaveWritten(cause)) markMayHaveWritten(target);

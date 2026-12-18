@@ -1,0 +1,311 @@
+{
+  "null": {
+    "response": {
+      "error": {
+        "code": -32603,
+        "message": "[\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\"\n    ],\n    \"message\": \"Invalid input: expected record, received null\"\n  }\n]"
+      }
+    },
+    "calls": []
+  },
+  "array": {
+    "response": {
+      "error": {
+        "code": -32603,
+        "message": "[\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\"\n    ],\n    \"message\": \"Invalid input: expected record, received array\"\n  }\n]"
+      }
+    },
+    "calls": []
+  },
+  "string": {
+    "response": {
+      "error": {
+        "code": -32603,
+        "message": "[\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\"\n    ],\n    \"message\": \"Invalid input: expected record, received string\"\n  }\n]"
+      }
+    },
+    "calls": []
+  },
+  "number": {
+    "response": {
+      "error": {
+        "code": -32603,
+        "message": "[\n  {\n    \"expected\": \"record\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"arguments\"\n    ],\n    \"message\": \"Invalid input: expected record, received number\"\n  }\n]"
+      }
+    },
+    "calls": []
+  },
+  "omitted": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture handler reached"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "absentName": {
+    "error": {
+      "code": -32603,
+      "message": "[\n  {\n    \"expected\": \"string\",\n    \"code\": \"invalid_type\",\n    \"path\": [\n      \"params\",\n      \"name\"\n    ],\n    \"message\": \"Invalid input: expected string, received undefined\"\n  }\n]"
+    }
+  },
+  "unknownName": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Tool 'list_workspace_account' not found.\\n\\nDid you mean:\\n- list_workspace_accounts (Account Management)\\n  Aliases: list_accounts, get_accounts, show_accounts\\n- authenticate_workspace_account (Account Management)\\n  Aliases: auth_account, add_account, connect_account\\n- remove_workspace_account (Account Management)\\n  Aliases: delete_account, disconnect_account, remove_account\\n\\nAvailable categories:\\n- Account Management: list_accounts, authenticate_account, remove_account\\n- Gmail/Messages: download_attachment, upload_attachment, delete_attachment, search_emails, get_email_thread, compose_email, send_email, archive_email, trash_email, untrash_email, mark_email_read, mark_email_unread\\n- Gmail/Settings: get_gmail_settings, update_vacation_responder, list_send_as\\n- Gmail/Drafts: list_drafts, get_draft, create_draft, update_draft, delete_draft, send_draft, manage_draft\\n- Calendar/Utility: get_current_time\\n- Calendar/Availability: find_free_slots\\n- Calendar/Discovery: list_calendars\\n- Calendar/Events: list_calendar_events, get_calendar_event, manage_calendar_event, respond_to_calendar_event, create_calendar_event, delete_calendar_event\\n- Gmail/Labels: manage_label, list_labels, get_label, create_label, update_label, delete_label, manage_label_assignment, manage_label_filter, list_label_filters, create_label_filter, update_label_filter, delete_label_filter\\n- Drive/Files: list_drive_files, search_drive_files, list_shared_drives, upload_drive_file, download_drive_file, delete_drive_file, copy_drive_file, move_drive_file, trash_drive_file, untrash_drive_file\\n- Drive/Folders: create_drive_folder\\n- Drive/Permissions: update_drive_permissions\\n- Drive/Revisions: list_file_revisions, download_file_revision\\n- Drive: query_drive_activity\\n- Contacts: get_contacts, search_contacts, create_contact, update_contact\\n- Docs/Documents: read_document, create_document, append_to_document, replace_document, find_and_replace_document, extract_document_id, list_document_tabs, batch_update_document, add_document_tab, update_document_tab, delete_document_tab, insert_document_text, copy_document_tab\\n- Slides/Presentations: read_presentation, create_presentation, list_presentation_slides, get_slide, extract_presentation_id, batch_update_presentation, get_slide_thumbnail\\n- Sheets/Spreadsheets: read_spreadsheet, create_spreadsheet, list_spreadsheet_sheets, add_spreadsheet_sheet, delete_spreadsheet_sheet, duplicate_spreadsheet_sheet, update_spreadsheet_sheet, insert_spreadsheet_dimension\\n- Sheets/Data: read_spreadsheet_values, append_to_spreadsheet, update_spreadsheet_values, clear_spreadsheet_values, batch_read_spreadsheet_values, batch_update_spreadsheet_values, find_and_replace_spreadsheet\\n- Sheets/Utility: extract_spreadsheet_id\\n- Sheets/Formatting: format_spreadsheet_cells\\n- Drive/Comments: list_comments, create_comment, resolve_comment, reply_to_comment, delete_comment\\n- Chat: list_chat_spaces, list_chat_messages, send_chat_message\\n- Meet: list_meet_conference_records, list_meet_transcripts, get_meet_transcript_entries\\n- Tasks: list_task_lists, list_tasks, create_task, update_task, complete_task, delete_task\\n- Forms: list_forms, get_form, list_form_responses, get_form_response\\n</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "wrongToolForExpectedThread": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: \\\"expected_thread_id\\\" is only supported by send_workspace_email.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "missingContextBeforeLookup": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Negotiated file reads require valid request files/readMode metadata.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "invalidContext": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Negotiated file reads require valid request files/readMode metadata.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "argumentsMetaIsNotRequestMeta": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Negotiated file reads require valid request files/readMode metadata.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "centralWithRead": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture handler reached"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleCreateWorkspaceDraft",
+        "arguments": [
+          {},
+          {
+            "version": 1,
+            "mode": "central",
+            "reads": [
+              {
+                "location": [
+                  "attachments",
+                  0,
+                  "path"
+                ],
+                "rawPath": "create-draft.txt",
+                "canonicalPath": "/synthetic/workspace/create-draft.txt"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "standaloneNegotiated": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture handler reached"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleCreateWorkspaceDraft",
+        "arguments": [
+          {},
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "standaloneUnnegotiated": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture handler reached"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleCreateWorkspaceDraft",
+        "arguments": [
+          {},
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "unconfigured": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace is unconfigured.\",\n  \"ok\": false,\n  \"code\": \"AUTH_NOT_CONFIGURED\",\n  \"resolution\": \"Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment of this MCP server and restart it. The README (Configuration) lists every variable.\",\n  \"action_required\": \"Google Workspace account problem. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment of this MCP server and restart it. The README (Configuration) lists every variable.\",\n  \"next_step\": \"Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment of this MCP server and restart it. The README (Configuration) lists every variable.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Google sign-in is not configured for this server</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "unconfiguredBeforeGuard": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace is unconfigured.\",\n  \"ok\": false,\n  \"code\": \"AUTH_NOT_CONFIGURED\",\n  \"resolution\": \"Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment of this MCP server and restart it. The README (Configuration) lists every variable.\",\n  \"action_required\": \"Google Workspace account problem. Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment of this MCP server and restart it. The README (Configuration) lists every variable.\",\n  \"next_step\": \"Set GOOGLE_CLIENT_ID and GOOGLE_CLIENT_SECRET in the environment of this MCP server and restart it. The README (Configuration) lists every variable.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Google sign-in is not configured for this server</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "expectedThreadBeforeUnconfigured": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: \\\"expected_thread_id\\\" is only supported by send_workspace_email.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "unknownBeforeUnconfigured": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Tool 'list_workspace_account' not found.\\n\\nDid you mean:\\n- list_workspace_accounts (Account Management)\\n  Aliases: list_accounts, get_accounts, show_accounts\\n- authenticate_workspace_account (Account Management)\\n  Aliases: auth_account, add_account, connect_account\\n- remove_workspace_account (Account Management)\\n  Aliases: delete_account, disconnect_account, remove_account\\n\\nAvailable categories:\\n- Account Management: list_accounts, authenticate_account, remove_account\\n- Gmail/Messages: download_attachment, upload_attachment, delete_attachment, search_emails, get_email_thread, compose_email, send_email, archive_email, trash_email, untrash_email, mark_email_read, mark_email_unread\\n- Gmail/Settings: get_gmail_settings, update_vacation_responder, list_send_as\\n- Gmail/Drafts: list_drafts, get_draft, create_draft, update_draft, delete_draft, send_draft, manage_draft\\n- Calendar/Utility: get_current_time\\n- Calendar/Availability: find_free_slots\\n- Calendar/Discovery: list_calendars\\n- Calendar/Events: list_calendar_events, get_calendar_event, manage_calendar_event, respond_to_calendar_event, create_calendar_event, delete_calendar_event\\n- Gmail/Labels: manage_label, list_labels, get_label, create_label, update_label, delete_label, manage_label_assignment, manage_label_filter, list_label_filters, create_label_filter, update_label_filter, delete_label_filter\\n- Drive/Files: list_drive_files, search_drive_files, list_shared_drives, upload_drive_file, download_drive_file, delete_drive_file, copy_drive_file, move_drive_file, trash_drive_file, untrash_drive_file\\n- Drive/Folders: create_drive_folder\\n- Drive/Permissions: update_drive_permissions\\n- Drive/Revisions: list_file_revisions, download_file_revision\\n- Drive: query_drive_activity\\n- Contacts: get_contacts, search_contacts, create_contact, update_contact\\n- Docs/Documents: read_document, create_document, append_to_document, replace_document, find_and_replace_document, extract_document_id, list_document_tabs, batch_update_document, add_document_tab, update_document_tab, delete_document_tab, insert_document_text, copy_document_tab\\n- Slides/Presentations: read_presentation, create_presentation, list_presentation_slides, get_slide, extract_presentation_id, batch_update_presentation, get_slide_thumbnail\\n- Sheets/Spreadsheets: read_spreadsheet, create_spreadsheet, list_spreadsheet_sheets, add_spreadsheet_sheet, delete_spreadsheet_sheet, duplicate_spreadsheet_sheet, update_spreadsheet_sheet, insert_spreadsheet_dimension\\n- Sheets/Data: read_spreadsheet_values, append_to_spreadsheet, update_spreadsheet_values, clear_spreadsheet_values, batch_read_spreadsheet_values, batch_update_spreadsheet_values, find_and_replace_spreadsheet\\n- Sheets/Utility: extract_spreadsheet_id\\n- Sheets/Formatting: format_spreadsheet_cells\\n- Drive/Comments: list_comments, create_comment, resolve_comment, reply_to_comment, delete_comment\\n- Chat: list_chat_spaces, list_chat_messages, send_chat_message\\n- Meet: list_meet_conference_records, list_meet_transcripts, get_meet_transcript_entries\\n- Tasks: list_task_lists, list_tasks, create_task, update_task, complete_task, delete_task\\n- Forms: list_forms, get_form, list_form_responses, get_form_response\\n</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "listInUnconfigured": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Fixture handler reached"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "account.handleListWorkspaceAccounts",
+        "arguments": []
+      }
+    ]
+  },
+  "unknownResource": {
+    "error": {
+      "code": -32600,
+      "message": "MCP error -32600: Unknown resource: ui://example.com/unknown"
+    }
+  }
+}

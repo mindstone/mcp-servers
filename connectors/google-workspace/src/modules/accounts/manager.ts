@@ -1,3 +1,4 @@
+import type { OAuth2Client } from 'google-auth-library';
 import crypto from 'node:crypto';
 import fs from 'fs/promises';
 import fsSync from 'fs';
@@ -15,13 +16,15 @@ import {
 } from '../../utils/guardedCredentialRead.js';
 import logger from '../../utils/logger.js';
 import { isGoogleAuthFailure, markSignInRenewed } from './unauthorized.js';
-import { markMayHaveWritten, mayHaveWritten } from '../../utils/google-retry.js';
+import { carryWriteMarks, markMayHaveWritten, mayHaveWritten } from '../../utils/google-retry.js';
 
 export class AccountManager {
   private readonly accountsPath: string;
   private accounts: Map<string, Account>;
   private tokenManager!: TokenManager;
   private oauthClient!: GoogleOAuthClient;
+  /** One OAuth client per account, so overlapping calls for different accounts never share credentials. */
+  private readonly authClients = new Map<string, Promise<OAuth2Client>>();
 
   constructor(config?: AccountModuleConfig) {
     const defaultPath = process.env.ACCOUNTS_PATH
@@ -35,6 +38,14 @@ export class AccountManager {
     logger.info('Initializing AccountManager...');
     this.oauthClient = new GoogleOAuthClient();
     this.tokenManager = new TokenManager(this.oauthClient);
+    // A renewed or newly saved sign-in goes onto the account's own client, which the cached Gmail,
+    // Drive and Calendar clients use, so they never go on with the token it replaced.
+    this.tokenManager.onTokenSaved(async (email, token) => {
+      const pending = this.authClients.get(email.toLowerCase());
+      // A client that could not be made was never used, so there is nothing to update.
+      const client = pending && await pending.catch(() => undefined);
+      client?.setCredentials(token);
+    });
     
     await sweepStaleTemps(path.dirname(this.accountsPath));
     await this.tokenManager.sweepStaleTemps();
@@ -143,8 +154,8 @@ export class AccountManager {
         try {
           finalRenewal = await this.tokenManager.autoRenewToken(email);
         } catch (renewError) {
-          // The operation's own failure may have written: the renewal's error keeps that mark.
-          if (mayHaveWritten(error) && typeof renewError === 'object' && renewError !== null) markMayHaveWritten(renewError);
+          // The operation's own failure may have written: the renewal's error keeps that mark, and any files it left in Drive.
+          if (mayHaveWritten(error) && typeof renewError === 'object' && renewError !== null) carryWriteMarks(renewError, error);
           throw renewError;
         }
         
@@ -154,9 +165,9 @@ export class AccountManager {
           // Only a real refresh proves the sign-in works again; `VALID` just means the saved
           // token has not expired yet, and Google has refused it, so that still needs a sign-in.
           if (finalRenewal.status === 'REFRESHED') {
-            throw markSignInRenewed(markMayHaveWritten(new Error(
+            throw markSignInRenewed(carryWriteMarks(new Error(
               `${message} Google refused the saved sign-in partway through; it has been renewed, so check the result before trying again.`
-            )));
+            ), error));
           }
           if (!finalRenewal.success && finalRenewal.canRetry) {
             throw markMayHaveWritten(new AccountError(
@@ -517,6 +528,18 @@ export class AccountManager {
 
   async getAuthClient() {
     return this.oauthClient.getAuthClient();
+  }
+
+  /** This account's own OAuth client: set only this account's tokens on it. */
+  async getAuthClientFor(email: string): Promise<OAuth2Client> {
+    const key = email.toLowerCase();
+    let client = this.authClients.get(key);
+    if (!client) {
+      client = this.oauthClient.createAuthClient();
+      this.authClients.set(key, client);
+      client.catch(() => this.authClients.delete(key));
+    }
+    return client;
   }
 
   /** The sign-in mode resolved once at start-up. */

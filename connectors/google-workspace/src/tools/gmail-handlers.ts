@@ -17,7 +17,7 @@ import { ATTACHMENT_FOLDERS } from '../modules/attachments/types.js';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'fs';
 import path from 'path';
 import { McpToolResponse } from './types.js';
-import { assertSendEmailArgs } from './type-guards.js';
+import { assertSendEmailArgs } from './gmail-input.js';
 import { wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
 import logger from '../utils/logger.js';
@@ -87,8 +87,15 @@ const replyHeaders = z.object({
   references: z.array(messageIdHeaderValue).nonempty(),
 });
 
-function sendNotExecuted(code: 'reply_target_unverified' | 'attachment_unverified', message: string) {
-  const payload = { status: 'not_executed', code, message };
+function sendNotExecuted(code: 'reply_target_unverified' | 'attachment_unverified', message: string, nextStep?: string) {
+  const payload = {
+    error: message,
+    ok: false,
+    code,
+    resolution: nextStep ? `${message} ${nextStep}` : message,
+    status: 'not_executed',
+    message,
+  };
   return {
     isError: true,
     content: [{ type: 'text' as const, text: JSON.stringify(payload) }],
@@ -1003,7 +1010,8 @@ export async function handleSendWorkspaceEmail(params: Record<string, unknown>, 
         : NO_REPLY_THREADING;
 
       if (expectedThreadId !== undefined && threadingResolution.headers.threadId !== expectedThreadId) {
-        return sendNotExecuted('reply_target_unverified', 'Email was not sent. Gmail could not verify the reply in the requested thread.');
+        return sendNotExecuted('reply_target_unverified', 'Email was not sent. Gmail could not verify the reply in the requested thread.',
+          'Check the intended thread and reply message before sending again.');
       }
 
       const emailParams: SendEmailParams = {
@@ -1033,7 +1041,8 @@ export async function handleSendWorkspaceEmail(params: Record<string, unknown>, 
         structuredContent: payload,
       };
     } catch (error) {
-      if (error instanceof AttachmentVerificationError) return sendNotExecuted('attachment_unverified', error.message);
+      if (error instanceof AttachmentVerificationError) return sendNotExecuted('attachment_unverified', error.message,
+        'Check that the attachment matches the intended file before sending again.');
       throw toMcpError(error, 'Failed to send email');
     }
   });

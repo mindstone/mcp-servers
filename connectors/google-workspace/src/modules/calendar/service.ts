@@ -1,6 +1,6 @@
-import { isGoogleRecoveryExhausted, isShortWindowRateLimit, markMayHaveWritten, mayHaveWritten, preserveGoogleRetryDecision, requestMayHaveRun } from '../../utils/google-retry.js';
+import { isGoogleRecoveryExhausted, isShortWindowRateLimit, markMayHaveWritten, mayHaveWritten, noteFilesLeftInDrive, preserveGoogleRetryDecision, requestMayHaveRun } from '../../utils/google-retry.js';
+import logger from '../../utils/logger.js';
 import { google, calendar_v3 } from 'googleapis';
-import { OAuth2Client } from 'google-auth-library';
 import { getAccountManager } from '../accounts/index.js';
 import {
   GetEventsParams,
@@ -185,11 +185,18 @@ const comparable = (field: string, value: unknown) => {
   return TEXT_FIELDS.has(field) ? stable(value ?? '') : stable(value);
 };
 /** The fields of one entry that differ from another: what the person edited on it. */
-const differingFields = (entry: CalendarEvent, from: CalendarEvent) => {
+const differingFields = (entry: CalendarEvent, from: CalendarEvent, compare: (field: string, value: unknown) => string = comparable) => {
   const a = entry as Record<string, unknown>;
   const b = from as Record<string, unknown>;
-  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(field => !PER_ENTRY.has(field) && comparable(field, a[field]) !== comparable(field, b[field]));
+  return [...new Set([...Object.keys(a), ...Object.keys(b)])].filter(field => !PER_ENTRY.has(field) && compare(field, a[field]) !== compare(field, b[field]));
 };
+/**
+ * True when nothing on the entry is its own but guests' replies: a tentative status counts, a reply does not.
+ * A reply, to that entry or to every entry, is a guest's answer to a date the organizer had cancelled, and
+ * it changes the entry's version too, so counting it would leave cancelled dates active where 0.5.14 did not.
+ */
+const asSeriesLeftIt = (entry: CalendarEvent, series: CalendarEvent) =>
+  (entry.status ?? 'confirmed') === (series.status ?? 'confirmed') && differingFields(entry, series).length === 0;
 const lengthOf = (event: CalendarEvent) =>
   Date.parse(event.end?.dateTime ?? event.end?.date ?? '') - Date.parse(event.start?.dateTime ?? event.start?.date ?? '');
 const describeChange = (c: SingleChange) =>
@@ -227,12 +234,6 @@ async function readSingleChanges(calendar: calendar_v3.Calendar, calendarId: str
   return changes;
 }
 
-/**
- * Puts each change back on the series' entry for the same date (dates in the series' zone after the change,
- * which may differ from before it), writing only what differs, so a change
- * still in place is kept as it is. One that has no entry on that date any more (the series moved to
- * another day), that cannot be read back, or that Google refuses is returned as not kept, never dropped.
- */
 /** A restore failure's message, with its remedy when it has one (a sign-in that could not be saved says how to fix it). */
 function describeRestoreError(error: unknown): string {
   const message = error instanceof Error ? error.message : String(error);
@@ -240,7 +241,198 @@ function describeRestoreError(error: unknown): string {
   return typeof resolution === 'string' && resolution ? `${message}. ${resolution}` : message;
 }
 
-async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: string, seriesId: string, zone: string | undefined, changes: SingleChange[]) {
+const CHANGED_SINCE = 'that entry was changed by someone else after the series was edited, so it was left as they left it';
+const COULD_NOT_CONFIRM = 'the tool could not confirm that entry still matched the series, so it was left as it was';
+const VERSION_CHANGED_AGAIN = 'the entry’s version changed again';
+const RESTORATION_CANCELLED = 'the entry was cancelled before restoration could finish';
+
+const atOwnSlotOf = (entry: CalendarEvent, series: CalendarEvent) =>
+  sameInstant(entry.start, entry.originalStartTime) && lengthOf(entry) === lengthOf(series);
+const samePart = (entry: CalendarEvent, other: CalendarEvent, part: string) => part === 'time'
+  ? sameInstant(entry.start, other.start) && sameInstant(entry.end, other.end)
+  : comparable(part, (entry as Record<string, unknown>)[part]) === comparable(part, (other as Record<string, unknown>)[part]);
+const inheritedPart = (entry: CalendarEvent, parent: CalendarEvent, part: string) =>
+  part === 'time' ? atOwnSlotOf(entry, parent) : samePart(entry, parent, part);
+
+async function readRestoreSeries(calendar: calendar_v3.Calendar, calendarId: string, seriesId: string) {
+  try {
+    const { data } = await calendar.events.get({ calendarId, eventId: seriesId });
+    if (data.id !== seriesId || data.status === 'cancelled') throw new Error(COULD_NOT_CONFIRM);
+    return data;
+  } catch (error) {
+    logger.warn({ error: describeRestoreError(error) }, 'Could not read the series again while restoring changes to its entries');
+    return undefined;
+  }
+}
+
+const sameOccurrence = (entry: CalendarEvent, listed: CalendarEvent) =>
+  Boolean(listed.id) && entry.id === listed.id && entry.recurringEventId === listed.recurringEventId
+  && sameInstant(entry.originalStartTime, listed.originalStartTime);
+
+async function readRestoreOccurrence(calendar: calendar_v3.Calendar, calendarId: string, listed: CalendarEvent) {
+  const { data } = await calendar.events.get({ calendarId, eventId: listed.id! });
+  if (!sameOccurrence(data, listed)) throw new Error(COULD_NOT_CONFIRM);
+  return data;
+}
+
+/** Require one strong version tag so If-Match guards the exact snapshot used for a restoration write. */
+function restorationVersion(entry: CalendarEvent) {
+  if (!entry.etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(entry.etag)) {
+    throw new Error('the entry had no usable version tag, so it could not be updated safely');
+  }
+  return ifUnchanged(entry.etag);
+}
+
+/** A revived entry must still be at its original slot and match the series, apart from guest replies. */
+async function deletionToPutBack(calendar: calendar_v3.Calendar, calendarId: string, series: CalendarEvent, listed: CalendarEvent, judged?: CalendarEvent) {
+  const before = await readRestoreSeries(calendar, calendarId, series.id!);
+  let current: CalendarEvent;
+  try {
+    current = (await calendar.events.get({ calendarId, eventId: listed.id! })).data;
+  } catch (error) {
+    if (judged) throw new Error(`the entry could not be read again after it changed: ${describeRestoreError(error)}`);
+    logger.warn({ error: describeRestoreError(error) }, 'Could not read the entry again; judging it as listed');
+    current = listed;
+  }
+  if (!sameOccurrence(current, listed)) throw new Error(COULD_NOT_CONFIRM);
+  if (current.status === 'cancelled') return undefined;
+  if (current.attendeesOmitted || !Number.isFinite(lengthOf(current))) throw new Error(COULD_NOT_CONFIRM);
+  if (!sameInstant(current.start, current.originalStartTime)) throw new Error(CHANGED_SINCE);
+
+  const leftAs = (parent: CalendarEvent) => !parent.attendeesOmitted && atOwnSlotOf(current, parent) && asSeriesLeftIt(current, parent);
+  if (before && leftAs(before)) return current;
+  // An inherited edit can land between the reads, including when the first parent read failed.
+  const after = await readRestoreSeries(calendar, calendarId, series.id!);
+  if (after && leftAs(after)) return current;
+  if (before?.attendeesOmitted || after?.attendeesOmitted) throw new Error(COULD_NOT_CONFIRM);
+  if ([before, after].some(parent => parent && Number.isFinite(lengthOf(parent)))) throw new Error(CHANGED_SINCE);
+  // A retry compares with the occurrence already judged safe, which may have inherited a newer duration.
+  if (leftAs(judged ?? series)) return current;
+  throw new Error(COULD_NOT_CONFIRM);
+}
+
+type PatchFieldState = 'observed' | 'write' | 'different' | 'unconfirmed' | 'superseded' | 'skipped' | 'restored';
+type PatchFieldOutcome = { field: string; state: PatchFieldState };
+
+function establishesPart(entry: CalendarEvent, field: string) {
+  const hasTimes = Number.isFinite(lengthOf(entry));
+  // An unfiltered active event can omit cleared text. A sparse response only establishes text it provides.
+  return field === 'time' ? hasTimes : field in entry || hasTimes;
+}
+
+function patchFieldOutcomes(
+  entry: CalendarEvent, desired: CalendarEvent, fields: string[], parent: CalendarEvent | undefined,
+  fallback: CalendarEvent, refused?: PatchFieldOutcome[],
+): PatchFieldOutcome[] {
+  return fields.map(field => {
+    let state: PatchFieldState = 'unconfirmed';
+    const previous = refused?.find(result => result.field === field);
+    if (establishesPart(entry, field) && establishesPart(desired, field)) {
+      if (samePart(entry, desired, field)) state = 'observed';
+      else if (previous?.state === 'observed') state = 'superseded';
+      else if (parent && establishesPart(parent, field)) state = inheritedPart(entry, parent, field) ? 'write' : 'different';
+      else if (establishesPart(fallback, field) && (refused
+        ? samePart(entry, fallback, field)
+        : inheritedPart(entry, fallback, field))) state = 'write';
+    }
+    if (state === 'write' && refused && previous?.state !== 'write') state = 'skipped';
+    return { field, state };
+  });
+}
+
+async function restorePatchFields(
+  calendar: calendar_v3.Calendar, calendarId: string, series: CalendarEvent, listed: CalendarEvent,
+  change: SingleChange, fields: string[], readSeriesAfterListing: () => Promise<CalendarEvent | undefined>,
+) {
+  let entry = listed;
+  const needsRestoration = (snapshot: CalendarEvent, field: string) =>
+    !establishesPart(snapshot, field) || !samePart(snapshot, change.entry, field);
+  const parent = fields.some(field => needsRestoration(entry, field)) ? await readSeriesAfterListing() : undefined;
+  let results = patchFieldOutcomes(entry, change.entry, fields, parent, series);
+  if (results.some(result => result.state === 'different')) {
+    const fresh = await readRestoreOccurrence(calendar, calendarId, listed).catch(error => {
+      logger.warn({ error: describeRestoreError(error) }, 'Could not refresh the entry to check which details came from the series');
+      return undefined;
+    });
+    if (fresh) {
+      if (fresh.status === 'cancelled') throw new Error(RESTORATION_CANCELLED);
+      entry = fresh;
+      results = patchFieldOutcomes(entry, change.entry, fields, parent, series);
+    } else {
+      results = results.map(result => result.state === 'different' ? { ...result, state: 'unconfirmed' } : result);
+    }
+  }
+
+  const write = async (parts: string[]) => (await calendar.events.patch({
+    calendarId, eventId: listed.id!, sendUpdates: 'none',
+    requestBody: Object.fromEntries(parts.flatMap(part => part === 'time'
+      ? [['start', change.entry.start], ['end', change.entry.end]]
+      : [[part, (change.entry as Record<string, unknown>)[part] ?? '']])),
+  }, restorationVersion(entry))).data;
+
+  let failure: string | undefined;
+  let versionRefused = false;
+  for (const retry of [false, true]) {
+    const parts = results.filter(result => result.state === 'write').map(result => result.field);
+    if (parts.length === 0) break;
+    let response: CalendarEvent;
+    try {
+      response = await write(parts);
+    } catch (error) {
+      versionRefused = extractHttpStatus(error) === 412;
+      if (retry || !versionRefused) {
+        failure = versionRefused ? VERSION_CHANGED_AGAIN : describeRestoreError(error);
+        break;
+      }
+      let fresh: CalendarEvent;
+      try {
+        fresh = await readRestoreOccurrence(calendar, calendarId, listed);
+      } catch (readError) {
+        failure = `the entry could not be read again after its version changed. ${describeRestoreError(readError)}`;
+        break;
+      }
+      if (fresh.status === 'cancelled') throw new Error(RESTORATION_CANCELLED);
+      const freshParent = parts.some(field => needsRestoration(fresh, field))
+        ? await readRestoreSeries(calendar, calendarId, series.id!)
+        : undefined;
+      results = patchFieldOutcomes(fresh, change.entry, fields, freshParent, entry, results);
+      entry = fresh;
+      continue;
+    }
+    const verifiedResponse = response && sameOccurrence(response, listed);
+    if (verifiedResponse && response.status === 'cancelled') throw new Error(RESTORATION_CANCELLED);
+    results = results.map(result => {
+      const { field, state } = result;
+      if (verifiedResponse && establishesPart(response, field)) {
+        if (samePart(response, change.entry, field)) return { field, state: 'observed' };
+        if (state === 'write' || state === 'observed' || !samePart(response, entry, field)) return { field, state: 'superseded' };
+        return result;
+      }
+      return state === 'write' ? { field, state: 'restored' } : result;
+    });
+    break;
+  }
+  const reasons = results.flatMap(({ field, state }) => {
+    switch (state) {
+      case 'different': return [`${field} on that entry differed from the series, so the tool left it as it was`];
+      case 'unconfirmed': return [`the tool could not confirm whether ${field} came from the series, so it was left as it was`];
+      case 'superseded': return [`${field} was no longer in place at the latest read`];
+      case 'skipped': return [`${field} was still missing at the latest read and was outside the update being retried`];
+      default: return [];
+    }
+  });
+  const kept = results.some(result => result.state === 'observed' || result.state === 'restored');
+  if (failure) {
+    const parts = results.filter(result => result.state === 'write').map(result => result.field);
+    const qualifier = versionRefused && kept ? ' Kept details were last seen before Google refused the update.' : '';
+    reasons.push(`the tool could not confirm restoration of ${parts.join(', ')} (${failure})${qualifier}`);
+  }
+  return { kept, reasons };
+}
+
+/** Match saved changes to unique dates in the new series, and report any detail that could not be kept. */
+async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: string, series: CalendarEvent, zone: string | undefined, changes: SingleChange[]) {
+  const seriesId = series.id!;
   const kept: SingleChangeOutcome[] = [];
   const notKept: SingleChangeOutcome[] = [];
   if (changes.length === 0) return { kept, notKept };
@@ -252,6 +444,10 @@ async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: 
     const reason = `the series' entries could not be read back: ${describeRestoreError(error)}`;
     return { kept, notKept: changes.map(change => ({ date: change.date, change: describeChange(change), reason })) };
   }
+  // Pending PATCH fields share a series read after listing. A match with the write response can be a
+  // per-date override if the series has since changed.
+  let seriesAfterListing: Promise<CalendarEvent | undefined> | undefined;
+  const readSeriesAfterListing = () => seriesAfterListing ??= readRestoreSeries(calendar, calendarId, seriesId);
   for (const change of changes) {
     const outcome = { date: change.date, change: describeChange(change) };
     // A date is matched only when it holds one entry of the series before and after, deleted ones counted:
@@ -267,37 +463,46 @@ async function restoreSingleChanges(calendar: calendar_v3.Calendar, calendarId: 
         kept.push(outcome);
         continue;
       }
-      if (!target || target.status === 'cancelled') {
+      if (!target) {
         notKept.push({ ...outcome, reason: 'the series no longer has one entry on that date' });
+        continue;
+      }
+      if (target.status === 'cancelled') throw new Error(RESTORATION_CANCELLED);
+      if (change.deleted) {
+        const current = await deletionToPutBack(calendar, calendarId, series, target);
+        const remove = (entry: CalendarEvent) => calendar.events.delete(
+          { calendarId, eventId: target.id!, sendUpdates: 'none' }, restorationVersion(entry));
+        if (current) {
+          try {
+            await remove(current);
+          } catch (error) {
+            if (extractHttpStatus(error) !== 412) throw error;
+            const fresh = await deletionToPutBack(calendar, calendarId, series, target, current);
+            if (fresh) await remove(fresh);
+          }
+        }
+        kept.push(outcome);
         continue;
       }
       // Only times, deletions and plain text are written back: guests, reminders and other details are
       // nested or carry other people's replies, so they are reported for the person to redo instead.
       const left = change.edited.filter(field => !TEXT_FIELDS.has(field));
-      if (change.deleted) {
-        await calendar.events.delete({ calendarId, eventId: target.id!, sendUpdates: 'none' });
-      } else {
-        const requestBody: calendar_v3.Schema$Event = {
-          ...(change.moved && !(sameInstant(target.start, change.entry.start) && sameInstant(target.end, change.entry.end))
-            ? { start: change.entry.start, end: change.entry.end } : {}),
-          ...Object.fromEntries(differingFields(change.entry, target).filter(field => TEXT_FIELDS.has(field) && change.edited.includes(field))
-            .map(field => [field, (change.entry as Record<string, unknown>)[field] ?? ''])),
-        };
-        if (Object.keys(requestBody).length > 0) {
-          await calendar.events.patch({ calendarId, eventId: target.id!, sendUpdates: 'none', requestBody });
-        }
-      }
-      if (change.deleted || change.moved || left.length < change.edited.length) kept.push(outcome);
+      const restorable = [...(change.moved ? ['time'] : []), ...change.edited.filter(field => TEXT_FIELDS.has(field))];
+      const patch = await restorePatchFields(calendar, calendarId, series, target, change, restorable, readSeriesAfterListing);
+      if (patch.kept) kept.push(outcome);
+      for (const reason of patch.reasons) notKept.push({ ...outcome, reason });
       if (left.length > 0) notKept.push({ ...outcome, reason: `these details changed on that entry are not carried over: ${left.join(', ')}` });
     } catch (error) {
-      notKept.push({ ...outcome, reason: describeRestoreError(error) });
+      const reason = extractHttpStatus(error) === 412
+        ? `the tool could not confirm cancellation because ${VERSION_CHANGED_AGAIN}`
+        : describeRestoreError(error);
+      notKept.push({ ...outcome, reason });
     }
   }
   return { kept, notKept };
 }
 
 export class CalendarService {
-  private oauth2Client!: OAuth2Client;
   private driveService?: DriveService;
   private initialized = false;
 
@@ -307,7 +512,7 @@ export class CalendarService {
   public async initialize(): Promise<void> {
     try {
       const accountManager = getAccountManager();
-      this.oauth2Client = await accountManager.getAuthClient();
+      await accountManager.getAuthClient();
       this.driveService = new DriveService();
       await this.driveService.ensureInitialized();
       this.initialized = true;
@@ -398,8 +603,10 @@ export class CalendarService {
         );
       }
 
-      this.oauth2Client.setCredentials(tokenStatus.token);
-      return google.calendar({ version: 'v3', auth: this.oauth2Client });
+      // The account's own OAuth client: the shared one would carry whichever account set it last.
+      const auth = await accountManager.getAuthClientFor(email);
+      auth.setCredentials(tokenStatus.token);
+      return google.calendar({ version: 'v3', auth });
     } catch (error) {
       if (isPassthroughGoogleError(error)) throw error;
       if (error instanceof CalendarError) {
@@ -436,7 +643,7 @@ export class CalendarService {
         const accountManager = getAccountManager();
         const tokenStatus = await accountManager.validateToken(email);
         if (tokenStatus.valid && tokenStatus.token) {
-          this.oauth2Client.setCredentials(tokenStatus.token);
+          (await accountManager.getAuthClientFor(email)).setCredentials(tokenStatus.token);
           return await operation();
         }
         if (!tokenStatus.valid && tokenStatus.canRetry) {
@@ -458,7 +665,7 @@ export class CalendarService {
         const accountManager = getAccountManager();
         const tokenStatus = await accountManager.validateToken(email);
         if (tokenStatus.valid && tokenStatus.token) {
-          this.oauth2Client.setCredentials(tokenStatus.token);
+          (await accountManager.getAuthClientFor(email)).setCredentials(tokenStatus.token);
           return await operation();
         }
       }
@@ -486,77 +693,91 @@ export class CalendarService {
     const driveService = this.driveService;
 
     const resolved: GoogleEventAttachment[] = [];
-    let uploaded = false;
-    try {
-      for (const attachment of attachments) {
-        const label = attachment.name || attachment.driveFileId || 'attachment';
-        if (!attachment.driveFileId && !attachment.content) {
-          throw new CalendarError(
-            `Attachment "${label}" needs either a Drive file ID (driveFileId) or base64 content`,
-            'INVALID_REQUEST',
-            'Nothing was saved to the calendar'
-          );
-        }
-
-        let file: { id?: string | null; name?: string | null; mimeType?: string | null; webViewLink?: string | null };
-        try {
-          const result = attachment.driveFileId
-            ? await driveService.getFileMetadata(email, attachment.driveFileId)
-            : await driveService.uploadFile(email, {
-              name: attachment.name,
-              mimeType: attachment.mimeType,
-              content: Buffer.from(attachment.content!, 'base64'),
-            });
-          file = result.data ?? {};
-          // The file is in Drive from here on, even if what follows fails.
-          if (!attachment.driveFileId) {
-            uploaded = true;
-            // Only a Drive file ID of the expected form is kept: it is quoted in the connector's own text.
-            uploadedFiles.push({ id: file.id && DRIVE_FILE_ID.test(file.id) ? file.id : undefined });
-          }
-        } catch (error) {
-          if (isPassthroughGoogleError(error)) throw error;
-          // An upload that may have reached Drive keeps that mark.
-          throw preserveGoogleRetryDecision(new CalendarError(
-            `Could not ${attachment.driveFileId ? 'find the Drive file for' : 'upload'} attachment "${label}": ${describeError(error)}`,
-            'ATTACHMENT_ERROR',
-            'Nothing was saved to the calendar',
-            error
-          ), error);
-        }
-
-        if (!file.webViewLink) {
-          throw new CalendarError(
-            `Drive returned no link for attachment "${label}"`,
-            'ATTACHMENT_ERROR',
-            'Nothing was saved to the calendar'
-          );
-        }
-        resolved.push({
-          fileUrl: file.webViewLink,
-          title: attachment.name || file.name || 'untitled',
-          mimeType: file.mimeType || attachment.mimeType,
-        });
+    for (const attachment of attachments) {
+      const label = attachment.name || attachment.driveFileId || 'attachment';
+      if (!attachment.driveFileId && !attachment.content) {
+        throw new CalendarError(
+          `Attachment "${label}" needs either a Drive file ID (driveFileId) or base64 content`,
+          'INVALID_REQUEST',
+          'Nothing was saved to the calendar'
+        );
       }
-    } catch (error) {
-      // An earlier attachment is already in Drive: re-running the call would upload it again.
-      if (uploaded) markAfterUpload(error);
-      throw error;
+
+      let file: { id?: string | null; name?: string | null; mimeType?: string | null; webViewLink?: string | null };
+      try {
+        const result = attachment.driveFileId
+          ? await driveService.getFileMetadata(email, attachment.driveFileId)
+          : await driveService.uploadFile(email, {
+            name: attachment.name,
+            mimeType: attachment.mimeType,
+            content: Buffer.from(attachment.content!, 'base64'),
+          });
+        file = result.data ?? {};
+        // The file is in Drive from here on, even if what follows fails.
+        if (!attachment.driveFileId) {
+          // Only a Drive file ID of the expected form is kept: it is quoted in the connector's own text.
+          uploadedFiles.push({ id: file.id && DRIVE_FILE_ID.test(file.id) ? file.id : undefined });
+        }
+      } catch (error) {
+        if (isPassthroughGoogleError(error)) throw error;
+        // An upload that may have reached Drive keeps that mark.
+        throw preserveGoogleRetryDecision(new CalendarError(
+          `Could not ${attachment.driveFileId ? 'find the Drive file for' : 'upload'} attachment "${label}": ${describeError(error)}`,
+          'ATTACHMENT_ERROR',
+          'Nothing was saved to the calendar',
+          error
+        ), error);
+      }
+
+      if (!file.webViewLink) {
+        throw new CalendarError(
+          `Drive returned no link for attachment "${label}"`,
+          'ATTACHMENT_ERROR',
+          'Nothing was saved to the calendar'
+        );
+      }
+      resolved.push({
+        fileUrl: file.webViewLink,
+        title: attachment.name || file.name || 'untitled',
+        mimeType: file.mimeType || attachment.mimeType,
+      });
     }
     return resolved;
   }
 
   /**
-   * Runs the Calendar call for a request that uploaded attachments to Drive. If it fails, the
-   * failure is marked as having written, so a token renewal never re-runs the whole tool call
-   * and uploads the files a second time; the result says to check before trying again.
+   * Runs the uploads and the Calendar call of a request with attachments. Files this call uploaded stay
+   * in Drive, as in 0.5.14, whatever fails, and the reply names each by its driveFileId: not attached
+   * when Google surely made no change (an upload or a later lookup failed, the write was refused, or the
+   * call stopped before writing), otherwise perhaps already attached (`wrote`). A failure after an
+   * upload is marked as having written, so a token renewal never re-runs the whole tool call and
+   * uploads them a second time; the result says to check first.
    */
-  private async afterAttachmentUploads<T>(attachments: CreateEventAttachment[], run: () => Promise<T>): Promise<T> {
+  private async afterAttachmentUploads<A, T>(
+    email: string,
+    uploadedFiles: UploadedFile[],
+    upload: () => Promise<A>,
+    run: (uploaded: A, wrote: () => void) => Promise<T>
+  ): Promise<T> {
+    let written = false;
+    let uploading = true;
     try {
-      return await run();
+      const uploaded = await upload();
+      uploading = false;
+      return await run(uploaded, () => { written = true; });
     } catch (error) {
-      if (attachments.some(attachment => !attachment.driveFileId)) markAfterUpload(error);
-      throw error;
+      // A failure marked as possibly written is an upload whose answer was lost while uploading, and the
+      // Calendar write once the uploads are done: only the second can have attached anything.
+      const mayBeAttached = written || (!uploading && mayHaveWritten(error));
+      const left = uploading && mayHaveWritten(error) ? [...uploadedFiles, { unsure: true }] : uploadedFiles;
+      const conflict = error instanceof CalendarError && error.code === 'CONFLICT' && uploadedFiles.length > 0;
+      const refused = conflict ? eventChanged(left) : error;
+      if (left.length > 0) {
+        markAfterUpload(refused);
+        // Any other failure keeps its own code; the reply still names what is left in Drive.
+        if (!conflict && typeof refused === 'object' && refused !== null) noteFilesLeftInDrive(refused, filesLeftNote(left, mayBeAttached));
+      }
+      throw refused;
     }
   }
 
@@ -609,7 +830,8 @@ export class CalendarService {
         })),
         conferenceId: event.conferenceData.conferenceId || undefined
       } : undefined,
-      colorId: event.colorId || undefined
+      colorId: event.colorId || undefined,
+      etag: event.etag || undefined
     };
   }
 
@@ -765,13 +987,17 @@ export class CalendarService {
    * Create a new calendar event
    */
   async createEvent({ email, summary, description, location, start, end, attendees, attachments = [], calendarId, recurrence, reminders, colorId, transparency }: CreateEventParams): Promise<CreateEventResponse> {
-    const calendar = await this.getCalendarClient(email);
+    // Checks the sign-in before any file is uploaded.
+    await this.getCalendarClient(email);
     const targetCalendarId = assertPathId(calendarId || 'primary', 'calendar_id');
 
     // Resolved once, outside the insert's auth retry, so a retry never uploads twice.
-    const eventAttachments = await this.resolveAttachmentsForInsert(email, attachments);
+    const uploadedFiles: UploadedFile[] = [];
+    const uploadAll = () => this.resolveAttachmentsForInsert(email, attachments, uploadedFiles);
 
-    return this.afterAttachmentUploads(attachments, () => this.handleCalendarOperation(email, async () => {
+    return this.afterAttachmentUploads(email, uploadedFiles, uploadAll, (eventAttachments, wrote) => this.handleCalendarOperation(email, async () => {
+      // Taken after the uploads: this account's own client, with any sign-in renewed while they ran.
+      const calendar = await this.getCalendarClient(email);
       const eventData: calendar_v3.Schema$Event = {
         summary,
         description,
@@ -794,6 +1020,7 @@ export class CalendarService {
           // Calendar drops attachments from the request without this.
           ...(eventAttachments.length > 0 ? { supportsAttachments: true } : {})
         }).catch(markIfMayHaveRun);
+        wrote();
 
         if (!event.id || !event.summary) {
           throw new CalendarError(
@@ -873,17 +1100,35 @@ export class CalendarService {
   /**
    * Manage calendar event responses and updates
    */
-  async manageEvent({ email, eventId, action, comment, newTimes, calendarId, attachments = [], attendees, ...fields }: ManageEventParams): Promise<ManageEventResponse> {
+  async manageEvent({ email, eventId, action, comment, newTimes, calendarId, attachments = [], attendees, expectedEtag, ...fields }: ManageEventParams): Promise<ManageEventResponse> {
     assertPathId(eventId, 'event_id');
-    const calendar = await this.getCalendarClient(email);
+    // Checks the sign-in before any file is uploaded.
+    await this.getCalendarClient(email);
     const targetCalendarId = assertPathId(calendarId || 'primary', 'calendar_id');
 
     // Resolved before the Calendar call and its retry, so that retry never uploads twice.
     const uploads = action === 'update_time' ? attachments : [];
+    // A guest list or a given etag is checked against the event as it is now.
+    const checksVersion = !!attendees || expectedEtag !== undefined;
+    if (uploads.length > 0) {
+      // The event is read before any file goes to Drive: an event that cannot be reached, or one
+      // changed since the caller's read, is refused with no file left behind.
+      await this.handleCalendarOperation(email, async () => {
+        const calendar = await this.getCalendarClient(email);
+        const { data } = await calendar.events.get({ calendarId: targetCalendarId, eventId });
+        // Google still returns a cancelled event (or occurrence) to a read.
+        if (data?.status === 'cancelled') {
+          throw new CalendarError('Event not found', 'NOT_FOUND', `The event ${eventId} has been cancelled`);
+        }
+        if (checksVersion && expectedEtag !== data?.etag) throw eventChanged([]);
+      });
+    }
     const uploadedFiles: UploadedFile[] = [];
-    const newAttachments = await this.resolveAttachmentsForInsert(email, uploads, uploadedFiles);
+    const uploadAll = () => this.resolveAttachmentsForInsert(email, uploads, uploadedFiles);
 
-    return this.afterAttachmentUploads(uploads, () => this.handleCalendarOperation(email, async () => {
+    return this.afterAttachmentUploads(email, uploadedFiles, uploadAll, (newAttachments, wrote) => this.handleCalendarOperation(email, async () => {
+      // Taken after the uploads: this account's own client, with any sign-in renewed while they ran.
+      const calendar = await this.getCalendarClient(email);
       const event = await calendar.events.get({
         calendarId: targetCalendarId,
         eventId
@@ -906,29 +1151,31 @@ export class CalendarService {
                                'tentative';
 
           // Preserve existing attendees, only update current user's response
-          const existingAttendees = event.data.attendees || [];
-          const userIndex = existingAttendees.findIndex(a => a.email?.toLowerCase() === email.toLowerCase());
-          
-          let updatedAttendees;
-          if (userIndex >= 0) {
-            // Update existing attendee's response
-            updatedAttendees = existingAttendees.map((a, i) => 
-              i === userIndex ? { ...a, responseStatus } : a
-            );
-          } else {
-            // Add user as new attendee with their response
-            updatedAttendees = [...existingAttendees, { email, responseStatus }];
-          }
+          const own = (read: CalendarEvent) => (read.attendees || []).find(a => a.email?.toLowerCase() === email.toLowerCase());
+          const reply = (read: CalendarEvent) => {
+            const existingAttendees = read.attendees || [];
+            const userIndex = existingAttendees.findIndex(a => a.email?.toLowerCase() === email.toLowerCase());
+            // The guest list is written from the event as read, so it carries that version too.
+            return calendar.events.patch({
+              calendarId: targetCalendarId,
+              eventId,
+              sendUpdates: 'all',
+              requestBody: {
+                attendees: userIndex >= 0
+                  ? existingAttendees.map((a, i) => i === userIndex ? { ...a, responseStatus } : a)
+                  : [...existingAttendees, { email, responseStatus }]
+              }
+            }, ifUnchanged(read.etag));
+          };
 
-          // The guest list is written from the event as read, so it carries that version too.
-          const { data: updatedEvent } = await calendar.events.patch({
-            calendarId: targetCalendarId,
-            eventId,
-            sendUpdates: 'all',
-            requestBody: {
-              attendees: updatedAttendees
-            }
-          }, ifUnchanged(event.data.etag)).catch(refuseIfChanged([]));
+          const { data: updatedEvent } = await reply(event.data).catch(async (error: unknown) => {
+            if (extractHttpStatus(error) !== 412) throw error;
+            // The event changed after it was read (a title fixed, another guest's reply): the reply is
+            // written again on the fresh version, unless the person's own answer itself changed meanwhile.
+            const fresh = (await calendar.events.get({ calendarId: targetCalendarId, eventId })).data;
+            if (fresh.status === 'cancelled' || own(fresh)?.responseStatus !== own(event.data)?.responseStatus) throw error;
+            return reply(fresh);
+          }).catch(refuseIfChanged([]));
 
           return {
             success: true,
@@ -978,8 +1225,12 @@ export class CalendarService {
             // null is dropped too: an omitted field must never clear what the event has.
             Object.entries(fields).filter(([, value]) => value != null)
           );
+          // The list given is the new guest list, made from the event as the caller read it: if the
+          // event has changed since, a guest someone else added would be dropped, so refuse instead.
+          // A caller who gives an etag without guests gets the same check.
+          if (checksVersion && expectedEtag !== event.data.etag) throw eventChanged(uploadedFiles);
           if (attendees) {
-            // The list given is the new guest list; guests already on it keep their replies.
+            // Guests already on it keep their replies.
             const existing = event.data.attendees ?? [];
             changes.attendees = attendees.map(({ email: guest }) =>
               existing.find(a => a.email?.toLowerCase() === guest.toLowerCase()) ?? { email: guest });
@@ -996,13 +1247,16 @@ export class CalendarService {
             );
           }
 
-          // A new time for a whole series drops the person's changes to single entries of it; keep them.
+          // A new time or repeat rule for a whole series drops the person's changes to single entries
+          // of it; keep them, or report the ones that no longer have a date to go on.
           const series = event.data;
           // The zone counts too: the series repeats by its zone's clock, so a new zone re-keys its entries.
           const newZone = hasNewTime ? newTimes[0].start?.timeZone ?? series.start?.timeZone : series.start?.timeZone;
           const seriesTimeChanges = hasNewTime && !!series.recurrence?.length &&
             (!sameInstant(newTimes[0].start, series.start) || !sameInstant(newTimes[0].end, series.end) || newZone !== series.start?.timeZone);
-          const singleChanges = seriesTimeChanges ? await readSingleChanges(calendar, targetCalendarId, series) : [];
+          const seriesRuleChanges = !!series.recurrence?.length && !!changes.recurrence &&
+            stable(changes.recurrence) !== stable(series.recurrence);
+          const singleChanges = seriesTimeChanges || seriesRuleChanges ? await readSingleChanges(calendar, targetCalendarId, series) : [];
 
           const { data: updatedEvent } = await calendar.events.patch({
             calendarId: targetCalendarId,
@@ -1016,8 +1270,10 @@ export class CalendarService {
             ...(newAttachments.length > 0 ? { supportsAttachments: true } : {})
           // The guest list and the attachments are written from the event as read: if it has
           // changed since, Google refuses the edit rather than losing the other change.
-          }, readDependent ? ifUnchanged(event.data.etag) : {}).catch(refuseIfChanged(uploadedFiles, markIfMayHaveRun));
-          const { kept, notKept } = await restoreSingleChanges(calendar, targetCalendarId, eventId, updatedEvent.start?.timeZone ?? newZone ?? undefined, singleChanges);
+          // A caller's etag holds for the write too, whatever it changes.
+          }, readDependent || checksVersion ? ifUnchanged(event.data.etag) : {}).catch(refuseIfChanged(uploadedFiles, markIfMayHaveRun));
+          wrote();
+          const { kept, notKept } = await restoreSingleChanges(calendar, targetCalendarId, { ...updatedEvent, id: eventId }, updatedEvent.start?.timeZone ?? newZone ?? undefined, singleChanges);
 
           return {
             success: true,
@@ -1121,6 +1377,8 @@ export class CalendarService {
 /** A file this call uploaded to Drive to attach it, by its Drive ID only: a name may come from outside. */
 interface UploadedFile {
   id?: string;
+  /** An upload whose answer was lost: a file may be in Drive, its ID unknown. */
+  unsure?: boolean;
 }
 
 const DRIVE_FILE_ID = /^[A-Za-z0-9_-]{1,200}$/;
@@ -1138,22 +1396,41 @@ function ifUnchanged(etag: string | null | undefined): { headers?: Record<string
 function refuseIfChanged(uploadedFiles: UploadedFile[], otherwise: (error: unknown) => never = error => { throw error; }) {
   return (error: unknown): never => {
     if (extractHttpStatus(error) !== 412) return otherwise(error);
-    const ids = uploadedFiles.flatMap(file => (file.id ? [file.id] : []));
-    const named = ids.length === uploadedFiles.length;
-    throw new CalendarError(
-      !uploadedFiles.length
-        ? 'The event changed while it was being edited, so the event was not changed.'
-        : named
-          ? `The event changed while it was being edited, so the event was not changed. Files were already uploaded to Drive and are not attached; their driveFileId values: ${ids.join(', ')}.`
-          : `The event changed while it was being edited, so the event was not changed. ${uploadedFiles.length} file(s) were already uploaded to Drive and are not attached.`,
-      'CONFLICT',
-      !uploadedFiles.length
-        ? 'Read the event again, then make the edit again.'
-        : named
-          ? 'Read the event again, then make the edit again, attaching these files by their driveFileId instead of uploading them again.'
-          : 'Read the event again, find the uploaded files in Drive, then make the edit again attaching them by their driveFileId instead of uploading them again.'
-    );
+    throw eventChanged(uploadedFiles);
   };
+}
+
+/**
+ * What the reply says about files this call uploaded that are still in Drive: not attached when Calendar
+ * cannot have written, otherwise perhaps already attached. Every ID known is named.
+ */
+function filesLeftNote(uploadedFiles: UploadedFile[], mayBeAttached = false): string {
+  const sure = uploadedFiles.filter(file => !file.unsure);
+  const ids = sure.flatMap(file => (file.id ? [file.id] : []));
+  const where = mayBeAttached
+    ? 'were uploaded to Drive and may already be attached to the event; check the event before removing them or attaching them again'
+    : 'were already uploaded to Drive and are not attached';
+  const notes: string[] = [];
+  if (sure.length > 0 && ids.length === sure.length) notes.push(`Files ${where}; their driveFileId values: ${ids.join(', ')}.`);
+  else if (sure.length > 0 && ids.length === 0) notes.push(`${sure.length} file(s) ${where}.`);
+  else if (sure.length > 0) notes.push(`${sure.length} file(s) ${where}; the driveFileId values known: ${ids.join(', ')}.`);
+  if (uploadedFiles.some(file => file.unsure)) notes.push('The answer to an upload was lost, so a file may be in Drive with its driveFileId unknown; look for it in Drive before uploading it again.');
+  return notes.join(' ');
+}
+
+function eventChanged(uploadedFiles: UploadedFile[]): CalendarError {
+  const named = uploadedFiles.every(file => file.id);
+  return new CalendarError(
+    !uploadedFiles.length
+      ? 'The event changed while it was being edited, so the event was not changed.'
+      : `The event changed while it was being edited, so the event was not changed. ${filesLeftNote(uploadedFiles)}`,
+    'CONFLICT',
+    !uploadedFiles.length
+      ? 'Read the event again, then make the edit again.'
+      : named
+        ? 'Read the event again, then make the edit again, attaching these files by their driveFileId instead of uploading them again.'
+        : 'Read the event again, find the uploaded files in Drive, then make the edit again attaching them by their driveFileId instead of uploading them again.'
+  );
 }
 
 function markAfterUpload(error: unknown): void {

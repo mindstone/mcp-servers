@@ -52,6 +52,15 @@ export class GoogleOAuthClient {
   }
 
   /**
+   * A new client of its own, for one account's credentials. Every account and every refresh gets its
+   * own, so one account's tokens are never set on a client another account's call is using.
+   */
+  async createAuthClient(): Promise<OAuth2Client> {
+    await this.ensureInitialized();
+    return new CoordinatedOAuth2Client(this.clientId!, this.clientSecret!);
+  }
+
+  /**
    * Synchronous access to OAuth2Client - only use after initialization is confirmed.
    * @throws Error if called before initialization
    */
@@ -118,10 +127,11 @@ export class GoogleOAuthClient {
     await this.ensureInitialized();
     logger.info('Refreshing access token');
     try {
-      this.oauth2Client!.setCredentials({
+      const client = await this.createAuthClient();
+      client.setCredentials({
         refresh_token: refreshToken
       });
-      const { credentials } = await this.oauth2Client!.refreshAccessToken();
+      const { credentials } = await client.refreshAccessToken();
       logger.info('Successfully refreshed access token');
       return credentials;
     } catch (error) {

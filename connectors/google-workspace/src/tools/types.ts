@@ -99,31 +99,6 @@ export interface SendEmailArgs extends BaseToolArguments, EmailContent {
 
 // Calendar Types
 /**
- * Parameters for listing calendars the user has access to
- * @property email - The user's email address for authentication
- */
-export interface ListCalendarsArgs extends BaseToolArguments {
-  // No additional parameters - just uses email from base
-}
-
-/**
- * Parameters for listing calendar events
- * @property email - Calendar owner's email
- * @property query - Optional text search within events
- * @property maxResults - Maximum events to return
- * @property timeMin - Start of time range (ISO-8601)
- * @property timeMax - End of time range (ISO-8601)
- * @property calendarId - Calendar ID to read events from (defaults to 'primary')
- */
-export interface CalendarEventParams extends BaseToolArguments {
-  query?: string;
-  maxResults?: number; // Default: 10
-  timeMin?: string; // ISO-8601 format
-  timeMax?: string; // ISO-8601 format
-  calendarId?: string; // Defaults to 'primary'
-}
-
-/**
  * Time specification for calendar events
  * @property dateTime - Event time in ISO-8601 format
  * @property timeZone - IANA timezone identifier

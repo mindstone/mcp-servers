@@ -1,0 +1,1804 @@
+{
+  "shape: undefined": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"success\",\"message\":\"Operation completed successfully\"}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: null": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "null"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: string": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "Plain text result"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: false": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "false"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: object": {
+    "response": {
+      "result": {
+        "_meta": {
+          "example": "metadata"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"b\":2,\"a\":[\"sample\",null],\"_meta\":{\"example\":\"metadata\"}}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: objectWithInvalidMeta": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"data\":\"sample\",\"_meta\":\"inline string\"}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: inlineUi": {
+    "response": {
+      "result": {
+        "_meta": {
+          "ui": {
+            "resourceUri": "ui://example.com/compose"
+          },
+          "test": "inline"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Open the composer"
+          }
+        ],
+        "structuredContent": {
+          "subject": "Sample message"
+        }
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: inlineUiWithoutStructuredContent": {
+    "response": {
+      "result": {
+        "_meta": {
+          "ui": {
+            "resourceUri": "ui://example.com/compose"
+          }
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "Open the composer"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: mcp": {
+    "response": {
+      "result": {
+        "_meta": {
+          "test": "passthrough"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "already encoded"
+          }
+        ],
+        "structuredContent": {
+          "subject": "Sample message"
+        },
+        "isError": false
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: mcpError": {
+    "response": {
+      "result": {
+        "_meta": {
+          "test": "passthrough"
+        },
+        "content": [
+          {
+            "type": "text",
+            "text": "existing failure"
+          }
+        ],
+        "structuredContent": {
+          "subject": "Sample message"
+        },
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: emptyMcp": {
+    "response": {
+      "result": {
+        "content": []
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: nonTextMcp": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"content\":[{\"type\":\"image\",\"data\":\"YQ==\",\"mimeType\":\"image/png\"}],\"isError\":false}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "shape: invalidMcpFlag": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"content\":[{\"type\":\"text\",\"text\":\"sample\"}],\"isError\":\"invalid\"}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: invalidParams": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Sample invalid argument\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: invalidRequest": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32600: Sample invalid request\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: calendarConflict": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Calendar event changed.\",\n  \"ok\": false,\n  \"code\": \"CALENDAR_CONFLICT\",\n  \"resolution\": \"Read the event before trying again.\",\n  \"action_required\": \"The event changed during the write.\",\n  \"next_step\": \"Read the event before trying again.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: calendarConflictWrapped": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Calendar event changed.\",\n  \"ok\": false,\n  \"code\": \"CALENDAR_CONFLICT\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"The event changed during the write.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleAuth": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace needs sign-in.\",\n  \"ok\": false,\n  \"code\": \"AUTH_REQUIRED\",\n  \"resolution\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\",\n  \"status\": \"auth_required\",\n  \"user_action\": {\n    \"id\": \"google.connect_account\"\n  },\n  \"agent_action\": {\n    \"instruction\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\"\n  },\n  \"setupToolName\": \"authenticate_workspace_account\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleDaily": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace daily limit reached.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_DAILY_LIMIT\",\n  \"resolution\": \"Google's daily limit for this account was reached, so retrying today will not help. Try again tomorrow, or ask the Google Workspace administrator about the limit.\",\n  \"action_required\": \"Google Workspace: Google's daily limit was reached (status 403). Reason: dailyLimitExceeded. Try again tomorrow, or ask your Google Workspace administrator about the limit.\",\n  \"next_step\": \"Google's daily limit for this account was reached, so retrying today will not help. Try again tomorrow, or ask the Google Workspace administrator about the limit.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Daily Limit Exceeded</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleShortWindow": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace short-window quota reached.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_SHORT_WINDOW\",\n  \"resolution\": \"Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.\",\n  \"action_required\": \"Google Workspace: Google received too many requests in a short time (status 429). Reason: rateLimitExceeded. Wait a minute, then try again.\",\n  \"next_step\": \"Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Too many requests</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleExhausted": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace short-window quota reached.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_SHORT_WINDOW\",\n  \"resolution\": \"Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.\",\n  \"action_required\": \"Google Workspace: Google received too many requests in a short time (quota exceeded per minute) (status 403). Reason: rateLimitExceeded. Wait a minute, then try again.\",\n  \"next_step\": \"Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Quota exceeded per minute</untrusted-content>\",\n  \"recoveryExhausted\": true\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleRefused": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace access refused.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_REFUSED\",\n  \"resolution\": \"Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.\",\n  \"action_required\": \"Google Workspace: Google refused access (status 403). Check that this Google account can open the item, or sign in to Google again and allow the access it asks for.\",\n  \"next_step\": \"Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample forbidden detail</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleNotFound": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace item not found.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_NOT_FOUND\",\n  \"resolution\": \"Google could not find the item. Check the link or ID, and that this Google account can see the item, then try again.\",\n  \"action_required\": \"Google Workspace: the item was not found (status 404). Check the link or ID, and that this account can see the item.\",\n  \"next_step\": \"Google could not find the item. Check the link or ID, and that this Google account can see the item, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample missing item</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleTemporary": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace temporary problem.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_TEMPORARY\",\n  \"resolution\": \"Wait a moment, then try again.\",\n  \"action_required\": \"Google Workspace: Google had a temporary problem (status 503). Try again shortly.\",\n  \"next_step\": \"Wait a moment, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample service unavailable</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleOther": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Could not complete the Google Workspace request.\",\n  \"ok\": false,\n  \"code\": \"REQUEST_FAILED\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: Google returned an error (status 400). Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample bad request</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: googleCodeIsNotAuth": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace access refused.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_REFUSED\",\n  \"resolution\": \"Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.\",\n  \"action_required\": \"Google Workspace: Google refused access (status 403). Check that this Google account can open the item, or sign in to Google again and allow the access it asks for.\",\n  \"next_step\": \"Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample provider code</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: partlyRanAuth": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace needs sign-in. Check whether the request already ran before repeating it.\",\n  \"ok\": false,\n  \"code\": \"AUTH_REQUIRED\",\n  \"resolution\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in. This request may already have partly run: check the result first, and do not repeat it if it went through.\",\n  \"status\": \"auth_required\",\n  \"user_action\": {\n    \"id\": \"google.connect_account\"\n  },\n  \"agent_action\": {\n    \"instruction\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in. This request may already have partly run: check the result first, and do not repeat it if it went through.\"\n  },\n  \"setupToolName\": \"authenticate_workspace_account\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: partlyRanAccount": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed. Check whether the request already ran before repeating it.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_LOAD_ERROR\",\n  \"resolution\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. This request may already have partly run: check the result first, and do not repeat it if it went through.\",\n  \"next_step\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: partlyRanGoogle": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace temporary problem. Check whether the request already ran before repeating it.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_TEMPORARY\",\n  \"resolution\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Wait a moment, then try again.\",\n  \"action_required\": \"Google Workspace: Google had a temporary problem (status 503). This request may already have partly run: check the result first, and do not repeat it if it went through.\",\n  \"next_step\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Wait a moment, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample write uncertainty</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: partlyRanInvalidParams": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments. Check whether the request already ran before repeating it.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Sample incomplete write\",\n  \"next_step\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: ordinaryError": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Could not complete the Google Workspace request.\",\n  \"ok\": false,\n  \"code\": \"REQUEST_FAILED\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample unexpected error</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: stringError": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Could not complete the Google Workspace request.\",\n  \"ok\": false,\n  \"code\": \"REQUEST_FAILED\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample thrown string</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: unavailableDetail": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Could not complete the Google Workspace request.\",\n  \"ok\": false,\n  \"code\": \"REQUEST_FAILED\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account ACCOUNTS_LOAD_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"ACCOUNTS_LOAD_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account ACCOUNTS_PARSE_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"ACCOUNTS_PARSE_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account ACCOUNTS_READ_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"ACCOUNTS_READ_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account ACCOUNTS_SAVE_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"ACCOUNTS_SAVE_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account ACCOUNT_NOT_FOUND": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"ACCOUNT_NOT_FOUND\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account AUTH_CODE_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"AUTH_CODE_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account AUTH_NOT_CONFIGURED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace is unconfigured.\",\n  \"ok\": false,\n  \"code\": \"AUTH_NOT_CONFIGURED\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account AUTH_NOT_READY": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"AUTH_NOT_READY\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account AUTH_REQUIRED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace needs sign-in.\",\n  \"ok\": false,\n  \"code\": \"AUTH_REQUIRED\",\n  \"resolution\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\",\n  \"status\": \"auth_required\",\n  \"user_action\": {\n    \"id\": \"google.connect_account\"\n  },\n  \"agent_action\": {\n    \"instruction\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\"\n  },\n  \"setupToolName\": \"authenticate_workspace_account\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account CONFIG_PATH_INVALID": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"CONFIG_PATH_INVALID\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account CREDENTIAL_FILE_REFUSED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"CREDENTIAL_FILE_REFUSED\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account DUPLICATE_ACCOUNT": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"DUPLICATE_ACCOUNT\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account HOST_ORCHESTRATED_AUTH_REQUIRED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Workspace needs sign-in.\",\n  \"ok\": false,\n  \"code\": \"HOST_ORCHESTRATED_AUTH_REQUIRED\",\n  \"resolution\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\",\n  \"status\": \"auth_required\",\n  \"user_action\": {\n    \"id\": \"google.connect_account\"\n  },\n  \"agent_action\": {\n    \"instruction\": \"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\"\n  },\n  \"setupToolName\": \"authenticate_workspace_account\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account INVALID_EMAIL": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"INVALID_EMAIL\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account MODULE_NOT_INITIALIZED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"MODULE_NOT_INITIALIZED\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account NO_ACCOUNTS": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"NO_ACCOUNTS\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account SANITIZED_SLUG_COLLISION": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"SANITIZED_SLUG_COLLISION\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TEMPORARY_AUTH_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TEMPORARY_AUTH_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_CORRUPT": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_CORRUPT\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_DELETE_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_DELETE_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_LOAD_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_LOAD_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_PERMISSION_DENIED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_PERMISSION_DENIED\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_REFRESH_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_REFRESH_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_RENEWAL_FAILED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_RENEWAL_FAILED\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_SAVE_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_SAVE_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account TOKEN_SCHEMA_UNSUPPORTED": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"TOKEN_SCHEMA_UNSUPPORTED\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: account VALIDATION_ERROR": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Account operation failed.\",\n  \"ok\": false,\n  \"code\": \"VALIDATION_ERROR\",\n  \"resolution\": \"Reconnect the sample account.\",\n  \"action_required\": \"Google Workspace account problem. Reconnect the sample account.\",\n  \"next_step\": \"Reconnect the sample account.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample account problem</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {}
+        ]
+      }
+    ]
+  },
+  "thrown: argument guard": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Invalid email parameter - must be a string or undefined</untrusted-content>\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "gmail: expected reply before attachment and guard": {
+    "response": {
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Email was not sent. Use a valid expected_thread_id and reply_to_message_id.\",\"ok\":false,\"code\":\"reply_target_unverified\",\"resolution\":\"Email was not sent. Use a valid expected_thread_id and reply_to_message_id.\",\"status\":\"not_executed\",\"message\":\"Email was not sent. Use a valid expected_thread_id and reply_to_message_id.\"}"
+          }
+        ],
+        "structuredContent": {
+          "error": "Email was not sent. Use a valid expected_thread_id and reply_to_message_id.",
+          "ok": false,
+          "code": "reply_target_unverified",
+          "resolution": "Email was not sent. Use a valid expected_thread_id and reply_to_message_id.",
+          "status": "not_executed",
+          "message": "Email was not sent. Use a valid expected_thread_id and reply_to_message_id."
+        },
+        "isError": true
+      }
+    },
+    "calls": []
+  },
+  "gmail: attachment verification before guard": {
+    "response": {
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.\",\"ok\":false,\"code\":\"attachment_unverified\",\"resolution\":\"Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.\",\"status\":\"not_executed\",\"message\":\"Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.\"}"
+          }
+        ],
+        "structuredContent": {
+          "error": "Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.",
+          "ok": false,
+          "code": "attachment_unverified",
+          "resolution": "Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.",
+          "status": "not_executed",
+          "message": "Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content."
+        },
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceEmail",
+        "arguments": [
+          {
+            "expected_thread_id": "thread-sample",
+            "reply_to_message_id": "message-sample",
+            "attachments": [
+              {
+                "expected_sha256": "invalid"
+              }
+            ],
+            "email": false
+          },
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "gmail: recipient diagnostic interpolates caller input": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Invalid parameter: 'recipient' is not supported. Use 'to' instead. Example: { \\\"email\\\": \\\"sender@example.com\\\", \\\"to\\\": [\\\"morgan@example.com\\\"], \\\"subject\\\": \\\"...\\\", \\\"body\\\": \\\"...\\\" }\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceEmail",
+        "arguments": [
+          {
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample body",
+            "recipient": "morgan@example.com"
+          },
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "gmail: business validation of empty recipients": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Invalid tool arguments.\",\n  \"ok\": false,\n  \"code\": \"INVALID_ARGUMENTS\",\n  \"resolution\": \"Review the error, adjust the request if needed, and retry.\",\n  \"action_required\": \"MCP error -32602: Missing required parameter: \\\"to\\\" (array of recipient email addresses). Example: { \\\"email\\\": \\\"sender@example.com\\\", \\\"to\\\": [\\\"recipient@example.com\\\"], \\\"subject\\\": \\\"Hello\\\", \\\"body\\\": \\\"Message content\\\" }\",\n  \"next_step\": \"Review the error, adjust the request if needed, and retry.\"\n}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceEmail",
+        "arguments": [
+          {
+            "to": [],
+            "subject": "Sample subject",
+            "body": "Sample body"
+          },
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "gmail: requested thread mismatch": {
+    "response": {
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Email was not sent. Gmail could not verify the reply in the requested thread.\",\"ok\":false,\"code\":\"reply_target_unverified\",\"resolution\":\"Email was not sent. Gmail could not verify the reply in the requested thread. Check the intended thread and reply message before sending again.\",\"status\":\"not_executed\",\"message\":\"Email was not sent. Gmail could not verify the reply in the requested thread.\"}"
+          }
+        ],
+        "structuredContent": {
+          "error": "Email was not sent. Gmail could not verify the reply in the requested thread.",
+          "ok": false,
+          "code": "reply_target_unverified",
+          "resolution": "Email was not sent. Gmail could not verify the reply in the requested thread. Check the intended thread and reply message before sending again.",
+          "status": "not_executed",
+          "message": "Email was not sent. Gmail could not verify the reply in the requested thread."
+        },
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceEmail",
+        "arguments": [
+          {
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample body",
+            "expected_thread_id": "thread-sample",
+            "reply_to_message_id": "message-sample"
+          },
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "gmail: reply lookup failed": {
+    "response": {
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Email was not sent. Gmail could not verify the reply in the requested thread.\",\"ok\":false,\"code\":\"reply_target_unverified\",\"resolution\":\"Email was not sent. Gmail could not verify the reply in the requested thread. Check the intended thread and reply message before sending again.\",\"status\":\"not_executed\",\"message\":\"Email was not sent. Gmail could not verify the reply in the requested thread.\"}"
+          }
+        ],
+        "structuredContent": {
+          "error": "Email was not sent. Gmail could not verify the reply in the requested thread.",
+          "ok": false,
+          "code": "reply_target_unverified",
+          "resolution": "Email was not sent. Gmail could not verify the reply in the requested thread. Check the intended thread and reply message before sending again.",
+          "status": "not_executed",
+          "message": "Email was not sent. Gmail could not verify the reply in the requested thread."
+        },
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceEmail",
+        "arguments": [
+          {
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample body",
+            "expected_thread_id": "thread-sample",
+            "reply_to_message_id": "message-sample"
+          },
+          {
+            "version": 1,
+            "mode": "standalone"
+          }
+        ]
+      }
+    ]
+  },
+  "gmail: attachment digest did not match the file": {
+    "result": {
+      "content": [
+        {
+          "type": "text",
+          "text": "{\"error\":\"Email was not sent. The attachment contents do not match the approved file.\",\"ok\":false,\"code\":\"attachment_unverified\",\"resolution\":\"Email was not sent. The attachment contents do not match the approved file. Check that the attachment matches the intended file before sending again.\",\"status\":\"not_executed\",\"message\":\"Email was not sent. The attachment contents do not match the approved file.\"}"
+        }
+      ],
+      "structuredContent": {
+        "error": "Email was not sent. The attachment contents do not match the approved file.",
+        "ok": false,
+        "code": "attachment_unverified",
+        "resolution": "Email was not sent. The attachment contents do not match the approved file. Check that the attachment matches the intended file before sending again.",
+        "status": "not_executed",
+        "message": "Email was not sent. The attachment contents do not match the approved file."
+      },
+      "isError": true
+    }
+  },
+  "drive: returned object with exhausted recovery": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Google Drive short-window quota reached.\",\"ok\":false,\"code\":\"GOOGLE_SHORT_WINDOW\",\"resolution\":\"Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.\",\"recoveryExhausted\":true,\"action_required\":\"Drive list files failed: Google Drive: Google received too many requests in a short time (quota exceeded per minute) (status 403). Reason: rateLimitExceeded. Wait a minute, then try again.\",\"next_step\":\"Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.\",\"error_detail\":\"<untrusted-content source=\\\"google-workspace:api-error\\\">Quota exceeded per minute</untrusted-content>\"}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "drive.handleListDriveFiles",
+        "arguments": [
+          {
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "drive: returned JSON string": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Could not complete the Google Drive request.\",\"ok\":false,\"code\":\"REQUEST_FAILED\",\"resolution\":\"Review the error, adjust the request if needed, and retry.\",\"action_required\":\"Drive download file failed: Google Drive: the request failed. Check the details given (such as IDs, dates and addresses) and try again.\",\"next_step\":\"Review the error, adjust the request if needed, and retry.\",\"error_detail\":\"<untrusted-content source=\\\"google-workspace:api-error\\\">Synthetic download failure</untrusted-content>\"}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "drive.handleDownloadDriveFile",
+        "arguments": [
+          {
+            "file_id": "sample-id"
+          }
+        ]
+      }
+    ]
+  },
+  "drive: returned MCP text with check-first advice": {
+    "response": {
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\n  \"error\": \"Google Drive temporary problem. Check whether the request already ran before repeating it.\",\n  \"ok\": false,\n  \"code\": \"GOOGLE_TEMPORARY\",\n  \"resolution\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Wait a moment, then try again.\",\n  \"action_required\": \"Drive delete file failed: Google Drive: Google had a temporary problem (status 503). This request may already have partly run: check the result first, and do not repeat it if it went through.\",\n  \"next_step\": \"This request may already have partly run: check the result first, and do not repeat it if it went through. If it did not go through: Wait a moment, then try again.\",\n  \"error_detail\": \"<untrusted-content source=\\\"google-workspace:api-error\\\">Sample delete uncertainty</untrusted-content>\"\n}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "drive.handleDeleteDriveFile",
+        "arguments": [
+          {
+            "file_id": "sample-id"
+          }
+        ]
+      }
+    ]
+  },
+  "sheets: formula overwrite refused": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Stopped so that formulas in the cells you asked to change are not replaced. A formula replaced with a fixed value stops calculating, though you can bring it back from the sheet's version history. The assistant can show which cells contain formulas. Use other cells, or approve replacing those formulas.\",\"ok\":false,\"code\":\"formula_overwrite_refused\",\"resolution\":\"Retry only after approval.\",\"status\":\"refused\",\"error_code\":\"formula_overwrite_refused\",\"error_detail\":\"<untrusted-content source=\\\"google-workspace:sheets:formula-refusal\\\">Sample formula check detail</untrusted-content>\",\"retry_with\":{\"overwrite_formulas\":true},\"alternatives\":[\"Use cells without formulas.\"],\"formula_cells\":[{\"a1\":\"<untrusted-content source=\\\"google-workspace:sheets:formula-refusal\\\">Sample!A1</untrusted-content>\",\"formula\":\"<untrusted-content source=\\\"google-workspace:sheets:formula-refusal\\\">=1+2</untrusted-content>\",\"proposedValue\":\"<untrusted-content source=\\\"google-workspace:sheets:formula-refusal\\\">replacement</untrusted-content>\"}]}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "sheets.handleUpdateValues",
+        "arguments": [
+          {
+            "spreadsheet_id": "sample-sheet",
+            "range": "A1",
+            "values": [
+              [
+                "replacement"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sheets: formula safety unverifiable": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Could not check whether the cells you asked to change contain formulas, so nothing was changed. Try again. Some of those cells may contain formulas. If you approve skipping the check, any formula there is replaced with your new value, and a formula replaced with a fixed value stops calculating; you can bring it back from the sheet's version history.\",\"ok\":false,\"code\":\"formula_safety_unverifiable\",\"resolution\":\"Try again. Some of those cells may contain formulas. If you approve skipping the check, any formula there is replaced with your new value, and a formula replaced with a fixed value stops calculating; you can bring it back from the sheet's version history. After approval, retry with overwrite_formulas: true.\",\"status\":\"refused\",\"error_code\":\"formula_safety_unverifiable\",\"error_detail\":\"<untrusted-content source=\\\"google-workspace:sheets:formula-refusal\\\">Sample formula check detail</untrusted-content>\",\"retry_with\":{\"overwrite_formulas\":true},\"alternatives\":[\"Write to non-formula cells.\",\"Update formulas via Phase 2 set_formula tool when available.\"]}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "sheets.handleUpdateValues",
+        "arguments": [
+          {
+            "spreadsheet_id": "sample-sheet",
+            "range": "A1",
+            "values": [
+              [
+                "replacement"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "sheets: formula safety unverifiable with cause": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"Could not check whether the cells you asked to change contain formulas, so nothing was changed. Why the check failed: Google Sheets: Google received too many requests in a short time (status 429). Wait a minute, then try again. Some of those cells may contain formulas. If you approve skipping the check, any formula there is replaced with your new value, and a formula replaced with a fixed value stops calculating; you can bring it back from the sheet's version history.\",\"ok\":false,\"code\":\"formula_safety_unverifiable\",\"resolution\":\"Wait a minute, then try again. Some of those cells may contain formulas. If you approve skipping the check, any formula there is replaced with your new value, and a formula replaced with a fixed value stops calculating; you can bring it back from the sheet's version history. After approval, retry with overwrite_formulas: true.\",\"status\":\"refused\",\"error_code\":\"formula_safety_unverifiable\",\"error_detail\":\"<untrusted-content source=\\\"google-workspace:sheets:formula-refusal\\\">Sample formula check detail</untrusted-content>\",\"retry_with\":{\"overwrite_formulas\":true},\"alternatives\":[\"Write to non-formula cells.\",\"Update formulas via Phase 2 set_formula tool when available.\"]}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "sheets.handleUpdateValues",
+        "arguments": [
+          {
+            "spreadsheet_id": "sample-sheet",
+            "range": "A1",
+            "values": [
+              [
+                "replacement"
+              ]
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "docs: verification failed in new tab": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"The tab copy did not match the source. Found 2 differences (first: paragraph 1 text). The new tab was kept so you can check it. If it isn't usable, delete it before copying again with the same title. The copy replaced 1 smart chip with links. Do not delete or reset the source until the copy is confirmed. Check what was left out. Not copied: headers and footers, sub-tabs, images (1).\",\"ok\":false,\"code\":\"DOCS_COPY_VERIFICATION_FAILED\",\"resolution\":\"Check the retained new tab. If it isn't usable, delete it with delete_workspace_document_tab before copying again with the same title. Do not delete or reset the source until the copy is confirmed.\",\"detail\":\"<untrusted-content source=\\\"google-workspace:docs:tab-copy/sample-document\\\">Copied tab \\\"Sample source\\\" [source-sample] into new tab \\\"Sample target\\\" [target-sample].\\nVerification: FAILED — 2 differences (first: paragraph 1 text). The new tab \\\"Sample target\\\" [target-sample] was kept so it can be checked. If it isn't usable, delete it with delete_workspace_document_tab before copying again with the same title. Do not delete or reset the source until the copy is confirmed.\\n1 smart chip copied; 1 replaced by titled links because you can't open these files: \\\"Sample linked file\\\".\\n1 people and 0 dates copied as text.\\nNamed styles copied: 1.\\nNot copied: headers and footers, sub-tabs, images (1). Check these can be lost before deleting or resetting the source.\\nNotes: Sample copy note.\\nRequests: 4 in 2 rounds; took 1.3s.</untrusted-content>\"}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "docs.handleCopyDocumentTab",
+        "arguments": [
+          {
+            "document_id": "sample-document",
+            "source_tab_id": "source-sample",
+            "new_tab_title": "Sample target"
+          }
+        ]
+      }
+    ]
+  },
+  "docs: verification failed in existing tab": {
+    "response": {
+      "result": {
+        "_meta": {},
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"error\":\"The tab copy did not match the source. Found 2 differences (first: paragraph 1 text). The copy replaced the existing tab's previous content. Restore its earlier content from the document's version history if needed. The copy replaced 1 smart chip with links. Do not delete or reset the source until the copy is confirmed. Check what was left out. Not copied: headers and footers, sub-tabs, images (1).\",\"ok\":false,\"code\":\"DOCS_COPY_VERIFICATION_FAILED\",\"resolution\":\"Check the existing target tab. Restore its earlier content from the document's version history if needed. Do not delete or reset the source until the copy is confirmed.\",\"detail\":\"<untrusted-content source=\\\"google-workspace:docs:tab-copy/sample-document\\\">Copied tab \\\"Sample source\\\" [source-sample] into existing (cleared first) tab \\\"Sample target\\\" [target-sample].\\nVerification: FAILED — 2 differences (first: paragraph 1 text). Tab \\\"Sample target\\\" [target-sample] was kept as copied so it can be checked; its earlier content can be restored from the document's version history. Do not delete or reset the source until the copy is confirmed.\\n1 smart chip copied; 1 replaced by titled links because you can't open these files: \\\"Sample linked file\\\".\\n1 people and 0 dates copied as text.\\nNamed styles copied: 1.\\nNot copied: headers and footers, sub-tabs, images (1). Check these can be lost before deleting or resetting the source.\\nNotes: Sample copy note.\\nRequests: 4 in 2 rounds; took 1.3s.</untrusted-content>\"}"
+          }
+        ],
+        "isError": true
+      }
+    },
+    "calls": [
+      {
+        "handler": "docs.handleCopyDocumentTab",
+        "arguments": [
+          {
+            "document_id": "sample-document",
+            "source_tab_id": "source-sample",
+            "target_tab_id": "target-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "auth: successful sign-in handoff": {
+    "response": {
+      "result": {
+        "content": [
+          {
+            "type": "text",
+            "text": "{\"status\":\"auth_required\",\"user_action\":{\"id\":\"google.connect_account\"},\"agent_action\":{\"instruction\":\"Connect Google Workspace to continue. The user will be redirected to Google's sign-in.\"},\"setupToolName\":\"authenticate_workspace_account\"}"
+          }
+        ]
+      }
+    },
+    "calls": [
+      {
+        "handler": "account.handleAuthenticateWorkspaceAccount",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  }
+}

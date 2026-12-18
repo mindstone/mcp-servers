@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { isAbsolute } from 'node:path';
+import { InvalidArgumentsError, safeParseBounded } from './tools/input-schemas.js';
 
 /** Negotiation is connection-scoped; the selected mode belongs to one SDK request. */
 export const FILE_READ_CAPABILITIES = { experimental: { 'files/readModes': { version: 1 } } };
@@ -21,9 +22,14 @@ const extraSchema = z.object({ _meta: z.object({ 'files/readMode': readModeSchem
 /** Pass SDK extra here, never model arguments or arguments._meta. */
 export function fileReadContext(capabilities: unknown, extra: unknown): FileReadContext {
   if (!capabilitiesSchema.safeParse(capabilities).success) return { version: 1, mode: 'standalone' };
-  const parsed = extraSchema.safeParse(extra);
-  if (!parsed.success) throw new McpError(ErrorCode.InvalidParams, 'Negotiated file reads require valid request files/readMode metadata.');
-  return parsed.data._meta['files/readMode'];
+  // Bounded like tool arguments: a long list of bad reads must not build a problem for each one.
+  try {
+    const parsed = safeParseBounded(extraSchema, extra);
+    if (parsed.success) return parsed.data._meta['files/readMode'];
+  } catch (error) {
+    if (!(error instanceof InvalidArgumentsError)) throw error;
+  }
+  throw new McpError(ErrorCode.InvalidParams, 'Negotiated file reads require valid request files/readMode metadata.');
 }
 
 /** Exact concrete operand lookup only; canonicalization and permission belong to the host. */

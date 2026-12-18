@@ -1,0 +1,2534 @@
+{
+  "list_workspace_accounts": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "account.handleListWorkspaceAccounts",
+        "arguments": []
+      }
+    ]
+  },
+  "authenticate_workspace_account": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "account.handleAuthenticateWorkspaceAccount",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "category": "work"
+          }
+        ]
+      }
+    ]
+  },
+  "remove_workspace_account": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "account.handleRemoveWorkspaceAccount",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "download_workspace_attachment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleDownloadWorkspaceAttachment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "source": "email",
+            "message_id": "message-id-sample",
+            "filename": "filename-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "upload_workspace_attachment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleUploadWorkspaceAttachment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "source": "email",
+            "message_id": "message-id-sample",
+            "filename": "filename-sample",
+            "mime_type": "mime-type-sample",
+            "content": "Sample content"
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_attachment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleDeleteWorkspaceAttachment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "source": "email",
+            "message_id": "message-id-sample",
+            "filename": "filename-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "search_workspace_emails": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleSearchWorkspaceEmails",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "query": "query-sample",
+            "max_results": 2,
+            "limit": 2,
+            "max_messages": 2,
+            "from": "morgan@example.com",
+            "to": "morgan@example.com",
+            "subject": "Sample subject",
+            "after": "after-sample",
+            "before": "before-sample",
+            "has_attachment": true,
+            "is_unread": true,
+            "labels": [
+              "labels-sample"
+            ],
+            "page_token": "page-token-sample",
+            "include_body": true,
+            "return_json": true,
+            "search": {
+              "from": "morgan@example.com",
+              "to": "morgan@example.com",
+              "subject": "Sample subject",
+              "content": "Sample content",
+              "after": "after-sample",
+              "before": "before-sample",
+              "has_attachment": true,
+              "labels": [
+                "labels-sample"
+              ],
+              "excludeLabels": [
+                "excludeLabels-sample"
+              ],
+              "includeSpam": true,
+              "is_unread": true,
+              "hasAttachment": true,
+              "isUnread": true
+            },
+            "options": {
+              "maxResults": 2,
+              "page_token": "page-token-sample",
+              "format": "minimal",
+              "include_body": true,
+              "threadedView": true,
+              "sortOrder": "asc",
+              "includeHeaders": true,
+              "pageToken": "next-page-sample",
+              "includeBody": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_email_thread": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleGetWorkspaceEmailThread",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "thread_id": "thread-id-sample",
+            "threadId": "threadId-sample",
+            "message_id": "message-id-sample",
+            "messageId": "messageId-sample",
+            "id": "id-sample",
+            "max_messages": 2,
+            "offset": 2,
+            "include_body": true,
+            "include_full_bodies": true,
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "compose_workspace_email": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleComposeWorkspaceEmail",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "to": [
+              "morgan@example.com"
+            ],
+            "cc": [
+              "casey@example.com"
+            ],
+            "bcc": [
+              "riley@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample message",
+            "is_html": true,
+            "reply_to_message_id": "message-sample",
+            "attachments": [
+              {
+                "path": "compose.txt",
+                "name": "compose.txt",
+                "content": "YQ==",
+                "id": "attachment-sample",
+                "mimeType": "text/plain",
+                "size": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "send_workspace_email": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceEmail",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample message",
+            "is_html": true,
+            "cc": [
+              "casey@example.com"
+            ],
+            "bcc": [
+              "riley@example.com"
+            ],
+            "reply_to_message_id": "reply-to-message-id-sample",
+            "attachments": [
+              {
+                "path": "send.txt",
+                "name": "send.txt",
+                "id": "attachment-sample",
+                "mimeType": "text/plain",
+                "size": 1,
+                "content": "YQ=="
+              }
+            ]
+          },
+          {
+            "version": 1,
+            "mode": "central",
+            "reads": [
+              {
+                "location": [
+                  "attachments",
+                  0,
+                  "path"
+                ],
+                "rawPath": "send.txt",
+                "canonicalPath": "/synthetic/workspace/send.txt"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "archive_workspace_email": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleArchiveWorkspaceEmail",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "message_id": "message-sample",
+            "message_ids": [
+              "message-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "trash_workspace_email": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleTrashWorkspaceEmail",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "message_id": "message-sample",
+            "message_ids": [
+              "message-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "untrash_workspace_email": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleUntrashWorkspaceEmail",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "message_id": "message-sample",
+            "message_ids": [
+              "message-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "mark_workspace_email_read": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleMarkWorkspaceEmailRead",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "message_id": "message-sample",
+            "message_ids": [
+              "message-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "mark_workspace_email_unread": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleMarkWorkspaceEmailUnread",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "message_id": "message-sample",
+            "message_ids": [
+              "message-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_gmail_settings": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleGetWorkspaceGmailSettings",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_vacation_responder": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleUpdateWorkspaceVacationResponder",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "enabled": true,
+            "response_subject": "response-subject-sample",
+            "response_body": "response-body-sample",
+            "start_time": 2,
+            "end_time": 2,
+            "clear_end_time": true,
+            "contacts_only": true,
+            "domain_only": true
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_send_as": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleListWorkspaceSendAs",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_drafts": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleListWorkspaceDrafts",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_draft": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleGetWorkspaceDraft",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "draft_id": "draft-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_draft": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleCreateWorkspaceDraft",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample message",
+            "is_html": true,
+            "cc": [
+              "casey@example.com"
+            ],
+            "bcc": [
+              "riley@example.com"
+            ],
+            "reply_to_message_id": "reply-to-message-id-sample",
+            "thread_id": "thread-id-sample",
+            "in_reply_to": "in-reply-to-sample",
+            "references": [
+              "references-sample"
+            ],
+            "attachments": [
+              {
+                "path": "create-draft.txt",
+                "id": "attachment-sample",
+                "name": "create-draft.txt",
+                "mimeType": "text/plain",
+                "size": 1,
+                "content": "YQ=="
+              }
+            ]
+          },
+          {
+            "version": 1,
+            "mode": "central",
+            "reads": [
+              {
+                "location": [
+                  "attachments",
+                  0,
+                  "path"
+                ],
+                "rawPath": "create-draft.txt",
+                "canonicalPath": "/synthetic/workspace/create-draft.txt"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_draft": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleUpdateWorkspaceDraft",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "draft_id": "draft-id-sample",
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample message",
+            "is_html": true,
+            "cc": [
+              "casey@example.com"
+            ],
+            "bcc": [
+              "riley@example.com"
+            ],
+            "reply_to_message_id": "reply-to-message-id-sample",
+            "thread_id": "thread-id-sample",
+            "in_reply_to": "in-reply-to-sample",
+            "references": [
+              "references-sample"
+            ],
+            "attachments": [
+              {
+                "path": "update-draft.txt",
+                "id": "attachment-sample",
+                "name": "update-draft.txt",
+                "mimeType": "text/plain",
+                "size": 1,
+                "content": "YQ=="
+              }
+            ]
+          },
+          {
+            "version": 1,
+            "mode": "central",
+            "reads": [
+              {
+                "location": [
+                  "attachments",
+                  0,
+                  "path"
+                ],
+                "rawPath": "update-draft.txt",
+                "canonicalPath": "/synthetic/workspace/update-draft.txt"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_draft": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleDeleteWorkspaceDraft",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "draft_id": "draft-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "send_workspace_draft": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleSendWorkspaceDraft",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "draft_id": "draft-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "manage_workspace_draft": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleManageWorkspaceDraft",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "action": "create",
+            "draft_id": "draft-id-sample",
+            "to": [
+              "morgan@example.com"
+            ],
+            "subject": "Sample subject",
+            "body": "Sample message",
+            "data": {
+              "to": [
+                "morgan@example.com"
+              ],
+              "subject": "Sample subject",
+              "body": "Sample message",
+              "cc": [
+                "casey@example.com"
+              ],
+              "bcc": [
+                "riley@example.com"
+              ],
+              "isHtml": true,
+              "attachments": [
+                {
+                  "path": "manage-draft.txt",
+                  "name": "manage-draft.txt",
+                  "id": "attachment-sample",
+                  "mimeType": "text/plain",
+                  "size": 1,
+                  "content": "YQ=="
+                }
+              ],
+              "replyToMessageId": "reply-sample",
+              "threadId": "thread-sample",
+              "references": [
+                "reference-sample"
+              ],
+              "inReplyTo": "reply-sample",
+              "is_html": true,
+              "reply_to_message_id": "reply-sample",
+              "thread_id": "thread-sample",
+              "in_reply_to": "reply-sample"
+            }
+          },
+          {
+            "version": 1,
+            "mode": "central",
+            "reads": [
+              {
+                "location": [
+                  "data",
+                  "attachments",
+                  0,
+                  "path"
+                ],
+                "rawPath": "manage-draft.txt",
+                "canonicalPath": "/synthetic/workspace/manage-draft.txt"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "get_current_time": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleGetCurrentTime",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "find_free_slots": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleFindFreeSlots",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "attendees": [
+              "attendees-sample"
+            ],
+            "time_min": "time-min-sample",
+            "time_max": "time-max-sample",
+            "min_slot_duration_minutes": 2
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_calendars": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleListWorkspaceCalendars",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_calendar_events": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleListWorkspaceCalendarEvents",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "calendar_id": "calendar-id-sample",
+            "query": "query-sample",
+            "max_results": 2,
+            "time_min": "time-min-sample",
+            "time_max": "time-max-sample",
+            "return_json": true,
+            "unbounded": true,
+            "device_timezone": "device-timezone-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_calendar_event": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleGetWorkspaceCalendarEvent",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "event_id": "event-id-sample",
+            "calendar_id": "calendar-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "manage_workspace_calendar_event": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleManageWorkspaceCalendarEvent",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "event_id": "event-id-sample",
+            "action": "accept",
+            "comment": "comment-sample",
+            "new_times": [
+              {
+                "start": {
+                  "dateTime": "dateTime-sample",
+                  "timeZone": "timeZone-sample",
+                  "date": "2026-01-15"
+                },
+                "end": {
+                  "dateTime": "dateTime-sample",
+                  "timeZone": "timeZone-sample",
+                  "date": "2026-01-15"
+                }
+              }
+            ],
+            "summary": "summary-sample",
+            "description": "description-sample",
+            "location": "location-sample",
+            "attendees": [
+              {
+                "email": "avery@example.com"
+              }
+            ],
+            "attachments": [
+              {
+                "driveFileId": "driveFileId-sample",
+                "content": "Sample content",
+                "name": "name-sample",
+                "mimeType": "mimeType-sample",
+                "size": 1
+              }
+            ],
+            "recurrence": [
+              "recurrence-sample"
+            ],
+            "reminders": {
+              "useDefault": true,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 2
+                }
+              ]
+            },
+            "color_id": "1",
+            "transparency": "opaque",
+            "calendar_id": "calendar-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "respond_to_workspace_calendar_event": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleManageWorkspaceCalendarEvent",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "event_id": "event-id-sample",
+            "action": "accept",
+            "comment": "comment-sample",
+            "calendar_id": "calendar-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_calendar_event": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleCreateWorkspaceCalendarEvent",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "calendar_id": "calendar-id-sample",
+            "summary": "summary-sample",
+            "start": {
+              "dateTime": "dateTime-sample",
+              "date": "date-sample",
+              "timeZone": "timeZone-sample"
+            },
+            "end": {
+              "dateTime": "dateTime-sample",
+              "date": "date-sample",
+              "timeZone": "timeZone-sample"
+            },
+            "description": "description-sample",
+            "location": "location-sample",
+            "attendees": [
+              {
+                "email": "avery@example.com"
+              }
+            ],
+            "attachments": [
+              {
+                "driveFileId": "driveFileId-sample",
+                "content": "Sample content",
+                "name": "name-sample",
+                "mimeType": "mimeType-sample",
+                "size": 1
+              }
+            ],
+            "recurrence": [
+              "recurrence-sample"
+            ],
+            "reminders": {
+              "useDefault": true,
+              "overrides": [
+                {
+                  "method": "popup",
+                  "minutes": 2
+                }
+              ]
+            },
+            "color_id": "1",
+            "transparency": "opaque"
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_calendar_event": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "calendar.handleDeleteWorkspaceCalendarEvent",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "event_id": "event-id-sample",
+            "send_updates": "all",
+            "deletion_scope": "entire_series",
+            "calendar_id": "calendar-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "manage_workspace_label": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleManageWorkspaceLabel",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "action": "create",
+            "label_id": "label-id-sample",
+            "data": {
+              "name": "Sample label",
+              "messageListVisibility": "show",
+              "labelListVisibility": "labelShow",
+              "message_list_visibility": "show",
+              "label_list_visibility": "labelShow",
+              "color": {
+                "textColor": "#ffffff",
+                "backgroundColor": "#000000"
+              }
+            },
+            "message_list_visibility": "show",
+            "label_list_visibility": "labelShow"
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_labels": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleListWorkspaceLabels",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_label": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleGetWorkspaceLabel",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "label_id": "label-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_label": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleCreateWorkspaceLabel",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "name": "name-sample",
+            "message_list_visibility": "show",
+            "label_list_visibility": "labelShow",
+            "color": {
+              "textColor": "textColor-sample",
+              "backgroundColor": "backgroundColor-sample"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_label": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleUpdateWorkspaceLabel",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "label_id": "label-id-sample",
+            "name": "name-sample",
+            "message_list_visibility": "show",
+            "label_list_visibility": "labelShow",
+            "color": {
+              "textColor": "textColor-sample",
+              "backgroundColor": "backgroundColor-sample"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_label": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleDeleteWorkspaceLabel",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "label_id": "label-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "manage_workspace_label_assignment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleManageWorkspaceLabelAssignment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "action": "add",
+            "message_id": "message-id-sample",
+            "label_ids": [
+              "label-ids-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "manage_workspace_label_filter": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleManageWorkspaceLabelFilter",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "action": "create",
+            "filter_id": "filter-id-sample",
+            "label_id": "label-id-sample",
+            "data": {
+              "criteria": {
+                "from": [
+                  "morgan@example.com"
+                ],
+                "to": [
+                  "morgan@example.com"
+                ],
+                "subject": "Sample subject",
+                "hasWords": [
+                  "hasWords-sample"
+                ],
+                "doesNotHaveWords": [
+                  "doesNotHaveWords-sample"
+                ],
+                "hasAttachment": true,
+                "size": {
+                  "operator": "larger",
+                  "size": 2
+                }
+              },
+              "actions": {
+                "addLabel": true,
+                "markImportant": true,
+                "markRead": true,
+                "archive": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_label_filters": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleListWorkspaceLabelFilters",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "label_id": "label-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_label_filter": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleCreateWorkspaceLabelFilter",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "label_id": "label-id-sample",
+            "data": {
+              "criteria": {
+                "from": [
+                  "morgan@example.com"
+                ],
+                "to": [
+                  "morgan@example.com"
+                ],
+                "subject": "Sample subject",
+                "hasWords": [
+                  "hasWords-sample"
+                ],
+                "doesNotHaveWords": [
+                  "doesNotHaveWords-sample"
+                ],
+                "hasAttachment": true,
+                "size": {
+                  "operator": "larger",
+                  "size": 2
+                }
+              },
+              "actions": {
+                "addLabel": true,
+                "markImportant": true,
+                "markRead": true,
+                "archive": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_label_filter": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleUpdateWorkspaceLabelFilter",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "filter_id": "filter-id-sample",
+            "label_id": "label-id-sample",
+            "data": {
+              "criteria": {
+                "from": [
+                  "morgan@example.com"
+                ],
+                "to": [
+                  "morgan@example.com"
+                ],
+                "subject": "Sample subject",
+                "hasWords": [
+                  "hasWords-sample"
+                ],
+                "doesNotHaveWords": [
+                  "doesNotHaveWords-sample"
+                ],
+                "hasAttachment": true,
+                "size": {
+                  "operator": "larger",
+                  "size": 2
+                }
+              },
+              "actions": {
+                "addLabel": true,
+                "markImportant": true,
+                "markRead": true,
+                "archive": true
+              }
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_label_filter": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "gmail.handleDeleteWorkspaceLabelFilter",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "filter_id": "filter-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_drive_files": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleListDriveFiles",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "options": {
+              "folderId": "folderId-sample",
+              "query": "query-sample",
+              "pageSize": 2,
+              "orderBy": "orderBy-sample",
+              "fields": [
+                "fields-sample"
+              ],
+              "driveId": "driveId-sample",
+              "corpora": "user",
+              "pageToken": "next-page-sample"
+            },
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "search_drive_files": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleSearchDriveFiles",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "options": {
+              "fullText": "fullText-sample",
+              "mimeType": "mimeType-sample",
+              "folderId": "folderId-sample",
+              "trashed": true,
+              "query": "query-sample",
+              "pageSize": 2,
+              "driveId": "driveId-sample",
+              "corpora": "user",
+              "pageToken": "next-page-sample",
+              "orderBy": "name",
+              "fields": [
+                "id",
+                "name"
+              ]
+            },
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "list_shared_drives": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleListSharedDrives",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "page_size": 2,
+            "page_token": "page-token-sample",
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "upload_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleUploadDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "options": {
+              "name": "name-sample",
+              "content": "Sample content",
+              "mime_type": "mime-type-sample",
+              "parents": [
+                "parents-sample"
+              ],
+              "mimeType": "text/plain"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "download_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleDownloadDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "mime_type": "mime-type-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_drive_folder": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleCreateDriveFolder",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "name": "name-sample",
+            "parent_id": "parent-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "update_drive_permissions": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleUpdateDrivePermissions",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "options": {
+              "fileId": "fileId-sample",
+              "role": "owner",
+              "type": "user",
+              "emailAddress": "avery@example.com",
+              "domain": "example.com",
+              "allowFileDiscovery": true
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "delete_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleDeleteDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "copy_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleCopyDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "name": "name-sample",
+            "parent_id": "parent-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "move_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleMoveDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "new_parent_id": "new-parent-id-sample",
+            "remove_from_parents": "remove-from-parents-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "trash_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleTrashDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "untrash_drive_file": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleUntrashDriveFile",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_file_revisions": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleListFileRevisions",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "download_file_revision": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleDownloadFileRevision",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "revision_id": "revision-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "query_drive_activity": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "drive.handleQueryDriveActivity",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "item_id": "item-id-sample",
+            "ancestor_id": "ancestor-id-sample",
+            "page_size": 2,
+            "page_token": "page-token-sample",
+            "filter": "filter-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_contacts": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "contacts.handleGetContacts",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "person_fields": "person-fields-sample",
+            "page_size": 2,
+            "page_token": "page-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "search_workspace_contacts": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "contacts.handleSearchContacts",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "query": "query-sample",
+            "max_results": 2,
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_contact": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "contacts.handleCreateContact",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "given_name": "given-name-sample",
+            "family_name": "family-name-sample",
+            "email_address": "avery@example.com",
+            "email_type": "email-type-sample",
+            "phone_number": "phone-number-sample",
+            "phone_type": "phone-type-sample",
+            "organization": "organization-sample",
+            "job_title": "job-title-sample",
+            "notes": "notes-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_contact": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "contacts.handleUpdateContact",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "resource_name": "resource-name-sample",
+            "given_name": "given-name-sample",
+            "family_name": "family-name-sample",
+            "email_address": "avery@example.com",
+            "email_type": "email-type-sample",
+            "phone_number": "phone-number-sample",
+            "phone_type": "phone-type-sample",
+            "organization": "organization-sample",
+            "job_title": "job-title-sample",
+            "notes": "notes-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "read_workspace_document": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleReadDocument",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "max_chars": 2,
+            "return_json": true,
+            "tab_id": "tab-id-sample",
+            "all_tabs": true
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_document": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleCreateDocument",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "title": "Sample title",
+            "content": "Sample content"
+          }
+        ]
+      }
+    ]
+  },
+  "append_to_workspace_document": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleAppendDocument",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "text": "text-sample",
+            "tab_id": "tab-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "replace_workspace_document": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleReplaceDocument",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "content": "Sample content",
+            "tab_id": "tab-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "find_and_replace_workspace_document": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleFindAndReplace",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "find_text": "find-text-sample",
+            "replace_text": "replace-text-sample",
+            "match_case": true,
+            "tab_id": "tab-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "extract_workspace_document_id": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleExtractDocumentId",
+        "arguments": [
+          {
+            "input": "input-sample",
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_document_tabs": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleListDocumentTabs",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "include_word_count": true,
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "batch_update_workspace_document": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleBatchUpdateDocument",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "requests": [
+              {
+                "insertText": {
+                  "location": {
+                    "index": 1
+                  },
+                  "text": "Sample text"
+                }
+              }
+            ],
+            "write_control": {
+              "requiredRevisionId": "requiredRevisionId-sample"
+            },
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "add_workspace_document_tab": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleAddDocumentTab",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "title": "Sample title",
+            "parent_tab_id": "parent-tab-id-sample",
+            "position": 2
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_document_tab": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleUpdateDocumentTab",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "tab_id": "tab-id-sample",
+            "title": "Sample title",
+            "parent_tab_id": "parent-tab-id-sample",
+            "position": 2
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_document_tab": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleDeleteDocumentTab",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "tab_id": "tab-id-sample",
+            "delete_sub_tabs": true
+          }
+        ]
+      }
+    ]
+  },
+  "insert_workspace_document_text": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleInsertDocumentText",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "tab_id": "tab-id-sample",
+            "anchor_text": "anchor-text-sample",
+            "position": "after",
+            "text": "text-sample",
+            "match_case": true,
+            "expect_empty_paragraph": true
+          }
+        ]
+      }
+    ]
+  },
+  "copy_workspace_document_tab": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "docs.handleCopyDocumentTab",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "document_id": "document-id-sample",
+            "source_tab_id": "source-tab-id-sample",
+            "new_tab_title": "new-tab-title-sample",
+            "new_tab_parent_id": "new-tab-parent-id-sample",
+            "new_tab_position": 2
+          }
+        ]
+      }
+    ]
+  },
+  "read_workspace_presentation": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleReadPresentation",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "presentation_id": "presentation-id-sample",
+            "max_chars": 2,
+            "include_notes": true,
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_presentation": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleCreatePresentation",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "title": "Sample title"
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_presentation_slides": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleListSlides",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "presentation_id": "presentation-id-sample",
+            "include_notes": true
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_slide": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleGetSlide",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "presentation_id": "presentation-id-sample",
+            "max_chars": 2,
+            "return_json": true,
+            "slide_id": "slide-sample",
+            "slide_index": 0
+          }
+        ]
+      }
+    ]
+  },
+  "extract_workspace_presentation_id": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleExtractPresentationId",
+        "arguments": [
+          {
+            "input": "input-sample",
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "batch_update_workspace_presentation": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleBatchUpdatePresentation",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "presentation_id": "presentation-id-sample",
+            "requests": [
+              {
+                "createSlide": {
+                  "objectId": "sample-slide"
+                }
+              }
+            ],
+            "write_control": {
+              "requiredRevisionId": "requiredRevisionId-sample"
+            },
+            "return_json": true
+          }
+        ]
+      }
+    ]
+  },
+  "get_workspace_slide_thumbnail": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "slides.handleGetSlideThumbnail",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "presentation_id": "presentation-id-sample",
+            "slide_id": "slide-id-sample",
+            "thumbnail_size": "SMALL"
+          }
+        ]
+      }
+    ]
+  },
+  "read_workspace_spreadsheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleReadSpreadsheet",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "range": "A1:B2",
+            "max_rows": 2,
+            "max_cols": 2,
+            "return_json": true,
+            "value_view": "formatted",
+            "anchor_mode": "auto",
+            "continuation_token": "continuation-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "read_workspace_spreadsheet_values": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleReadSpreadsheetValues",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "range": "A1:B2",
+            "major_dimension": "ROWS",
+            "max_rows": 2,
+            "max_cols": 2,
+            "return_json": true,
+            "value_view": "formatted",
+            "anchor_mode": "auto",
+            "continuation_token": "continuation-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_spreadsheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleCreateSpreadsheet",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "title": "Sample title",
+            "sheetTitles": [
+              "sheetTitles-sample"
+            ],
+            "sheet_titles": [
+              "sheetTitles-sample"
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "append_to_workspace_spreadsheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleAppendValues",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "range": "A1:B2",
+            "values": [
+              [
+                "values-sample"
+              ]
+            ],
+            "value_input_option": "RAW",
+            "overwrite_formulas": true
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_spreadsheet_values": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleUpdateValues",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "range": "A1:B2",
+            "values": [
+              [
+                "values-sample"
+              ]
+            ],
+            "value_input_option": "RAW",
+            "overwrite_formulas": true
+          }
+        ]
+      }
+    ]
+  },
+  "clear_workspace_spreadsheet_values": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleClearValues",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "range": "A1:B2"
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_spreadsheet_sheets": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleListSheets",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "add_workspace_spreadsheet_sheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleAddSheet",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "title": "Sample title",
+            "row_count": 2,
+            "column_count": 2
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_spreadsheet_sheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleDeleteSheet",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "sheet_id": 2
+          }
+        ]
+      }
+    ]
+  },
+  "duplicate_workspace_spreadsheet_sheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleDuplicateSheet",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "sheet_id": 2,
+            "sheet_title": "sheet-title-sample",
+            "title": "Sample title",
+            "position": 2,
+            "new_title": "Another sheet"
+          }
+        ]
+      }
+    ]
+  },
+  "update_workspace_spreadsheet_sheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleUpdateSheet",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "sheet_id": 2,
+            "sheet_title": "sheet-title-sample",
+            "title": "Sample title",
+            "position": 2,
+            "new_title": "Another sheet"
+          }
+        ]
+      }
+    ]
+  },
+  "insert_workspace_spreadsheet_dimension": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleInsertDimension",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "sheet_id": 2,
+            "sheet_title": "sheet-title-sample",
+            "dimension": "ROWS",
+            "start_index": 2,
+            "count": 2,
+            "inherit_from": "before"
+          }
+        ]
+      }
+    ]
+  },
+  "extract_workspace_spreadsheet_id": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleExtractSpreadsheetId",
+        "arguments": [
+          {
+            "input": "input-sample",
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "batch_read_workspace_spreadsheet_values": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleBatchGetValues",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "ranges": [
+              "A1:B2"
+            ],
+            "major_dimension": "ROWS",
+            "return_json": true,
+            "value_view": "formatted",
+            "anchor_mode": "auto",
+            "continuation_token": "continuation-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "batch_update_workspace_spreadsheet_values": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleBatchUpdateValues",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "data": [
+              {
+                "range": "A1:B2",
+                "values": [
+                  [
+                    "values-sample"
+                  ]
+                ]
+              }
+            ],
+            "value_input_option": "RAW",
+            "overwrite_formulas": true
+          }
+        ]
+      }
+    ]
+  },
+  "find_and_replace_workspace_spreadsheet": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleFindReplace",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "find": "find-sample",
+            "replacement": "replacement-sample",
+            "sheet_id": 2,
+            "match_case": true,
+            "match_entire_cell": true,
+            "search_by_regex": true,
+            "include_formulas": true
+          }
+        ]
+      }
+    ]
+  },
+  "format_workspace_spreadsheet_cells": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "sheets.handleFormatCells",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "spreadsheet_id": "spreadsheet-id-sample",
+            "sheet_id": 2,
+            "start_row_index": 2,
+            "end_row_index": 2,
+            "start_column_index": 2,
+            "end_column_index": 2,
+            "bold": true,
+            "italic": true,
+            "underline": true,
+            "strikethrough": true,
+            "font_size": 2,
+            "text_color": {
+              "red": 2,
+              "green": 2,
+              "blue": 2,
+              "alpha": 0.5
+            },
+            "background_color": {
+              "red": 2,
+              "green": 2,
+              "blue": 2,
+              "alpha": 0.5
+            },
+            "border_style": "NONE",
+            "border_color": {
+              "red": 2,
+              "green": 2,
+              "blue": 2,
+              "alpha": 0.5
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "list_workspace_comments": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "comments.handleListComments",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "page_size": 2,
+            "page_token": "page-token-sample",
+            "include_deleted": true
+          }
+        ]
+      }
+    ]
+  },
+  "create_workspace_comment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "comments.handleCreateComment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "content": "Sample content",
+            "anchor": "anchor-sample",
+            "quoted_file_content": {
+              "mimeType": "mimeType-sample",
+              "value": "value-sample"
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "resolve_workspace_comment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "comments.handleResolveComment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "comment_id": "comment-id-sample",
+            "action": "resolve"
+          }
+        ]
+      }
+    ]
+  },
+  "reply_to_workspace_comment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "comments.handleReplyToComment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "comment_id": "comment-id-sample",
+            "content": "Sample content"
+          }
+        ]
+      }
+    ]
+  },
+  "delete_workspace_comment": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "comments.handleDeleteComment",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "file_id": "file-id-sample",
+            "comment_id": "comment-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_chat_spaces": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "chat.handleListChatSpaces",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "page_size": 2,
+            "page_token": "page-token-sample",
+            "filter": "filter-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_chat_messages": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "chat.handleListChatMessages",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "space": "space-sample",
+            "page_size": 2,
+            "page_token": "page-token-sample",
+            "filter": "filter-sample",
+            "order_by": "order-by-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "send_chat_message": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "chat.handleSendChatMessage",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "space": "space-sample",
+            "text": "text-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_meet_conference_records": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "meet.handleListMeetConferenceRecords",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "page_size": 2,
+            "page_token": "page-token-sample",
+            "filter": "filter-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_meet_transcripts": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "meet.handleListMeetTranscripts",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "conference_record": "conference-record-sample",
+            "page_size": 2,
+            "page_token": "page-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "get_meet_transcript_entries": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "meet.handleGetMeetTranscriptEntries",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "conference_record": "conference-record-sample",
+            "transcript": "transcript-sample",
+            "page_size": 2,
+            "page_token": "page-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_task_lists": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "tasks.handleListTaskLists",
+        "arguments": [
+          {
+            "email": "avery@example.com"
+          }
+        ]
+      }
+    ]
+  },
+  "list_tasks": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "tasks.handleListTasks",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "task_list_id": "task-list-id-sample",
+            "max_results": 2,
+            "page_token": "page-token-sample",
+            "showCompleted": true,
+            "showHidden": true,
+            "dueMin": "dueMin-sample",
+            "dueMax": "dueMax-sample",
+            "show_completed": true,
+            "show_hidden": true,
+            "due_min": "dueMin-sample",
+            "due_max": "dueMax-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "create_task": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "tasks.handleCreateTask",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "task_list_id": "task-list-id-sample",
+            "title": "Sample title",
+            "notes": "notes-sample",
+            "due": "due-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "update_task": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "tasks.handleUpdateTask",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "task_list_id": "task-list-id-sample",
+            "task_id": "task-id-sample",
+            "title": "Sample title",
+            "notes": "notes-sample",
+            "due": "due-sample",
+            "status": "needsAction"
+          }
+        ]
+      }
+    ]
+  },
+  "complete_task": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "tasks.handleCompleteTask",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "task_list_id": "task-list-id-sample",
+            "task_id": "task-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "delete_task": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "tasks.handleDeleteTask",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "task_list_id": "task-list-id-sample",
+            "task_id": "task-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_forms": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "forms.handleListForms",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "max_results": 2,
+            "query": "query-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "get_form": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "forms.handleGetForm",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "form_id": "form-id-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "list_form_responses": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "forms.handleListFormResponses",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "form_id": "form-id-sample",
+            "max_results": 2,
+            "page_token": "page-token-sample"
+          }
+        ]
+      }
+    ]
+  },
+  "get_form_response": {
+    "accepted": true,
+    "calls": [
+      {
+        "handler": "forms.handleGetFormResponse",
+        "arguments": [
+          {
+            "email": "avery@example.com",
+            "form_id": "form-id-sample",
+            "response_id": "response-id-sample"
+          }
+        ]
+      }
+    ]
+  }
+}

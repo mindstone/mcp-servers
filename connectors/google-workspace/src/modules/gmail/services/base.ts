@@ -34,6 +34,7 @@ import { DraftService } from './draft.js';
 import { SettingsService } from './settings.js';
 import { LabelService } from './label.js';
 import { GmailAttachmentService } from './attachment.js';
+import { runWithGmailClient } from './callClient.js';
 
 /**
  * Gmail service implementation extending BaseGoogleService for common auth handling.
@@ -56,13 +57,6 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
     this.draftService = new DraftService(this.attachmentService);
     this.settingsService = new SettingsService();
     this.labelService = new LabelService();
-  }
-
-  private async ensureInitialized(email: string) {
-    if (!this.initialized) {
-      await this.initialize();
-    }
-    await this.getGmailClient(email);
   }
 
   /**
@@ -104,91 +98,69 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
       await this.initialize();
     }
     
-    return this.getAuthenticatedClient(
-      email,
-      (auth) => {
-        const client = google.gmail({ version: 'v1', auth });
-        
-        // Update service instances with new client
-        this.emailService.updateClient(client);
-        this.draftService.updateClient(client);
-        this.settingsService.updateClient(client);
-        this.labelService.updateClient(client);
-        this.attachmentService.updateClient(client);
-        
-        return client;
-      }
-    );
+    return this.getAuthenticatedClient(email, (auth) => google.gmail({ version: 'v1', auth }));
+  }
+
+  /** Runs one call with this account's client, which the services read for that call only. */
+  private async withClient<T>(email: string, work: () => Promise<T>): Promise<T> {
+    const client = await this.getGmailClient(email);
+    return runWithGmailClient(client, work);
   }
 
   async getEmails(params: GetEmailsParams): Promise<GetEmailsResponse> {
-    await this.getGmailClient(params.email);
-    return this.emailService.getEmails(params);
+    return this.withClient(params.email, () => this.emailService.getEmails(params));
   }
 
   async getMessage(email: string, messageId: string, additionalHeaders?: string[]) {
-    await this.getGmailClient(email);
-    return this.emailService.getMessage(email, messageId, additionalHeaders);
+    return this.withClient(email, () => this.emailService.getMessage(email, messageId, additionalHeaders));
   }
 
   async getThread(email: string, threadId: string, options?: { maxMessages?: number; offset?: number; includeBody?: boolean }) {
-    await this.getGmailClient(email);
-    return this.emailService.getThread(email, threadId, options);
+    return this.withClient(email, () => this.emailService.getThread(email, threadId, options));
   }
 
   async sendEmail(params: SendEmailParams): Promise<SendEmailResponse> {
-    await this.getGmailClient(params.email);
-    return this.emailService.sendEmail(params);
+    return this.withClient(params.email, () => this.emailService.sendEmail(params));
   }
 
   async manageDraft(params: ManageDraftParams): Promise<DraftResponse | GetDraftsResponse | SendEmailResponse | void> {
-    await this.getGmailClient(params.email);
-    return this.draftService.manageDraft(params);
+    return this.withClient(params.email, () => this.draftService.manageDraft(params));
   }
 
   async getWorkspaceGmailSettings(params: GetGmailSettingsParams): Promise<GetGmailSettingsResponse> {
-    await this.getGmailClient(params.email);
-    return this.settingsService.getWorkspaceGmailSettings(params);
+    return this.withClient(params.email, () => this.settingsService.getWorkspaceGmailSettings(params));
   }
 
   async updateVacationResponder(params: UpdateVacationResponderParams): Promise<VacationResponderState> {
-    await this.getGmailClient(params.email);
-    return this.settingsService.updateVacationResponder(params);
+    return this.withClient(params.email, () => this.settingsService.updateVacationResponder(params));
   }
 
   async listSendAs(params: GetGmailSettingsParams): Promise<{ sendAs: SendAsAlias[] }> {
-    await this.getGmailClient(params.email);
-    return this.settingsService.listSendAs(params);
+    return this.withClient(params.email, () => this.settingsService.listSendAs(params));
   }
 
   // Consolidated Label Management Methods
   async manageLabel(params: ManageLabelParams): Promise<Label | GetLabelsResponse | void> {
-    await this.getGmailClient(params.email);
-    return this.labelService.manageLabel(params);
+    return this.withClient(params.email, () => this.labelService.manageLabel(params));
   }
 
   async manageLabelAssignment(params: ManageLabelAssignmentParams): Promise<void> {
-    await this.getGmailClient(params.email);
-    return this.labelService.manageLabelAssignment(params);
+    return this.withClient(params.email, () => this.labelService.manageLabelAssignment(params));
   }
 
   async manageLabelFilter(params: ManageLabelFilterParams): Promise<LabelFilter | GetLabelFiltersResponse | void> {
-    await this.getGmailClient(params.email);
-    return this.labelService.manageLabelFilter(params);
+    return this.withClient(params.email, () => this.labelService.manageLabelFilter(params));
   }
 
   async trashMessage(email: string, messageId: string): Promise<void> {
-    await this.getGmailClient(email);
-    return this.emailService.trashMessage(email, messageId);
+    return this.withClient(email, () => this.emailService.trashMessage(email, messageId));
   }
 
   async untrashMessage(email: string, messageId: string): Promise<void> {
-    await this.getGmailClient(email);
-    return this.emailService.untrashMessage(email, messageId);
+    return this.withClient(email, () => this.emailService.untrashMessage(email, messageId));
   }
 
   async getAttachment(email: string, messageId: string, filename: string) {
-    await this.ensureInitialized(email);
-    return this.attachmentService.getAttachment(email, messageId, filename);
+    return this.withClient(email, () => this.attachmentService.getAttachment(email, messageId, filename));
   }
 }

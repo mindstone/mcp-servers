@@ -262,6 +262,9 @@ export interface WriteResponse {
 export type FormulaSafetyErrorCode = 'formula_overwrite_refused' | 'formula_safety_unverifiable';
 
 export interface FormulaOverwriteRefusal {
+  ok: false;
+  code: FormulaSafetyErrorCode;
+  resolution: string;
   status: 'refused';
   error_code: FormulaSafetyErrorCode;
   error: string;

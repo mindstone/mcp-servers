@@ -126,6 +126,8 @@ const WRAPPED_ID_KEYS = new Set([
   'target_tab_id', 'targetTabId', 'new_tab_parent_id', 'newTabParentId', 'tabIds',
   // find_free_slots takes calendar ids (addresses) as attendees.
   'attendees',
+  // An event's etag is read inside the envelope too, and copied into a guest-list edit.
+  'expected_etag', 'expectedEtag',
 ]);
 
 /**

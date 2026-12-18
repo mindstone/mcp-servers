@@ -64,7 +64,7 @@ async function tryGetCalendarTimezone(email: string): Promise<string | null> {
       console.warn('[calendar] Token invalid for timezone fetch');
       return null;
     }
-    const oauth2Client = await accountManager.getAuthClient();
+    const oauth2Client = await accountManager.getAuthClientFor(email);
     oauth2Client.setCredentials(tokenStatus.token);
     const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
     const settings = await calendar.settings.get({ setting: 'timezone' });
@@ -350,7 +350,7 @@ export async function handleFindFreeSlots(params: {
         throw new McpError(ErrorCode.InvalidRequest, 'Authentication required');
       }
 
-      const oauth2Client = await accountManager.getAuthClient();
+      const oauth2Client = await accountManager.getAuthClientFor(email);
       oauth2Client.setCredentials(tokenStatus.token);
       const calendar = google.calendar({ version: 'v3', auth: oauth2Client });
 
@@ -780,7 +780,16 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
     );
   }
 
-  if (action === 'update_time') fields.attendees?.forEach(attendee => validateEmail(attendee.email));
+  const expectedEtag = readAliasedString(params, 'expected_etag', 'expectedEtag');
+  if (action === 'update_time' && fields.attendees) {
+    fields.attendees.forEach(attendee => validateEmail(attendee.email));
+    if (!expectedEtag) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'expected_etag is required with attendees: pass the etag of the event as you read it (get_workspace_calendar_event), so a guest someone else has added since is not dropped'
+      );
+    }
+  }
 
   return accountManager.withTokenRenewal(email, async () => {
     try {
@@ -792,7 +801,8 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
         newTimes,
         ...fields,
         summary,
-        calendarId
+        calendarId,
+        expectedEtag
       });
       return wrapUntrustedJsonControls(managedEvent, `google-workspace:calendar:event/${eventId}`, ['attachments.*.fileId']);
     } catch (error) {

@@ -54,6 +54,8 @@ export interface EventResponse {
   conferenceData?: ConferenceData;
   /** Event color ID (1-11). See Google Calendar color palette. */
   colorId?: string;
+  /** Changes whenever the event does; an edit of the guest list passes it as expected_etag. */
+  etag?: string;
 }
 
 export interface GetEventsParams {
@@ -130,6 +132,8 @@ export interface ManageEventParams extends EditableEventFields {
   }[];
   /** Calendar holding the event (defaults to 'primary'). */
   calendarId?: string;
+  /** The event's etag as last read; required with attendees, so a guest someone else added is not dropped. */
+  expectedEtag?: string;
 }
 
 export interface ManageEventResponse {

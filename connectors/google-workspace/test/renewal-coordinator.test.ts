@@ -224,7 +224,8 @@ describe('Google Workspace coordinated renewal (resolved SDK)', () => {
     if (mode === 'unconfigured') vi.stubEnv('GOOGLE_WORKSPACE_RENEWAL_COORDINATOR_STATE', '');
     else admission = () => ({ kind: 'legacy' });
     const { oauth, client } = await setup();
-    const transport = vi.spyOn(client.transporter, 'request').mockResolvedValue({
+    // A refresh runs on a client of its own, so the transport is watched on every client.
+    const transport = vi.spyOn(Object.getPrototypeOf(client.transporter), 'request').mockResolvedValue({
       data: { access_token: 'legacy-access', expiry_date: future() },
     } as never);
     expect(await oauth.refreshToken('old-refresh')).toMatchObject({ access_token: 'legacy-access' });

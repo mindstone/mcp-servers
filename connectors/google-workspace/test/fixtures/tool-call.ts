@@ -16,13 +16,19 @@ type ToolResult = { isError?: boolean; content: Array<{ text: string }> };
 let directory: string | undefined;
 
 /** A real server over a temp account, for calling tools end to end through msw. */
-export async function loadToolServer(): Promise<(name: string, args: Record<string, unknown>) => Promise<ToolResult>> {
+export async function loadToolServer(options: { otherAccounts?: Array<{ email: string; accessToken: string }> } = {}): Promise<(name: string, args: Record<string, unknown>) => Promise<ToolResult>> {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'google-workspace-tool-call-'));
   const credentials = path.join(directory, 'credentials');
   fs.mkdirSync(credentials);
   fs.writeFileSync(path.join(directory, 'accounts.json'), JSON.stringify({
-    accounts: [{ email: TOOL_CALL_EMAIL, category: 'work' }],
+    accounts: [{ email: TOOL_CALL_EMAIL, category: 'work' }, ...(options.otherAccounts ?? []).map(({ email }) => ({ email, category: 'personal' }))],
   }));
+  for (const other of options.otherAccounts ?? []) {
+    fs.writeFileSync(path.join(credentials, `${other.email.replace(/[^a-zA-Z0-9]/g, '-')}.token.json`), JSON.stringify({
+      access_token: other.accessToken, refresh_token: `${other.accessToken}-refresh`,
+      expiry_date: Date.now() + 3_600_000, scope: SCOPES,
+    }));
+  }
   fs.writeFileSync(path.join(credentials, 'user-example-com.token.json'), JSON.stringify({
     access_token: 'test-access-token', refresh_token: 'test-refresh-token',
     expiry_date: Date.now() + 3_600_000, scope: SCOPES,

@@ -1,3 +1,4 @@
+import { currentGmailClient } from './callClient.js';
 import { isGoogleRecoveryExhausted, preserveGoogleRetryDecision } from '../../../utils/google-retry.js';
 import { google, gmail_v1 } from 'googleapis';
 import {
@@ -117,6 +118,8 @@ export class EmailService {
   }
 
   private ensureClient(): ReturnType<typeof google.gmail> {
+    const callClient = currentGmailClient();
+    if (callClient) return callClient;
     if (!this.gmailClient) {
       throw new GmailError(
         'Gmail client not initialized',

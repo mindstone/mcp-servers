@@ -1,3 +1,4 @@
+import { currentGmailClient } from './callClient.js';
 import { google } from 'googleapis';
 import { describeApiError, isPassthroughGoogleError } from '../../../utils/apiError.js';
 import {
@@ -23,6 +24,8 @@ export class SettingsService {
   }
 
   private ensureClient(): ReturnType<typeof google.gmail> {
+    const callClient = currentGmailClient();
+    if (callClient) return callClient;
     if (!this.gmailClient) {
       throw new GmailError(
         'Gmail client not initialized',

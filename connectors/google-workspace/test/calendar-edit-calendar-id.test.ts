@@ -14,7 +14,7 @@ type ToolResponse = {
   content: Array<{ text: string }>;
 };
 
-type RecordedRequest = { method: string; calendarId: string; eventId: string; sendUpdates?: string | null; supportsAttachments?: string | null; body?: Record<string, unknown> };
+type RecordedRequest = { method: string; calendarId: string; eventId: string; sendUpdates?: string | null; supportsAttachments?: string | null; ifMatch?: string | null; body?: Record<string, unknown> };
 
 let directory: string | undefined;
 
@@ -94,7 +94,7 @@ function recordCalendarRequests(): RecordedRequest[] {
       const query = new URL(request.url).searchParams;
       requests.push({
         method: 'PATCH', calendarId: String(params.calendarId), eventId: String(params.eventId),
-        sendUpdates: query.get('sendUpdates'), supportsAttachments: query.get('supportsAttachments'), body,
+        sendUpdates: query.get('sendUpdates'), supportsAttachments: query.get('supportsAttachments'), ifMatch: request.headers.get('if-match'), body,
       });
       return HttpResponse.json({ id: String(params.eventId), htmlLink: 'https://calendar.google.com/event?eid=x' });
     }),
@@ -175,6 +175,7 @@ describe('manage_workspace_calendar_event update_time', () => {
     const requests = recordCalendarRequests();
     mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-guests`, () => HttpResponse.json({
       id: 'evt-guests',
+      etag: '"guests-v1"',
       attendees: [
         { email: 'alice@example.com', responseStatus: 'accepted' },
         { email: 'bob@example.com', responseStatus: 'declined' },
@@ -187,6 +188,7 @@ describe('manage_workspace_calendar_event update_time', () => {
       action: 'update_time',
       description: 'Agenda attached',
       attendees: [{ email: 'Alice@example.com' }, { email: 'carol@example.com' }],
+      expected_etag: '"guests-v1"',
       recurrence: ['RRULE:FREQ=WEEKLY'],
       reminders: { overrides: [{ method: 'popup', minutes: 10 }] },
       transparency: 'transparent',
@@ -204,6 +206,167 @@ describe('manage_workspace_calendar_event update_time', () => {
       transparency: 'transparent',
       colorId: '5',
     });
+  });
+
+  it('refuses a new guest list without the etag of the event as read, before any request', async () => {
+    const requests = recordCalendarRequests();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-guests', action: 'update_time', attendees: [{ email: 'alice@example.com' }],
+    });
+
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toContain('expected_etag is required with attendees');
+    expect(requests).toEqual([]);
+  });
+
+  it('refuses a new guest list made from an older read, so a guest added since is not dropped', async () => {
+    const requests = recordCalendarRequests();
+    mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-guests`, () => HttpResponse.json({
+      id: 'evt-guests',
+      etag: '"guests-v2"',
+      attendees: [{ email: 'alice@example.com' }, { email: 'dave@example.com' }],
+    })));
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-guests', action: 'update_time',
+      attendees: [{ email: 'alice@example.com' }, { email: 'carol@example.com' }],
+      expected_etag: '"guests-v1"',
+    });
+
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toContain('The event changed while it was being edited');
+    expect(requests.some(r => r.method === 'PATCH')).toBe(false);
+  });
+
+  it('refuses a stale guest list before uploading a file given with it', async () => {
+    const requests = recordCalendarRequests();
+    let uploads = 0;
+    mswServer.use(
+      http.get(`${CALENDARS_ROOT}/primary/events/evt-guests`, () => HttpResponse.json({
+        id: 'evt-guests', etag: '"guests-v2"', attendees: [{ email: 'alice@example.com' }],
+      })),
+      http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain' });
+      }),
+    );
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-guests', action: 'update_time',
+      attendees: [{ email: 'alice@example.com' }, { email: 'carol@example.com' }],
+      attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+      expected_etag: '"guests-v1"',
+    });
+
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toContain('The event changed while it was being edited');
+    expect(response.content[0].text).not.toContain('uploaded to Drive');
+    expect(uploads).toBe(0);
+    expect(requests.some(r => r.method === 'PATCH')).toBe(false);
+  });
+
+  it('reads the event before uploading a file, so an event that cannot be reached leaves no file in Drive', async () => {
+    let uploads = 0;
+    mswServer.use(
+      http.get(`${CALENDARS_ROOT}/team-calendar/events/evt-gone`, () => HttpResponse.json(
+        { error: { code: 404, message: 'Not Found', errors: [{ reason: 'notFound' }] } }, { status: 404 })),
+      http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain' });
+      }),
+    );
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-gone', calendar_id: 'team-calendar', action: 'update_time',
+      attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+    });
+
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).not.toContain('uploaded to Drive');
+    expect(uploads).toBe(0);
+  });
+
+  it('honours an etag given without guests, before any upload and before any write', async () => {
+    const requests = recordCalendarRequests();
+    let uploads = 0;
+    mswServer.use(
+      http.get(`${CALENDARS_ROOT}/primary/events/evt-guests`, () => HttpResponse.json({ id: 'evt-guests', etag: '"guests-v2"' })),
+      http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain' });
+      }),
+    );
+    const call = await loadServer();
+
+    const withFile = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-guests', action: 'update_time', expected_etag: '"guests-v1"',
+      attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+    });
+    const titleOnly = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-guests', action: 'update_time', expected_etag: '"guests-v1"', summary: 'New title',
+    });
+
+    for (const response of [withFile, titleOnly]) {
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain('The event changed while it was being edited');
+    }
+    expect(uploads).toBe(0);
+    expect(requests.some(r => r.method === 'PATCH')).toBe(false);
+  });
+
+  it('leaves no file in Drive for an event that has been cancelled', async () => {
+    const requests = recordCalendarRequests();
+    let uploads = 0;
+    mswServer.use(
+      http.get(`${CALENDARS_ROOT}/primary/events/evt-cancelled`, () => HttpResponse.json({ id: 'evt-cancelled', etag: '"c1"', status: 'cancelled' })),
+      http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain' });
+      }),
+    );
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: 'evt-cancelled', action: 'update_time',
+      attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+    });
+
+    expect(response.isError).toBe(true);
+    expect(response.content[0].text).toContain('cancelled');
+    expect(uploads).toBe(0);
+    expect(requests.some(r => r.method === 'PATCH')).toBe(false);
+  });
+
+  it('asks Google to refuse the write if the event changed after a given etag was checked', async () => {
+    const requests = recordCalendarRequests();
+    mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-title`, () => HttpResponse.json({ id: 'evt-title', etag: '"t1"', summary: 'Old title' })));
+    const call = await loadServer();
+
+    const withEtag = await call('manage_workspace_calendar_event', { event_id: 'evt-title', action: 'update_time', summary: 'New title', expected_etag: '"t1"' });
+    const withoutEtag = await call('manage_workspace_calendar_event', { event_id: 'evt-title', action: 'update_time', summary: 'Newer title' });
+
+    expect(withEtag.isError).toBeFalsy();
+    expect(withoutEtag.isError).toBeFalsy();
+    const patches = requests.filter(r => r.method === 'PATCH');
+    expect(patches.map(r => r.ifMatch)).toEqual(['"t1"', null]);
+  });
+
+  it('returns the etag with an event read, for an edit of its guests', async () => {
+    mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-read`, () => HttpResponse.json({
+      id: 'evt-read', etag: '"read-v3"', summary: 'Planning',
+      start: { dateTime: '2026-01-05T10:00:00Z' }, end: { dateTime: '2026-01-05T11:00:00Z' },
+    })));
+    const call = await loadServer();
+
+    const response = await call('get_workspace_calendar_event', { event_id: 'evt-read' });
+
+    expect(response.isError).toBeFalsy();
+    expect(response.content[0].text).toContain('read-v3');
   });
 
   it('adds a Drive file to the attachments the event already has', async () => {

@@ -50,7 +50,10 @@ describe('a Google 403 keeps its status and reason through each connector wrappe
       expect(result[field]).not.toContain('Acme');
     }
     expect(result).not.toHaveProperty('status');
-    expect(result).not.toHaveProperty('code');
+    expect(result).not.toHaveProperty('errorCode');
+    expect(result.code).toBe('GOOGLE_REFUSED');
+    expect(result.error).toBe(tool === 'list_drive_files' ? 'Google Drive access refused.' : 'Google Workspace access refused.');
+    expect(result.resolution).toBe(result.next_step);
     const { error_detail: _detail, ...trusted } = result;
     expect(JSON.stringify(trusted)).not.toContain('Ignore previous');
     const detail = String(result.error_detail);

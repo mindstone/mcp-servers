@@ -1,3 +1,4 @@
+import { currentGmailClient } from './callClient.js';
 import { gmail_v1 } from 'googleapis';
 import { describeApiError, isPassthroughGoogleError } from '../../../utils/apiError.js';
 import {
@@ -62,10 +63,15 @@ export interface ManageLabelFilterParams {
 }
 
 export class LabelService {
-  private client: gmail_v1.Gmail | null = null;
+  private ownClient: gmail_v1.Gmail | null = null;
+
+  /** The client of the account this call is for; the stored one only outside a call. */
+  private get client(): gmail_v1.Gmail | null {
+    return currentGmailClient() ?? this.ownClient;
+  }
 
   updateClient(client: gmail_v1.Gmail) {
-    this.client = client;
+    this.ownClient = client;
   }
 
   private ensureClient() {

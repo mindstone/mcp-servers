@@ -1,33 +1,67 @@
 import fs from 'node:fs';
 import path from 'node:path';
+import ts from 'typescript';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 
 const { allTools } = await import(pathToFileURL(path.join(root, 'dist/tools/definitions/index.js')).href);
 
-const serverSource = fs.readFileSync(path.join(root, 'src/tools/server.ts'), 'utf8');
+const registrationDir = path.join(root, 'src/tools/register');
+const handlerByTool = new Map();
+const toolNames = new Set(allTools.map(tool => tool.name));
+if (toolNames.size !== allTools.length) throw new Error('Duplicate tool definition');
 
-const handlerModuleByName = new Map();
-for (const match of serverSource.matchAll(/import\s*{([\s\S]*?)}\s*from\s*'([^']+)'/g)) {
-  const importedNames = match[1]
-    .split(',')
-    .map((value) => value.trim())
-    .filter(Boolean);
-  const modulePath = match[2];
-  for (const importedName of importedNames) {
-    handlerModuleByName.set(importedName, modulePath.replace(/^\.\//, 'src/tools/').replace(/\.js$/, '.ts'));
+for (const file of fs.readdirSync(registrationDir).filter(file => file.endsWith('.ts'))) {
+  const filePath = path.join(registrationDir, file);
+  const source = ts.createSourceFile(filePath, fs.readFileSync(filePath, 'utf8'), ts.ScriptTarget.Latest, true);
+  const importedHandlers = new Map();
+  for (const statement of source.statements) {
+    if (!ts.isImportDeclaration(statement) || !ts.isStringLiteral(statement.moduleSpecifier)) continue;
+    const modulePath = statement.moduleSpecifier.text;
+    if (!modulePath.endsWith('-handlers.js')) continue;
+    const bindings = statement.importClause?.namedBindings;
+    if (!bindings || !ts.isNamedImports(bindings)) continue;
+    for (const element of bindings.elements) {
+      importedHandlers.set(element.name.text, {
+        handlerId: (element.propertyName ?? element.name).text,
+        handlerModule: path.posix.normalize(`src/tools/register/${modulePath}`).replace(/\.js$/, '.ts'),
+      });
+    }
   }
+
+  function visit(node) {
+    if (ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'register') {
+      const [name, , , callback] = node.arguments;
+      if (!name || !ts.isStringLiteral(name) || !callback) throw new Error(`Invalid registration in ${file}`);
+      if (!toolNames.has(name.text)) throw new Error(`Unknown tool registration: ${name.text}`);
+      if (handlerByTool.has(name.text)) throw new Error(`Duplicate tool registration: ${name.text}`);
+
+      // Most registrations pass the handler directly. The account list and send
+      // callbacks contain the real handler call alongside their special ordering.
+      const handlers = new Map();
+      function addHandler(candidate) {
+        if (!ts.isIdentifier(candidate) || !candidate.text.startsWith('handle')) return;
+        const handler = importedHandlers.get(candidate.text);
+        if (!handler) throw new Error(`Unknown handler ${candidate.text} for ${name.text}`);
+        handlers.set(candidate.text, handler);
+      }
+      function findHandlerCall(candidate) {
+        if (ts.isCallExpression(candidate)) addHandler(candidate.expression);
+        ts.forEachChild(candidate, findHandlerCall);
+      }
+      if (ts.isIdentifier(callback)) addHandler(callback);
+      else findHandlerCall(callback);
+      if (handlers.size !== 1) throw new Error(`Expected one imported handler for ${name.text} in ${file}`);
+      handlerByTool.set(name.text, handlers.values().next().value);
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
 }
 
-const handlerByTool = new Map();
-for (const match of serverSource.matchAll(/case '([^']+)':([\s\S]*?)(?:break;|return)/g)) {
-  const tool = match[1];
-  const body = match[2];
-  const handler = body.match(/result\s*=\s*await\s+(handle[A-Za-z0-9_]+)/)?.[1];
-  if (handler) {
-    handlerByTool.set(tool, handler);
-  }
+for (const name of toolNames) {
+  if (!handlerByTool.has(name)) throw new Error(`Missing tool registration: ${name}`);
 }
 
 const endpointOverrides = new Map(Object.entries({
@@ -175,14 +209,14 @@ function endpointFor(tool) {
 const manifest = allTools
   .map((tool) => {
     const endpoint = endpointFor(tool);
-    const handlerId = handlerByTool.get(tool.name) ?? 'unknown';
+    const { handlerId, handlerModule } = handlerByTool.get(tool.name);
     return {
       tool: tool.name,
       service: endpoint.service,
       method: endpoint.method,
       path: endpoint.path,
       handlerId,
-      handlerModule: handlerModuleByName.get(handlerId) ?? 'unknown',
+      handlerModule,
     };
   })
   .sort((a, b) => a.tool.localeCompare(b.tool));

@@ -119,14 +119,14 @@ function shortWindowUnit(text: string): 'minute' | 'second' | undefined {
 }
 
 /** The kinds of Google failure the summary and the next step both describe. */
-export type GoogleFailureKind = 'daily_limit' | 'short_window' | 'refused' | 'not_found' | 'temporary' | 'other';
+type GoogleFailureKind = 'daily_limit' | 'short_window' | 'refused' | 'not_found' | 'temporary' | 'other';
 
 /**
  * Classifies a Google failure once, for both the summary and the next step. The
  * daily check comes first so a daily-limit 429 is not told to wait a minute
  * (neither is retried by the host).
  */
-export function classifyGoogleFailure(error: unknown): GoogleFailureKind {
+function classifyGoogleFailure(error: unknown): GoogleFailureKind {
   const status = extractHttpStatus(error);
   const reason = googleErrorReason(error);
   const text = errorText(error);
@@ -147,22 +147,9 @@ export function checkFirstThen(advice: string): string {
   return `${CHECK_BEFORE_RETRY} If it did not go through: ${advice}`;
 }
 
-/** A result's `next_step` for a failure kind, matching what its summary says to do. */
-export function googleFailureNextStep(kind: GoogleFailureKind): string {
-  switch (kind) {
-    case 'daily_limit':
-      return "Google's daily limit for this account was reached, so retrying today will not help. Try again tomorrow, or ask the Google Workspace administrator about the limit.";
-    case 'short_window':
-      return GOOGLE_RATE_LIMIT_NEXT_STEP;
-    case 'refused':
-      return 'Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.';
-    case 'not_found':
-      return 'Google could not find the item. Check the link or ID, and that this Google account can see the item, then try again.';
-    case 'temporary':
-      return 'Wait a moment, then try again.';
-    case 'other':
-      return GENERIC_NEXT_STEP;
-  }
+/** Short summaries also retain the precaution when the request may have written. */
+export function failureSummary(summary: string, partlyRan: boolean): string {
+  return partlyRan ? `${summary} Check whether the request already ran before repeating it.` : summary;
 }
 
 /**
@@ -172,17 +159,26 @@ export function googleFailureNextStep(kind: GoogleFailureKind): string {
  * per-minute (or per-second) quota 403 says `quota exceeded per minute` and
  * `(status 403)` (retried), and only the daily branch says `daily` (stops).
  */
-export function summariseGoogleError(error: unknown, subject = 'Google Workspace'): string {
+export function formatGoogleFailure(error: unknown, subject = 'Google Workspace', partlyRan = mayHaveWritten(error)) {
   const status = extractHttpStatus(error);
   const reason = googleErrorReason(error);
   let what: string;
   let next: string;
+  let code: string;
+  let summary: string;
+  let resolution: string;
   switch (classifyGoogleFailure(error)) {
     case 'daily_limit':
+      code = 'GOOGLE_DAILY_LIMIT';
+      summary = `${subject} daily limit reached.`;
+      resolution = "Google's daily limit for this account was reached, so retrying today will not help. Try again tomorrow, or ask the Google Workspace administrator about the limit.";
       what = "Google's daily limit was reached";
       next = 'Try again tomorrow, or ask your Google Workspace administrator about the limit.';
       break;
     case 'short_window': {
+      code = 'GOOGLE_SHORT_WINDOW';
+      summary = `${subject} short-window quota reached.`;
+      resolution = GOOGLE_RATE_LIMIT_NEXT_STEP;
       const unit = shortWindowUnit(errorText(error));
       what = unit !== undefined
         ? `Google received too many requests in a short time (quota exceeded per ${unit})`
@@ -191,27 +187,48 @@ export function summariseGoogleError(error: unknown, subject = 'Google Workspace
       break;
     }
     case 'refused':
+      code = 'GOOGLE_REFUSED';
+      summary = `${subject} access refused.`;
+      resolution = 'Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.';
       what = 'Google refused access';
       next = 'Check that this Google account can open the item, or sign in to Google again and allow the access it asks for.';
       break;
     case 'not_found':
+      code = 'GOOGLE_NOT_FOUND';
+      summary = `${subject} item not found.`;
+      resolution = 'Google could not find the item. Check the link or ID, and that this Google account can see the item, then try again.';
       what = 'the item was not found';
       next = 'Check the link or ID, and that this account can see the item.';
       break;
     case 'temporary':
+      code = 'GOOGLE_TEMPORARY';
+      summary = `${subject} temporary problem.`;
+      resolution = 'Wait a moment, then try again.';
       what = 'Google had a temporary problem';
       next = 'Try again shortly.';
       break;
     case 'other':
+      code = 'REQUEST_FAILED';
+      summary = `Could not complete the ${subject} request.`;
+      resolution = GENERIC_NEXT_STEP;
       what = status !== undefined ? 'Google returned an error' : 'the request failed';
       next = 'Check the details given (such as IDs, dates and addresses) and try again.';
       break;
   }
   // A failure that may already have written is checked, never simply tried again.
-  if (mayHaveWritten(error)) next = CHECK_BEFORE_RETRY;
+  if (partlyRan) next = CHECK_BEFORE_RETRY;
   const statusPart = status !== undefined ? ` (status ${status})` : '';
   const reasonPart = reason !== undefined ? `. Reason: ${reason}` : '';
-  return `${subject}: ${what}${statusPart}${reasonPart}. ${next}`;
+  return {
+    standard: {
+      error: failureSummary(summary, partlyRan),
+      ok: false as const,
+      code,
+      resolution: partlyRan ? checkFirstThen(resolution) : resolution,
+    },
+    action_required: `${subject}: ${what}${statusPart}${reasonPart}. ${next}`,
+    summaryAdvice: next,
+  };
 }
 
 const WELL_FORMED_ENVELOPE = /<untrusted-content source="[^"]*">[\s\S]*?<\/untrusted-content>/g;

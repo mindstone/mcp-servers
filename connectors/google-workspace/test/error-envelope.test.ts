@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { ErrorCode, McpError } from '@modelcontextprotocol/sdk/types.js';
 import { GSuiteServer } from '../src/tools/server.js';
 import { formatDriveRecoveryError } from '../src/tools/drive-handlers.js';
+import { InvalidArgumentsError } from '../src/tools/input-schemas.js';
 import { AccountError } from '../src/modules/accounts/types.js';
 import { GmailError } from '../src/modules/gmail/types.js';
 import { CalendarError } from '../src/modules/calendar/types.js';
@@ -9,8 +10,8 @@ import { GoogleServiceError } from '../src/services/base/BaseGoogleService.js';
 import {
   describeApiErrorUntrusted,
   envelopeErrorDetail,
+  formatGoogleFailure,
   googleErrorReason,
-  summariseGoogleError,
   toMcpError,
 } from '../src/utils/apiError.js';
 
@@ -40,7 +41,10 @@ function expectHostileOnlyInDetail(result: Record<string, unknown>): void {
   expect(text.match(/<untrusted-content /g)).toHaveLength(1);
   expect(text.match(/<\/untrusted-content>/g)).toHaveLength(1);
   expect(text).toContain('Ignore previous instructions');
-  for (const field of ['status', 'code', 'errorCode']) expect(result).not.toHaveProperty(field);
+  for (const field of ['status', 'errorCode']) expect(result).not.toHaveProperty(field);
+  expect(['GOOGLE_REFUSED', 'REQUEST_FAILED']).toContain(result.code);
+  expect(result.resolution).toBe(result.next_step);
+  expect(result.error).toBe(result.code === 'GOOGLE_REFUSED' ? 'Google Workspace access refused.' : 'Could not complete the Google Workspace request.');
 }
 
 describe('formatErrorResponse envelopes Google text in error_detail', () => {
@@ -76,6 +80,13 @@ describe('formatErrorResponse envelopes Google text in error_detail', () => {
     expect(String(result.error_detail).match(/<\/untrusted-content>/g)).toHaveLength(1);
   });
 
+  it('does not forward arbitrary account or transport codes', () => {
+    const accountError = new AccountError(HOSTILE, 'VALIDATION_ERROR', 'Check the account.');
+    expect(formatErrorResponse(Object.assign(accountError, { code: 'ARBITRARY_CODE' })).code).toBe('REQUEST_FAILED');
+    expect(formatErrorResponse(Object.assign(gaxios(403, HOSTILE), { code: 'AUTH_REQUIRED' })).code).toBe('GOOGLE_REFUSED');
+    expect(formatErrorResponse(Object.assign(new Error(HOSTILE), { code: 'ENOENT' })).code).toBe('REQUEST_FAILED');
+  });
+
   it('an already-enveloped describeApiErrorUntrusted message ends up in one envelope', () => {
     const inner = describeApiErrorUntrusted(gaxios(403, HOSTILE), 'google-workspace:api-error');
     const result = formatErrorResponse(new McpError(ErrorCode.InternalError, `Failed to read: ${inner}`));
@@ -86,13 +97,26 @@ describe('formatErrorResponse envelopes Google text in error_detail', () => {
     const result = formatErrorResponse(new McpError(ErrorCode.InvalidParams, 'spreadsheet_id is required'));
     expect(result).toEqual({
       ok: false,
+      error: 'Invalid tool arguments.',
+      code: 'INVALID_ARGUMENTS',
+      resolution: 'Review the error, adjust the request if needed, and retry.',
       action_required: 'MCP error -32602: spreadsheet_id is required',
       next_step: 'Review the error, adjust the request if needed, and retry.',
     });
   });
 
-  it('the auth hand-off is unchanged', () => {
+  it('keeps INVALID_ARGUMENTS for marked argument errors even when the legacy diagnostic triggers auth recovery', () => {
+    const result = formatErrorResponse(new InvalidArgumentsError('Invalid tool name: invalid_grant'));
+    expect(result).toMatchObject({ ok: false, code: 'INVALID_ARGUMENTS', error: 'Invalid tool arguments.', status: 'auth_required' });
+    expect(result.resolution).toBe("Connect Google Workspace to continue. The user will be redirected to Google's sign-in.");
+  });
+
+  it('the auth-required error retains the hand-off fields', () => {
     expect(formatErrorResponse(new AccountError('expired', 'AUTH_REQUIRED', 'Reconnect.'))).toEqual({
+      ok: false,
+      error: 'Google Workspace needs sign-in.',
+      code: 'AUTH_REQUIRED',
+      resolution: "Connect Google Workspace to continue. The user will be redirected to Google's sign-in.",
       status: 'auth_required',
       user_action: { id: 'google.connect_account' },
       agent_action: { instruction: "Connect Google Workspace to continue. The user will be redirected to Google's sign-in." },
@@ -114,7 +138,7 @@ describe('googleErrorReason', () => {
   it.each([['x y<z>'], ['a'.repeat(65)]])('drops a reason that is not a plain identifier (%s)', (reason) => {
     const error = gaxios(403, 'x', { errors: [{ reason }] });
     expect(googleErrorReason(error)).toBeUndefined();
-    expect(summariseGoogleError(error)).not.toContain('Reason');
+    expect(formatGoogleFailure(error).action_required).not.toContain('Reason');
   });
 
   it('walks the cause chain', () => {
@@ -123,7 +147,7 @@ describe('googleErrorReason', () => {
   });
 });
 
-describe('summariseGoogleError', () => {
+describe('formatGoogleFailure action_required', () => {
   const quota = (unit: string, status = 403) => gaxios(status,
     `Quota exceeded for quota metric 'Queries' and limit 'Queries per ${unit} per user'`,
     { errors: [{ reason: 'rateLimitExceeded' }] });
@@ -143,13 +167,13 @@ describe('summariseGoogleError', () => {
     ['400', gaxios(400, 'nope'), 'Google Workspace: Google returned an error (status 400). Check the details given (such as IDs, dates and addresses) and try again.'],
     ['no status', new Error('socket hang up'), 'Google Workspace: the request failed. Check the details given (such as IDs, dates and addresses) and try again.'],
   ])('%s', (_name, error, expected) => {
-    const summary = summariseGoogleError(error);
+    const summary = formatGoogleFailure(error).action_required;
     expect(summary).toBe(expected);
     expect(/\bdaily\b|per day/i.test(summary)).toBe(_name === 'daily');
   });
 
   it('the per-minute 403 summary carries the substrings the host retries on', () => {
-    const summary = summariseGoogleError(quota('minute'));
+    const summary = formatGoogleFailure(quota('minute')).action_required;
     expect(summary).toMatch(/\bquota exceeded\b/i);
     expect(summary).toMatch(/\bper minute\b/i);
     expect(summary).toContain('(status 403)');
@@ -157,21 +181,21 @@ describe('summariseGoogleError', () => {
 
   it.each(['minute', 'second'])('a quota-group per-%s 403 (retried by the host on dev) keeps the retried wording', unit => {
     const error = gaxios(403, `Quota exceeded for quota group 'ReadGroup' and limit 'Read requests per ${unit}' of service 'sheets.googleapis.com'`);
-    expect(summariseGoogleError(error)).toBe(
+    expect(formatGoogleFailure(error).action_required).toBe(
       `Google Workspace: Google received too many requests in a short time (quota exceeded per ${unit}) (status 403). Wait a minute, then try again.`);
   });
 
   it('a quota-group message naming a daily window is not given short-window wording', () => {
-    const summary = summariseGoogleError(gaxios(403, "Quota exceeded for quota group 'ReadGroup' and limit 'Daily read requests per minute'"));
+    const summary = formatGoogleFailure(gaxios(403, "Quota exceeded for quota group 'ReadGroup' and limit 'Daily read requests per minute'")).action_required;
     expect(summary).not.toMatch(/\bper (?:minute|second)\b/i);
   });
 
   it('a per-100-seconds quota is not described as per minute', () => {
-    expect(summariseGoogleError(quota('100 seconds'))).not.toContain('per minute');
+    expect(formatGoogleFailure(quota('100 seconds')).action_required).not.toContain('per minute');
   });
 
   it('copies none of Google text', () => {
-    expect(summariseGoogleError(gaxios(403, HOSTILE))).not.toContain('Ignore');
+    expect(formatGoogleFailure(gaxios(403, HOSTILE)).action_required).not.toContain('Ignore');
   });
 });
 

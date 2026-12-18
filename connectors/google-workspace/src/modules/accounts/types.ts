@@ -56,10 +56,19 @@ export interface AccountModuleConfig {
   oauth2Client?: OAuth2Client;
 }
 
+type AccountErrorCode =
+  | 'ACCOUNTS_LOAD_ERROR' | 'ACCOUNTS_PARSE_ERROR' | 'ACCOUNTS_READ_ERROR' | 'ACCOUNTS_SAVE_ERROR'
+  | 'ACCOUNT_NOT_FOUND' | 'AUTH_CODE_ERROR' | 'AUTH_NOT_CONFIGURED' | 'AUTH_NOT_READY' | 'AUTH_REQUIRED'
+  | 'CONFIG_PATH_INVALID' | 'CREDENTIAL_FILE_REFUSED' | 'DUPLICATE_ACCOUNT' | 'HOST_ORCHESTRATED_AUTH_REQUIRED'
+  | 'INVALID_EMAIL' | 'MODULE_NOT_INITIALIZED' | 'NO_ACCOUNTS' | 'SANITIZED_SLUG_COLLISION' | 'TEMPORARY_AUTH_ERROR'
+  | 'TOKEN_CORRUPT' | 'TOKEN_DELETE_ERROR' | 'TOKEN_LOAD_ERROR' | 'TOKEN_PERMISSION_DENIED'
+  | 'TOKEN_REFRESH_ERROR' | 'TOKEN_RENEWAL_FAILED' | 'TOKEN_SAVE_ERROR' | 'TOKEN_SCHEMA_UNSUPPORTED'
+  | 'VALIDATION_ERROR';
+
 export class AccountError extends Error {
   constructor(
     message: string,
-    public code: string,
+    public code: AccountErrorCode,
     public resolution: string,
     cause?: unknown
   ) {

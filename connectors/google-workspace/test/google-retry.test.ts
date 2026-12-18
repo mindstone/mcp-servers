@@ -256,6 +256,9 @@ describe('Google short-window rate-limit recovery', () => {
     // The GmailError keeps the quota 403 as its cause, so the summary still names the per-minute quota.
     expect(envelope).toEqual({
       ok: false,
+      error: 'Google Workspace short-window quota reached.',
+      code: 'GOOGLE_SHORT_WINDOW',
+      resolution: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
       action_required: PER_MINUTE_SUMMARY,
       next_step: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
       error_detail: expect.stringMatching(/^<untrusted-content source="google-workspace:api-error">Failed to get emails: [\s\S]*Quota exceeded for quota metric[\s\S]*<\/untrusted-content>$/),
@@ -295,6 +298,9 @@ describe('Google short-window rate-limit recovery', () => {
     expect(response.isError).toBe(true);
     expect(JSON.parse(response.content[0].text)).toMatchObject({
       ok: false,
+      error: 'Google Workspace short-window quota reached.',
+      code: 'GOOGLE_SHORT_WINDOW',
+      resolution: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
       action_required: PER_MINUTE_SUMMARY,
       next_step: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
       error_detail: expect.stringContaining(QUOTA.error.message),

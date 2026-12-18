@@ -134,7 +134,13 @@ describe('send_workspace_email verification', () => {
     expect(send).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       isError: true,
-      structuredContent: { status: 'not_executed', code: 'reply_target_unverified' },
+      structuredContent: {
+        ok: false,
+        error: 'Email was not sent. Gmail could not verify the reply in the requested thread.',
+        resolution: 'Email was not sent. Gmail could not verify the reply in the requested thread. Check the intended thread and reply message before sending again.',
+        status: 'not_executed',
+        code: 'reply_target_unverified',
+      },
       content: [{ text: expect.stringContaining('Email was not sent.') }],
     });
   });
@@ -150,7 +156,13 @@ describe('send_workspace_email verification', () => {
     expect(send).not.toHaveBeenCalled();
     expect(result).toMatchObject({
       isError: true,
-      structuredContent: { status: 'not_executed', code: 'reply_target_unverified' },
+      structuredContent: {
+        ok: false,
+        error: 'Email was not sent. Use a valid expected_thread_id and reply_to_message_id.',
+        resolution: 'Email was not sent. Use a valid expected_thread_id and reply_to_message_id.',
+        status: 'not_executed',
+        code: 'reply_target_unverified',
+      },
     });
   });
 
@@ -256,10 +268,10 @@ describe('send_workspace_email verification', () => {
     }
   });
 
-  function expectAttachmentRefusal(result: Awaited<ReturnType<typeof sendEmail>>, reason: string) {
+  function expectAttachmentRefusal(result: Awaited<ReturnType<typeof sendEmail>>, reason: string, resolution = `${reason} Check that the attachment matches the intended file before sending again.`) {
     expect(result).toMatchObject({
       isError: true,
-      structuredContent: { status: 'not_executed', code: 'attachment_unverified', message: reason },
+      structuredContent: { ok: false, error: reason, resolution, status: 'not_executed', code: 'attachment_unverified', message: reason },
       content: [{ text: expect.stringContaining(reason) }],
     });
     expect(send).not.toHaveBeenCalled();
@@ -296,7 +308,8 @@ describe('send_workspace_email verification', () => {
   ])('refuses malformed verified attachments (%o) before looking up the parent', async fields => {
     const attachment = localAttachment('file.txt', Buffer.from('approved'));
     const result = await sendEmail({ ...verifiedReply, attachments: [{ ...attachment, ...fields }] });
-    expectAttachmentRefusal(result, 'Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.');
+    expectAttachmentRefusal(result, 'Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.',
+      'Email was not sent. Attachment verification requires a file path, a filename, and a valid SHA-256 digest, without inline content.');
     expect(get).not.toHaveBeenCalled();
   });
 

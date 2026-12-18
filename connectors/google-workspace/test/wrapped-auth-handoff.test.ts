@@ -10,7 +10,7 @@ import { DriveService } from '../src/modules/drive/service.js';
 import { GoogleServiceError } from '../src/services/base/BaseGoogleService.js';
 import { handleListDriveFiles } from '../src/tools/drive-handlers.js';
 import { GmailError } from '../src/modules/gmail/types.js';
-import { markMayHaveWritten, mayHaveWritten } from '../src/utils/google-retry.js';
+import { filesLeftInDrive, markMayHaveWritten, mayHaveWritten, noteFilesLeftInDrive } from '../src/utils/google-retry.js';
 
 /**
  * A Google refusal raised inside a service call is wrapped twice
@@ -219,6 +219,18 @@ describe('wrapped Google refusals keep the sign-in hand-off', () => {
     expect(await managerWith(autoRenewToken).withTokenRenewal('jane@example.com', operation)).toBe('files');
     expect(operation).toHaveBeenCalledTimes(2);
     expect(autoRenewToken).toHaveBeenCalledTimes(2);
+  });
+
+  it.each([
+    ['is refreshed', () => Promise.resolve({ success: true, status: 'REFRESHED' })],
+    ['itself fails', () => Promise.reject(new AccountError('Token refresh failed', 'TEMPORARY_AUTH_ERROR', 'Please try again later'))],
+  ])('keeps the note of files left in Drive when the sign-in %s after a failure that may have written', async (_kind, finalRenewal) => {
+    const autoRenewToken = vi.fn().mockResolvedValueOnce({ success: true, status: 'VALID' }).mockImplementationOnce(finalRenewal);
+    const refusal = markMayHaveWritten(wrapLikeGmailSearch(googleUnauthorized()));
+    noteFilesLeftInDrive(refusal, 'Files were already uploaded to Drive and are not attached; their driveFileId values: file-up-1.');
+    const failure = await managerWith(autoRenewToken).withTokenRenewal('jane@example.com', () => Promise.reject(refusal)).catch((error: unknown) => error);
+    expect(mayHaveWritten(failure)).toBe(true);
+    expect(filesLeftInDrive(failure)).toContain('file-up-1');
   });
 
   it.each([

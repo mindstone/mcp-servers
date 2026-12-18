@@ -23,7 +23,7 @@ type ToolResponse = { isError?: boolean; content: Array<{ text: string }> };
 type Slot = { dateTime: string; timeZone?: string };
 type Attendee = { email: string; optional?: boolean; responseStatus?: string };
 type Reminders = { useDefault?: boolean; overrides?: Array<{ method: string; minutes: number }> };
-type Override = { status?: 'cancelled'; start?: Slot; end?: Slot; summary?: string; description?: string; location?: string; attendees?: Attendee[]; reminders?: Reminders };
+type Override = { status?: 'cancelled' | 'tentative'; start?: Slot; end?: Slot; summary?: string; description?: string; location?: string; attendees?: Attendee[]; attendeesOmitted?: boolean; reminders?: Reminders };
 
 /** Google's patch: a nested object is merged into what is there, and a key set to null is removed. */
 function mergePatch(base: unknown, patch: unknown): unknown {
@@ -92,7 +92,35 @@ const compact = (iso: string) => new Date(iso).toISOString().replace(/[-:]/g, ''
  * whatever the series' own zone. A note cleared on one entry is left out, as Google leaves it out.
  * Extra starts are dates added to the rule (an RDATE): another entry of the series, possibly on a day it already has one.
  */
-function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: string; description?: string; location?: string; attendees?: Attendee[]; reminders?: Reminders; failReadBack?: boolean; extraStarts?: string[] } = {}) {
+function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: string; description?: string; location?: string; attendees?: Attendee[]; reminders?: Reminders; failReadBack?: boolean; extraStarts?: string[];
+  /** Changes someone else makes to single entries just after the series is written, keyed by original start. */
+  othersAfterSeriesWrite?: Array<[string, Override]>;
+  /** A change someone else makes to one entry just before the tool writes to it, keyed by original start. */
+  othersBeforeEntryWrite?: [string, Override];
+  /** A second edit to the raced entry, just before the tool retries its write. */
+  othersBeforeRetryEntryWrite?: [string, Override];
+  /** A title someone else gives the whole series just before the tool writes to one entry, keyed by that entry's original start. */
+  seriesTitleBeforeEntryWrite?: [string, string];
+  /** Guests' replies to the whole series that arrive just after the series is written. */
+  repliesToSeriesAfterWrite?: Attendee[];
+  /** Fail all post-write series reads, only the first, or only those after an occurrence write races. */
+  failSeriesReadAfterWrite?: boolean | 'first' | 'after-race';
+  /** Guests' replies to the whole series that arrive while the series cannot be read. */
+  repliesToSeriesDuringFailedRead?: Attendee[];
+  /** Guests' replies to the whole series that arrive after the entries are listed, just before the series is read again. */
+  repliesToSeriesBeforeSeriesRead?: Attendee[];
+  /** Guests' replies to the whole series that arrive after the entries are listed, just before a single entry is read again. */
+  repliesToSeriesBeforeEntryRead?: Attendee[];
+  /** An edit someone makes to the whole series after the entries are listed, just before a single entry is read again. */
+  seriesEditBeforeEntryRead?: { location?: string; description?: string; end?: Slot };
+  /** An edit someone makes to the whole series just after it is written, before its entries are listed. */
+  seriesEditAfterWrite?: { summary?: string; end?: Slot; attendeesOmitted?: boolean };
+  /** A rename after the entries are listed, just before the parent is read. */
+  seriesTitleBeforeSeriesRead?: string;
+  /** A single entry cannot be read on its own once the series has been written. */
+  failEntryReadAfterWrite?: boolean | 'after-race';
+  /** Omit the tag on snapshots of this date after the series write, optionally only after a race. */
+  omitEntryTag?: { original: string; afterRace?: boolean } } = {}) {
   const master = {
     id: MASTER,
     summary: 'Tuesday session',
@@ -106,6 +134,10 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
   };
   let seriesChanged = false;
   let entryWrites = 0;
+  let seriesReadsAfterWrite = 0;
+  let raced = false;
+  const entryAttempts: Array<{ original: string; tag: string | null; version: unknown }> = [];
+  const entryReads: string[] = [];
   let overrides = new Map<string, Override>();
   const until = Date.parse('2026-12-24T23:59:59Z');
 
@@ -121,12 +153,15 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
       if (change.status === 'cancelled' && !showDeleted) continue;
       out.push({
         id: `${MASTER}_${compact(original)}`,
+        // Model a change in the occurrence version when its projected values change.
+        etag: `"${Buffer.from(JSON.stringify([change, master])).toString('base64url')}"`,
         recurringEventId: MASTER,
         status: change.status ?? 'confirmed',
         summary: change.summary ?? master.summary,
         description: change.description === '' ? undefined : change.description ?? master.description,
         location: change.location ?? master.location,
         attendees: change.attendees ?? master.attendees,
+        attendeesOmitted: change.attendeesOmitted,
         reminders: change.reminders ?? master.reminders,
         originalStartTime: { dateTime: original, timeZone: master.start.timeZone },
         start: change.start ?? { dateTime: original, timeZone: master.start.timeZone },
@@ -137,12 +172,39 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
   };
   const instanceById = (id: string) => instances(true).find(entry => entry.id === id);
   const originalOf = (entry: Record<string, unknown>) => (entry.originalStartTime as Slot).dateTime;
+  const snapshot = (entry: Record<string, unknown>) => {
+    if (entry.status === 'cancelled') {
+      const { id, status, recurringEventId, originalStartTime } = entry;
+      return { id, status, recurringEventId, originalStartTime };
+    }
+    const omit = options.omitEntryTag;
+    return seriesChanged && omit?.original === originalOf(entry) && (!omit.afterRace || raced)
+      ? { ...entry, etag: undefined }
+      : entry;
+  };
 
   /** The person's own changes, made in Google Calendar before the tool's call. */
   const personChanges = () => {
     overrides.set('2026-12-08T09:30:00Z', { start: { dateTime: '2026-12-08T11:00:00Z' }, end: { dateTime: '2026-12-08T11:30:00Z' } });
     overrides.set('2026-12-15T09:30:00Z', { status: 'cancelled' });
     overrides.set('2026-12-22T09:30:00Z', { summary: 'Tuesday session (with Priya)' });
+  };
+
+  /** The entry about to be written, after anyone else's change to it; 'changed' if it no longer has the version the write names. */
+  const beforeEntryWrite = (id: string, request: Request) => {
+    const before = instanceById(id);
+    if (!before) return undefined;
+    const original = originalOf(before);
+    const race = raced ? options.othersBeforeRetryEntryWrite : options.othersBeforeEntryWrite;
+    const retitle = !raced && options.seriesTitleBeforeEntryWrite;
+    if (race && original === race[0]) overrides.set(original, race[1]);
+    if (retitle && original === retitle[0]) master.summary = retitle[1];
+    if ((race && original === race[0]) || (retitle && original === retitle[0])) raced = true;
+    const entry = instanceById(id);
+    const ifMatch = request.headers.get('if-match');
+    entryAttempts.push({ original, tag: ifMatch, version: before.etag });
+    if (entry && ifMatch !== null && ifMatch !== entry.etag) return 'changed' as const;
+    return entry;
   };
 
   mswServer.use(
@@ -157,18 +219,38 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
       const timeMax = query.get('timeMax');
       if (timeMin) items = items.filter(entry => Date.parse((entry.end as Slot).dateTime) > Date.parse(timeMin));
       if (timeMax) items = items.filter(entry => Date.parse((entry.start as Slot).dateTime) < Date.parse(timeMax));
-      return HttpResponse.json({ items });
+      return HttpResponse.json({ items: items.map(snapshot) });
     }),
     http.get(`${CALENDARS_ROOT}/:calendarId/events/:eventId`, ({ params }) => {
       const id = String(params.eventId);
-      if (id === MASTER) return HttpResponse.json(master);
+      if (id === MASTER) {
+        if (seriesChanged) seriesReadsAfterWrite += 1;
+        const fail = options.failSeriesReadAfterWrite;
+        if (seriesChanged && (fail === true || (fail === 'first' && seriesReadsAfterWrite === 1) || (fail === 'after-race' && raced))) {
+          if (options.repliesToSeriesDuringFailedRead) master.attendees = options.repliesToSeriesDuringFailedRead;
+          return HttpResponse.json({ error: { code: 404, message: 'Not Found' } }, { status: 404 });
+        }
+        if (options.repliesToSeriesBeforeSeriesRead && seriesChanged) master.attendees = options.repliesToSeriesBeforeSeriesRead;
+        if (options.seriesTitleBeforeSeriesRead && seriesChanged) master.summary = options.seriesTitleBeforeSeriesRead;
+        return HttpResponse.json(master);
+      }
+      if (options.repliesToSeriesBeforeEntryRead && seriesChanged) master.attendees = options.repliesToSeriesBeforeEntryRead;
+      if (options.seriesEditBeforeEntryRead && seriesChanged) Object.assign(master, options.seriesEditBeforeEntryRead);
+      const fail = options.failEntryReadAfterWrite;
       const entry = instanceById(id);
-      return entry ? HttpResponse.json(entry) : new HttpResponse(null, { status: 404 });
+      if (seriesChanged && entry) entryReads.push(originalOf(entry));
+      if (seriesChanged && (fail === true || (fail === 'after-race' && raced))) return HttpResponse.json({ error: { code: 403, message: 'Forbidden' } }, { status: 403 });
+      return entry ? HttpResponse.json(snapshot(entry)) : new HttpResponse(null, { status: 404 });
     }),
     http.patch(`${CALENDARS_ROOT}/:calendarId/events/:eventId`, async ({ params, request }) => {
       const id = String(params.eventId);
-      const body = await request.json() as { start?: Slot; end?: Slot; summary?: string; description?: string; location?: string; attendees?: Attendee[]; reminders?: Reminders; status?: string };
+      const body = await request.json() as { start?: Slot; end?: Slot; summary?: string; description?: string; location?: string; attendees?: Attendee[]; reminders?: Reminders; status?: string; recurrence?: string[] };
       if (id === MASTER) {
+        // A new repeat rule for the whole series leaves them behind too.
+        if (body.recurrence && JSON.stringify(body.recurrence) !== JSON.stringify(master.recurrence)) {
+          overrides = new Map();
+          master.recurrence = body.recurrence;
+        }
         // Google: a new series time, or a new zone for its repeats, leaves every single-entry change behind.
         if (body.start && (instantOf(body.start) !== Date.parse(master.start.dateTime)
           || (body.start.timeZone !== undefined && body.start.timeZone !== master.start.timeZone))) {
@@ -178,10 +260,15 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
         if (body.end) master.end = utc(body.end, master.end.timeZone!);
         if (body.summary !== undefined) master.summary = body.summary;
         seriesChanged = true;
-        return HttpResponse.json({ ...master, htmlLink: 'https://calendar.google.com/event?eid=x' });
+        for (const [original, override] of options.othersAfterSeriesWrite ?? []) overrides.set(original, override);
+        const written = JSON.parse(JSON.stringify({ ...master, htmlLink: 'https://calendar.google.com/event?eid=x' })) as typeof master;
+        if (options.repliesToSeriesAfterWrite) master.attendees = options.repliesToSeriesAfterWrite;
+        if (options.seriesEditAfterWrite) Object.assign(master, options.seriesEditAfterWrite);
+        return HttpResponse.json(written);
       }
-      const entry = instanceById(id);
+      const entry = beforeEntryWrite(id, request);
       if (!entry) return new HttpResponse(null, { status: 404 });
+      if (entry === 'changed') return new HttpResponse(null, { status: 412 });
       entryWrites += 1;
       const original = originalOf(entry);
       const change = { ...overrides.get(original) };
@@ -196,9 +283,10 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
       overrides.set(original, change);
       return HttpResponse.json({ ...instanceById(id), htmlLink: 'https://calendar.google.com/event?eid=y' });
     }),
-    http.delete(`${CALENDARS_ROOT}/:calendarId/events/:eventId`, ({ params }) => {
-      const entry = instanceById(String(params.eventId));
+    http.delete(`${CALENDARS_ROOT}/:calendarId/events/:eventId`, ({ params, request }) => {
+      const entry = beforeEntryWrite(String(params.eventId), request);
       if (!entry) return new HttpResponse(null, { status: 404 });
+      if (entry === 'changed') return new HttpResponse(null, { status: 412 });
       entryWrites += 1;
       overrides.set(originalOf(entry), { ...overrides.get(originalOf(entry)), status: 'cancelled' });
       return new HttpResponse(null, { status: 204 });
@@ -216,7 +304,13 @@ function fakeGoogleSeries(options: { start?: string; end?: string; timeZone?: st
   const entryOn = (date: string) => instances(false).find(entry => originalOf(entry).startsWith(date));
   /** The times of every entry still on a date. */
   const timesOn = (date: string) => instances(false).filter(entry => originalOf(entry).startsWith(date)).map(entry => (entry.start as Slot).dateTime.slice(11, 16));
-  return { personChanges, shown, change, entryOn, timesOn, entryWrites: () => entryWrites };
+  return {
+    personChanges, shown, change, entryOn, timesOn, entryWrites: () => entryWrites,
+    ifMatches: () => entryAttempts.map(attempt => attempt.tag),
+    attemptsOn: (original: string) => entryAttempts.filter(attempt => attempt.original === original),
+    readsOn: (original: string) => entryReads.filter(entry => entry === original).length,
+    seriesReadsAfterWrite: () => seriesReadsAfterWrite,
+  };
 }
 
 afterEach(() => {
@@ -226,6 +320,43 @@ afterEach(() => {
 });
 
 describe('changing a repeating series keeps the person\'s single-entry changes', () => {
+  it('keeps them when only the repeat rule changes', async () => {
+    const calendar = fakeGoogleSeries();
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.seriesReadsAfterWrite()).toBe(2);
+    expect(calendar.shown()).toEqual({
+      '2026-12-01': '09:30 Tuesday session',
+      '2026-12-08': '11:00 Tuesday session',
+      '2026-12-22': '09:30 Tuesday session (with Priya)',
+    });
+  });
+
+  it('writes nothing to single entries when the rule given is the one the series already has', async () => {
+    const calendar = fakeGoogleSeries();
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;UNTIL=20261224T235959Z'],
+      summary: 'Tuesday session',
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.entryWrites()).toBe(0);
+    expect(response.content[0].text).not.toContain('singleEntryChanges');
+  });
+
   it('moves the series to 10:30 and keeps the entry they moved, the one they deleted and the one they renamed', async () => {
     const calendar = fakeGoogleSeries();
     calendar.personChanges();
@@ -496,5 +627,813 @@ describe('changing a repeating series keeps the person\'s single-entry changes',
     expect(calendar.entryOn('2026-12-08')?.reminders).toEqual({ useDefault: false, overrides: [{ method: 'popup', minutes: 30 }] });
     const result = JSON.parse(response.content[0].text) as { singleEntryChangesNotKept?: Array<{ date: string; reason: string }> };
     expect(result.singleEntryChangesNotKept).toEqual([expect.objectContaining({ date: expect.stringContaining('2026-12-08'), reason: expect.stringContaining('reminders') })]);
+  });
+
+  it('leaves alone an entry someone else changed after the series was edited, and says so', async () => {
+    const calendar = fakeGoogleSeries({
+      othersAfterSeriesWrite: [
+        ['2026-12-08T09:30:00Z', { start: { dateTime: '2026-12-08T14:00:00Z' }, end: { dateTime: '2026-12-08T14:30:00Z' } }],
+        ['2026-12-15T09:30:00Z', { description: 'Agenda in the shared folder' }],
+        ['2026-12-22T09:30:00Z', { summary: 'Tuesday session (room B)' }],
+      ],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).toEqual({
+      '2026-12-01': '09:30 Tuesday session',
+      '2026-12-08': '14:00 Tuesday session',
+      '2026-12-15': '09:30 Tuesday session / Agenda in the shared folder',
+      '2026-12-22': '09:30 Tuesday session (room B)',
+    });
+    expect(calendar.entryWrites()).toBe(0);
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesNotKept?: Array<{ date: string; reason: string }> };
+    const notKept = (result.singleEntryChangesNotKept ?? []).map(item => `${item.date} ${item.reason}`).join('\n');
+    for (const date of ['2026-12-08', '2026-12-15', '2026-12-22']) expect(notKept).toContain(date);
+    expect(notKept).toContain('changed by someone else');
+  });
+
+  it.each([
+    ['it was marked tentative', { status: 'tentative' }],
+  ] as Array<[string, Override]>)('does not delete again an entry the rule brought back if, since, %s', async (_, since) => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      othersAfterSeriesWrite: [['2026-12-15T09:30:00Z', since]],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    // The moved and the renamed entries are put back; the one brought back is left as it now is.
+    expect(calendar.entryWrites()).toBe(2);
+    expect(calendar.shown()).toEqual({
+      '2026-12-01': '09:30 Tuesday session',
+      '2026-12-08': '11:00 Tuesday session',
+      '2026-12-15': '09:30 Tuesday session',
+      '2026-12-22': '09:30 Tuesday session (with Priya)',
+    });
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: Array<{ date: string; reason: string }> };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).not.toContain('2026-12-15');
+    expect(result.singleEntryChangesNotKept).toEqual([
+      expect.objectContaining({ date: expect.stringContaining('2026-12-15'), reason: expect.stringContaining('changed by someone else') }),
+    ]);
+  });
+
+  it('deletes again the entry the rule brought back when a guest has since answered that entry alone, as 0.5.14 did', async () => {
+    // The organizer had cancelled that date: a guest's answer to it after it came back does not keep it.
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      othersAfterSeriesWrite: [['2026-12-15T09:30:00Z', { attendees: [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }] }]],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('deletes again the entry the rule brought back when a guest has since answered for the whole series', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      repliesToSeriesAfterWrite: [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.entryWrites()).toBe(3);
+    expect(calendar.shown()).toEqual({
+      '2026-12-01': '09:30 Tuesday session',
+      '2026-12-08': '11:00 Tuesday session',
+      '2026-12-22': '09:30 Tuesday session (with Priya)',
+    });
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(result.singleEntryChangesNotKept ?? []).toEqual([]);
+  });
+
+  it('deletes again, as before, the entry the rule brought back when the series cannot be read again', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      repliesToSeriesAfterWrite: [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      failSeriesReadAfterWrite: true,
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }> };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+  });
+
+  it('deletes again the entry the rule brought back when a guest answers for the whole series while it cannot be read', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      repliesToSeriesDuringFailedRead: [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      failSeriesReadAfterWrite: true,
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('deletes again the entry the rule brought back when a guest answers for the whole series just before it is read again', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      repliesToSeriesBeforeSeriesRead: [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('deletes again the entry the rule brought back when a guest answers for the whole series just before that entry is read again', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      repliesToSeriesBeforeEntryRead: [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('deletes again the entry the rule brought back when someone edits the whole series just before that entry is read again', async () => {
+    const calendar = fakeGoogleSeries({ seriesEditBeforeEntryRead: { location: 'Room 4' } });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('deletes again the entry the rule brought back when someone makes the whole series longer just before that entry is read again', async () => {
+    const calendar = fakeGoogleSeries({ seriesEditBeforeEntryRead: { end: { dateTime: '2026-12-01T10:15:00Z', timeZone: 'Europe/London' } } });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesNotKept?: unknown[] };
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('puts their own title back on an entry when someone renames the whole series just after the time change', async () => {
+    const calendar = fakeGoogleSeries({ seriesEditAfterWrite: { summary: 'Weekly session' } });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      new_times: [{ start: { dateTime: '2026-12-01T10:30:00Z', timeZone: 'Europe/London' }, end: { dateTime: '2026-12-01T11:00:00Z', timeZone: 'Europe/London' } }],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).toEqual({
+      '2026-12-01': '10:30 Weekly session',
+      '2026-12-08': '11:00 Weekly session',
+      '2026-12-22': '10:30 Tuesday session (with Priya)',
+    });
+  });
+
+  it('moves an entry back to their time but keeps a title someone else gave that entry just after the time change, and says so', async () => {
+    const calendar = fakeGoogleSeries({ othersAfterSeriesWrite: [['2026-12-08T10:30:00Z', { summary: 'Budget sign-off' }]] });
+    calendar.change('2026-12-08T09:30:00Z', { start: { dateTime: '2026-12-08T13:00:00Z' }, end: { dateTime: '2026-12-08T13:30:00Z' }, summary: 'Budget review' });
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      new_times: [{ start: { dateTime: '2026-12-01T10:30:00Z', timeZone: 'Europe/London' }, end: { dateTime: '2026-12-01T11:00:00Z', timeZone: 'Europe/London' } }],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()['2026-12-08']).toBe('13:00 Budget sign-off');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: Array<{ date: string; reason: string }> };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-08');
+    expect(result.singleEntryChangesNotKept).toEqual([
+      expect.objectContaining({ date: expect.stringContaining('2026-12-08'), reason: expect.stringMatching(/summary.*differed from the series/) }),
+    ]);
+  });
+
+  it('moves an entry back to their time when someone makes the whole series longer just after the time change', async () => {
+    const calendar = fakeGoogleSeries({ seriesEditAfterWrite: { end: { dateTime: '2026-12-01T11:15:00Z', timeZone: 'Europe/London' } } });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      new_times: [{ start: { dateTime: '2026-12-01T10:30:00Z', timeZone: 'Europe/London' }, end: { dateTime: '2026-12-01T11:00:00Z', timeZone: 'Europe/London' } }],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()['2026-12-08']).toBe('11:00 Tuesday session');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesNotKept?: unknown[] };
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-08');
+  });
+
+  it('deletes again, as listed, the entry the rule brought back when neither it nor the series can be read again', async () => {
+    const calendar = fakeGoogleSeries({ failSeriesReadAfterWrite: true, failEntryReadAfterWrite: true });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    // The delete still names the version of the entry as listed.
+    expect(calendar.ifMatches().every(tag => typeof tag === 'string' && tag.length > 2)).toBe(true);
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }> };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+  });
+
+  it('still puts their title back when a guest answers that entry just before it is written, and keeps the answer', async () => {
+    const replied = [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }];
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      othersBeforeEntryWrite: ['2026-12-22T09:30:00Z', { attendees: replied }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()['2026-12-22']).toBe('09:30 Tuesday session (with Priya)');
+    expect(calendar.entryOn('2026-12-22')?.attendees).toEqual(replied);
+    expect(calendar.ifMatches().every(tag => typeof tag === 'string' && tag.length > 2)).toBe(true);
+    expect(response.content[0].text).not.toContain('singleEntryChangesNotKept');
+  });
+
+  it('still cancels again the date the person had cancelled when a guest answers it just before the delete', async () => {
+    const replied = [{ email: 'ana@example.com', responseStatus: 'accepted' }, { email: 'ben@example.com', responseStatus: 'needsAction' }];
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'ben@example.com', responseStatus: 'needsAction' }],
+      othersBeforeEntryWrite: ['2026-12-15T09:30:00Z', { attendees: replied }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    expect(calendar.ifMatches().every(value => typeof value === 'string')).toBe(true);
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-15');
+  });
+
+  it('leaves the date the person had cancelled when someone renames it just before the delete, even if the series cannot be read again', async () => {
+    const calendar = fakeGoogleSeries({
+      failSeriesReadAfterWrite: true,
+      othersBeforeEntryWrite: ['2026-12-15T09:30:00Z', { summary: 'Tuesday session (moved room)' }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()['2026-12-15']).toBe('09:30 Tuesday session (moved room)');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).not.toContain('2026-12-15');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).toContain('2026-12-15');
+  });
+
+  it('still cancels again the date the person had cancelled when someone renames the whole series just before the delete', async () => {
+    const calendar = fakeGoogleSeries({
+      seriesTitleBeforeEntryWrite: ['2026-12-15T09:30:00Z', 'Tuesday workshop'],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    const kept = (result.singleEntryChangesKept ?? []).map(item => item.date).join('\n');
+    const notKept = JSON.stringify(result.singleEntryChangesNotKept ?? []);
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    expect(calendar.shown()['2026-12-01']).toBe('09:30 Tuesday workshop');
+    expect(kept).toContain('2026-12-15');
+    expect(notKept).not.toContain('2026-12-15');
+  });
+
+  it('leaves the date the person had cancelled when someone invites a guest to it just before the delete, even if the series cannot be read again', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }],
+      failSeriesReadAfterWrite: 'after-race',
+      othersBeforeEntryWrite: ['2026-12-15T09:30:00Z', { attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }, { email: 'cat@example.com', responseStatus: 'needsAction' }] }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    const kept = (result.singleEntryChangesKept ?? []).map(item => item.date).join('\n');
+    const notKept = JSON.stringify(result.singleEntryChangesNotKept ?? []);
+    expect(calendar.shown()).toHaveProperty('2026-12-15');
+    expect(kept).not.toContain('2026-12-15');
+    expect(notKept).toContain('2026-12-15');
+  });
+
+  it('still cancels again the date the person had cancelled when a guest answers it just before the delete and the series cannot be read again', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [{ email: 'ana@example.com', responseStatus: 'needsAction' }],
+      failSeriesReadAfterWrite: true,
+      othersBeforeEntryWrite: ['2026-12-15T09:30:00Z', { attendees: [{ email: 'ana@example.com', responseStatus: 'accepted' }] }],
+    });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    const kept = (result.singleEntryChangesKept ?? []).map(item => item.date).join('\n');
+    const notKept = JSON.stringify(result.singleEntryChangesNotKept ?? []);
+    expect(calendar.shown()).not.toHaveProperty('2026-12-15');
+    expect(kept).toContain('2026-12-15');
+    expect(notKept).not.toContain('2026-12-15');
+  });
+
+  const revived = '2026-12-15T09:30:00Z';
+  const renamed = '2026-12-22T09:30:00Z';
+  const desiredTitle = 'Tuesday session (with Priya)';
+  const updatedAgenda = 'Updated agenda';
+  const guest = { email: 'ana@example.com', responseStatus: 'needsAction' };
+  const confirmed = { ...guest, responseStatus: 'accepted' };
+  const longer = { end: { dateTime: '2026-12-01T10:15:00Z', timeZone: 'Europe/London' } };
+  async function changeRule() {
+    const call = await loadServer();
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+    expect(response.isError).toBeFalsy();
+    const result = JSON.parse(response.content[0].text) as {
+      singleEntryChangesKept?: Array<{ date: string }>;
+      singleEntryChangesNotKept?: Array<{ date: string; reason: string }>;
+    };
+    return {
+      kept: (result.singleEntryChangesKept ?? []).map(item => item.date).join('\n'),
+      notKept: (result.singleEntryChangesNotKept ?? []).map(item => `${item.date} ${item.reason}`).join('\n'),
+    };
+  }
+
+  it('uses the parent read after the occurrence to explain inheritance when the first parent read fails', async () => {
+    const calendar = fakeGoogleSeries({ failSeriesReadAfterWrite: 'first', seriesEditBeforeEntryRead: longer });
+    calendar.change(revived, { status: 'cancelled' });
+
+    const { kept, notKept } = await changeRule();
+
+    expect(calendar.seriesReadsAfterWrite()).toBe(2);
+    expect(calendar.entryOn('2026-12-15')).toBeUndefined();
+    const attempts = calendar.attemptsOn(revived);
+    expect(attempts.map(({ tag }) => tag)).toEqual([attempts[0]?.version]);
+    expect(kept).toContain('2026-12-15');
+    expect(notKept).not.toContain('2026-12-15');
+  });
+
+  it.each([
+    ['new guest', { attendees: [guest, { email: 'cat@example.com' }] }, { failSeriesReadAfterWrite: true }, 'could not confirm'],
+    ['title from the older series snapshot', { summary: 'Tuesday session' }, { seriesEditAfterWrite: { summary: 'Tuesday workshop' } }, 'changed by someone else'],
+  ] satisfies Array<[string, Override, NonNullable<Parameters<typeof fakeGoogleSeries>[0]>, string]>)(
+    'leaves an occurrence with a %s in place before the first DELETE', async (_, edit, options, reason) => {
+      const calendar = fakeGoogleSeries({ ...options, attendees: [guest], othersAfterSeriesWrite: [[revived, edit]] });
+      calendar.personChanges();
+
+      const { kept, notKept } = await changeRule();
+
+      expect(calendar.entryOn('2026-12-15')).toMatchObject(edit);
+      expect(calendar.attemptsOn(revived)).toEqual([]);
+      expect(kept).not.toContain('2026-12-15');
+      expect(notKept.split('\n').find(line => line.includes('2026-12-15'))).toContain(reason);
+    },
+  );
+
+  it('uses the judged duration after an RSVP races with DELETE and the parent can no longer be read', async () => {
+    const calendar = fakeGoogleSeries({
+      attendees: [guest],
+      seriesEditBeforeEntryRead: longer,
+      failSeriesReadAfterWrite: 'after-race',
+      othersBeforeEntryWrite: [revived, { attendees: [confirmed] }],
+    });
+    calendar.personChanges();
+
+    const { kept, notKept } = await changeRule();
+
+    const attempts = calendar.attemptsOn(revived);
+    expect(attempts).toHaveLength(2);
+    expect(attempts.map(({ tag }) => tag)).toEqual(attempts.map(({ version }) => version));
+    expect(new Set(attempts.map(({ tag }) => tag)).size).toBe(2);
+    expect(calendar.entryOn('2026-12-15')).toBeUndefined();
+    expect(kept).toContain('2026-12-15');
+    expect(notKept).not.toContain('2026-12-15');
+  });
+
+  it.each([
+    ['DELETE without a tag', revived, { omitEntryTag: { original: revived } }, 0, 'version tag'],
+    ['PATCH without a tag', renamed, { omitEntryTag: { original: renamed } }, 0, 'version tag'],
+    ['DELETE retry without a tag', revived, { omitEntryTag: { original: revived, afterRace: true } }, 1, 'version tag'],
+    ['PATCH retry without a tag', renamed, { omitEntryTag: { original: renamed, afterRace: true } }, 1, 'version tag'],
+    ['DELETE retry without an occurrence read', revived, { failEntryReadAfterWrite: 'after-race' }, 1, 'could not be read again'],
+  ] as const)('stops a %s', async (_, original, options, attempts, reason) => {
+    const calendar = fakeGoogleSeries({
+      ...options,
+      attendees: [guest],
+      othersBeforeEntryWrite: [original, { attendees: [confirmed] }],
+    });
+    calendar.personChanges();
+
+    const { kept, notKept } = await changeRule();
+
+    const date = original.slice(0, 10);
+    expect(calendar.entryOn(date)).toMatchObject({ summary: 'Tuesday session', attendees: [attempts ? confirmed : guest] });
+    expect(calendar.attemptsOn(original)).toHaveLength(attempts);
+    expect(kept).not.toContain(date);
+    expect(notKept).toContain(date);
+    expect(notKept).toContain(reason);
+  });
+
+  it('counts an explicitly cancelled date without a version tag as kept without writing it', async () => {
+    const calendar = fakeGoogleSeries({
+      omitEntryTag: { original: revived },
+      othersAfterSeriesWrite: [[revived, { status: 'cancelled' }]],
+    });
+    calendar.personChanges();
+
+    const { kept, notKept } = await changeRule();
+
+    expect(calendar.attemptsOn(revived)).toEqual([]);
+    expect(kept).toContain('2026-12-15');
+    expect(notKept).not.toContain('2026-12-15');
+  });
+
+  it('stops restoring a cancellation after a second version conflict', async () => {
+    const secondReply = { ...guest, responseStatus: 'tentative' };
+    const calendar = fakeGoogleSeries({
+      attendees: [guest],
+      othersBeforeEntryWrite: [revived, { attendees: [confirmed] }],
+      othersBeforeRetryEntryWrite: [revived, { attendees: [secondReply] }],
+    });
+    calendar.personChanges();
+
+    const { kept, notKept } = await changeRule();
+
+    expect(calendar.attemptsOn(revived)).toHaveLength(2);
+    expect(calendar.entryOn('2026-12-15')?.attendees).toEqual([secondReply]);
+    expect(kept).not.toContain('2026-12-15');
+    expect(notKept).toMatch(/2026-12-15.*could not confirm cancellation because the entry’s version changed again/);
+    expect(notKept).not.toContain('someone else');
+  });
+
+  it.each([
+    ['parent', { seriesEditAfterWrite: { attendeesOmitted: true } }, 0],
+    ['revived entry', { othersAfterSeriesWrite: [[revived, { attendeesOmitted: true }]] }, 0],
+    ['retry entry', { othersBeforeEntryWrite: [revived, { attendees: [confirmed], attendeesOmitted: true }] }, 1],
+  ] satisfies Array<[string, NonNullable<Parameters<typeof fakeGoogleSeries>[0]>, number]>)(
+    'reports an unconfirmed cancellation when the %s omits attendees', async (_, options, attempts) => {
+      const calendar = fakeGoogleSeries({ attendees: [guest], ...options });
+      calendar.change(revived, { status: 'cancelled' });
+
+      const { kept, notKept } = await changeRule();
+      expect(calendar.attemptsOn(revived)).toHaveLength(attempts);
+      expect(calendar.entryOn('2026-12-15')).toBeDefined();
+      expect(kept).not.toContain('2026-12-15');
+      expect(notKept).toMatch(/2026-12-15.*could not confirm/);
+    },
+  );
+
+  it.each([
+    ['restores an inherited title', undefined, desiredTitle],
+    ['preserves a distinct title', 'Tuesday session', 'Tuesday session'],
+  ])('%s after a rename between listing and reading the parent', async (_, override, expected) => {
+    const calendar = fakeGoogleSeries({
+      seriesTitleBeforeSeriesRead: 'Tuesday workshop',
+      othersAfterSeriesWrite: override ? [[renamed, { summary: override }]] : [],
+    });
+    calendar.change(renamed, { summary: desiredTitle });
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.readsOn(renamed)).toBe(1);
+    const attempts = calendar.attemptsOn(renamed);
+    expect(calendar.entryOn('2026-12-22')?.summary).toBe(expected);
+    expect(calendar.entryOn('2026-12-01')?.summary).toBe('Tuesday workshop');
+    if (override) {
+      expect(attempts).toEqual([]);
+      expect(kept).not.toContain('2026-12-22');
+      expect(notKept).toMatch(/2026-12-22.*summary.*differed from the series/);
+    } else {
+      expect(attempts).toHaveLength(1);
+      expect(attempts[0].tag).toBe(attempts[0].version);
+      expect(kept).toContain('2026-12-22');
+      expect(notKept).not.toContain('2026-12-22');
+    }
+  });
+
+  it('uses one fresh series read for initial PATCHes and preserves a title equal to the old series title', async () => {
+    const calendar = fakeGoogleSeries({
+      seriesEditAfterWrite: { summary: 'Tuesday workshop' },
+      othersAfterSeriesWrite: [[renamed, { summary: 'Tuesday session' }]],
+    });
+    calendar.change(renamed, { summary: desiredTitle, location: 'Room 2' });
+    calendar.change(revived, { location: 'Room 3' });
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.seriesReadsAfterWrite()).toBe(1);
+    expect(calendar.readsOn(renamed)).toBe(1);
+    expect(calendar.readsOn(revived)).toBe(0);
+    expect(calendar.attemptsOn(renamed)).toHaveLength(1);
+    expect(calendar.entryOn('2026-12-22')).toMatchObject({ summary: 'Tuesday session', location: 'Room 2' });
+    expect(calendar.entryOn('2026-12-15')?.location).toBe('Room 3');
+    expect(kept).toContain('2026-12-22');
+    expect(notKept).toMatch(/2026-12-22.*summary.*differed from the series/);
+  });
+
+  it('leaves a disputed title unconfirmed if its refresh fails and still restores an independent field', async () => {
+    const calendar = fakeGoogleSeries({
+      seriesEditAfterWrite: { summary: 'Tuesday workshop' },
+      othersAfterSeriesWrite: [[renamed, { summary: 'Tuesday session' }]],
+      failEntryReadAfterWrite: true,
+    });
+    calendar.change(renamed, { summary: desiredTitle, location: 'Room 2' });
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.readsOn(renamed)).toBe(1);
+    expect(calendar.attemptsOn(renamed)).toHaveLength(1);
+    expect(calendar.entryOn('2026-12-22')).toMatchObject({ summary: 'Tuesday session', location: 'Room 2' });
+    expect(kept).toContain('2026-12-22');
+    expect(notKept).toMatch(/2026-12-22.*could not confirm whether summary/);
+  });
+
+  it('skips the series read when the listed PATCH fields are already at their intended values', async () => {
+    const edit = { summary: desiredTitle };
+    const calendar = fakeGoogleSeries({ othersAfterSeriesWrite: [[renamed, edit]] });
+    calendar.change(renamed, edit);
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.seriesReadsAfterWrite()).toBe(0);
+    expect(calendar.readsOn(renamed)).toBe(0);
+    expect(calendar.attemptsOn(renamed)).toEqual([]);
+    expect(kept).toContain('2026-12-22');
+    expect(notKept).not.toContain('2026-12-22');
+  });
+
+  it.each([
+    ['explains an inherited title and preserves a distinct location', { location: 'Room 4' }, false, { summary: desiredTitle, location: 'Room 4' }, 'location'],
+    ['preserves a title equal to the listing', { summary: 'Tuesday session' }, false, { summary: 'Tuesday session', location: 'Room 2' }, 'summary'],
+    ['uses the judged entry when the series read fails', { summary: 'Tuesday session', location: 'Room 4' }, 'after-race', { summary: desiredTitle, location: 'Room 4' }, 'location'],
+  ] satisfies Array<[string, Override, false | 'after-race', Override, string]>)(
+    '%s on PATCH retry after a series rename', async (_, edit, failSeriesReadAfterWrite, expected, field) => {
+      const calendar = fakeGoogleSeries({
+        seriesTitleBeforeEntryWrite: [renamed, 'Tuesday workshop'],
+        othersBeforeEntryWrite: [renamed, edit],
+        failSeriesReadAfterWrite,
+      });
+      calendar.change(renamed, { summary: desiredTitle, location: 'Room 2' });
+
+      const { kept, notKept } = await changeRule();
+      const attempts = calendar.attemptsOn(renamed);
+      expect(attempts).toHaveLength(2);
+      expect(attempts.map(({ tag }) => tag)).toEqual(attempts.map(({ version }) => version));
+      expect(new Set(attempts.map(({ tag }) => tag)).size).toBe(2);
+      expect(calendar.entryOn('2026-12-22')).toMatchObject(expected);
+      expect(calendar.entryOn('2026-12-01')?.summary).toBe('Tuesday workshop');
+      expect(kept).toContain('2026-12-22');
+      expect(notKept).toContain(failSeriesReadAfterWrite ? `could not confirm whether ${field}` : `${field} on that entry differed from the series`);
+    },
+  );
+
+  it('reports a previously observed title that disappeared without adding it to the retry write', async () => {
+    const calendar = fakeGoogleSeries({
+      othersAfterSeriesWrite: [[renamed, { summary: desiredTitle }]],
+      othersBeforeEntryWrite: [renamed, { attendees: [confirmed] }],
+    });
+    calendar.change(renamed, { summary: desiredTitle, location: 'Room 2' });
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.readsOn(renamed)).toBe(1);
+    expect(calendar.attemptsOn(renamed)).toHaveLength(2);
+    expect(calendar.entryOn('2026-12-22')).toMatchObject({ summary: 'Tuesday session', location: 'Room 2', attendees: [confirmed] });
+    expect(kept).toContain('2026-12-22');
+    expect(notKept).toMatch(/2026-12-22.*summary was no longer in place/);
+  });
+
+  it('uses retry evidence that a previously skipped title is already in place', async () => {
+    const calendar = fakeGoogleSeries({
+      othersAfterSeriesWrite: [[renamed, { summary: 'Tuesday workshop' }]],
+      othersBeforeEntryWrite: [renamed, { summary: desiredTitle, location: 'Room 4' }],
+    });
+    calendar.change(renamed, { summary: desiredTitle, location: 'Room 2' });
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.readsOn(renamed)).toBe(2);
+    expect(calendar.attemptsOn(renamed)).toHaveLength(1);
+    expect(calendar.entryOn('2026-12-22')).toMatchObject({ summary: desiredTitle, location: 'Room 4' });
+    expect(kept).toContain('2026-12-22');
+    expect(notKept).toMatch(/2026-12-22.*location.*differed from the series/);
+    expect(notKept).not.toContain('summary');
+  });
+
+  it('reports a cancellation during PATCH retry for the whole date, superseding an observed title', async () => {
+    const calendar = fakeGoogleSeries({
+      othersAfterSeriesWrite: [[renamed, { summary: desiredTitle }]],
+      othersBeforeEntryWrite: [renamed, { status: 'cancelled' }],
+    });
+    calendar.change(renamed, { summary: desiredTitle, location: 'Room 2' });
+
+    const { kept, notKept } = await changeRule();
+    expect(calendar.readsOn(renamed)).toBe(1);
+    expect(calendar.attemptsOn(renamed)).toHaveLength(1);
+    expect(calendar.entryOn('2026-12-22')).toBeUndefined();
+    expect(kept).not.toContain('2026-12-22');
+    expect(notKept).toMatch(/^.*2026-12-22.*the entry was cancelled before restoration could finish.*$/);
+  });
+
+  it.each([
+    ['missing initial tag', { omitEntryTag: { original: renamed } }, 0, 'version tag'],
+    ['failed retry read', { failEntryReadAfterWrite: 'after-race' }, 1, 'could not be read again'],
+    ['missing retry tag', { omitEntryTag: { original: renamed, afterRace: true } }, 1, 'version tag'],
+    ['second version conflict', { othersBeforeRetryEntryWrite: [renamed, { summary: desiredTitle, description: updatedAgenda, location: 'Room 4' }] }, 2, 'version changed again'],
+  ] satisfies Array<[string, NonNullable<Parameters<typeof fakeGoogleSeries>[0]>, number, string]>)(
+    'reports mixed field outcomes after a %s on PATCH', async (_, options, attempts, reason) => {
+      const calendar = fakeGoogleSeries({
+        ...options,
+        othersAfterSeriesWrite: [[renamed, { description: updatedAgenda, ...(attempts < 2 && { summary: desiredTitle }) }]],
+        othersBeforeEntryWrite: [renamed, { summary: desiredTitle, description: updatedAgenda, attendees: [confirmed] }],
+      });
+      calendar.change(renamed, { summary: desiredTitle, location: 'Room 2', description: 'Original agenda' });
+
+      const { kept, notKept } = await changeRule();
+      expect(calendar.attemptsOn(renamed)).toHaveLength(attempts);
+      expect(calendar.entryOn('2026-12-22')).toMatchObject({ summary: desiredTitle, description: updatedAgenda });
+      expect(calendar.entryOn('2026-12-22')?.location).toBe(attempts === 2 ? 'Room 4' : undefined);
+      expect(kept).toContain('2026-12-22');
+      expect(notKept).toMatch(/2026-12-22.*description.*differed from the series/);
+      expect(notKept).toMatch(/2026-12-22.*could not confirm restoration of location/);
+      expect(notKept).toContain(reason);
+      expect(notKept).not.toMatch(/summary|someone else/);
+    },
+  );
+
+  it('counts a title as put back when someone else gives that entry the same title just before it is written', async () => {
+    const calendar = fakeGoogleSeries({ othersBeforeEntryWrite: ['2026-12-22T09:30:00Z', { summary: 'Tuesday session (with Priya)' }] });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()['2026-12-22']).toBe('09:30 Tuesday session (with Priya)');
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesKept?: Array<{ date: string }>; singleEntryChangesNotKept?: unknown[] };
+    expect((result.singleEntryChangesKept ?? []).map(item => item.date).join('\n')).toContain('2026-12-22');
+    expect(JSON.stringify(result.singleEntryChangesNotKept ?? [])).not.toContain('2026-12-22');
+  });
+
+  it('puts an entry back only if no one changes it in the meantime', async () => {
+    const calendar = fakeGoogleSeries({ othersBeforeEntryWrite: ['2026-12-22T09:30:00Z', { summary: 'Tuesday session (room B)' }] });
+    calendar.personChanges();
+    const call = await loadServer();
+
+    const response = await call('manage_workspace_calendar_event', {
+      event_id: MASTER,
+      action: 'update_time',
+      recurrence: ['RRULE:FREQ=WEEKLY;BYDAY=TU;UNTIL=20261224T235959Z'],
+    });
+
+    expect(response.isError).toBeFalsy();
+    expect(calendar.shown()).toEqual({
+      '2026-12-01': '09:30 Tuesday session',
+      '2026-12-08': '11:00 Tuesday session',
+      '2026-12-22': '09:30 Tuesday session (room B)',
+    });
+    // Every write to a single entry names the version it read.
+    expect(calendar.ifMatches().length).toBeGreaterThan(0);
+    expect(calendar.ifMatches().every(tag => typeof tag === 'string' && tag.length > 2)).toBe(true);
+    const result = JSON.parse(response.content[0].text) as { singleEntryChangesNotKept?: Array<{ date: string; reason: string }> };
+    expect(result.singleEntryChangesNotKept).toEqual([
+      expect.objectContaining({ date: expect.stringContaining('2026-12-22'), reason: expect.stringMatching(/summary.*differed from the series/) }),
+    ]);
   });
 });

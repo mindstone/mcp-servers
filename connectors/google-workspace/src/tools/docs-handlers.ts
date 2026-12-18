@@ -802,6 +802,8 @@ const NOT_COPIED_LABELS: Record<string, string> = {
   person: 'people chips without a name or email',
   dateElement: 'date chips without display text',
   richLink: 'smart chips without a link',
+  'table inside a table cell': 'table inside a table cell',
+  'merged table cells': 'merged table cells',
 };
 
 /** Chip-fallback titles listed by name in a copy result; the rest are counted. */
@@ -811,13 +813,17 @@ function plural(n: number, word: string): string {
   return `${n} ${word}${n !== 1 ? 's' : ''}`;
 }
 
+const PRESERVE_TAB_COPY_SOURCE = 'Do not delete or reset the source until the copy is confirmed.';
+const ALWAYS_NOT_COPIED = 'headers and footers, sub-tabs';
+
 /**
  * Result of copy_workspace_document_tab: what was copied, the verification
  * outcome, what fell back or was left out, and the cost. Titles, paths and
  * chip titles are document content, so the whole result is enveloped.
  */
-export function formatTabCopyAsText(data: TabCopyResponse): string {
+function formatTabCopyReport(data: TabCopyResponse) {
   const lines: string[] = [];
+  let differences: string | undefined;
   const into = data.mode === 'new' ? 'new' : 'existing (cleared first)';
   lines.push(
     `Copied tab "${data.source.path}" [${data.source.tabId}] into ${into} tab "${data.target.path}" [${data.target.tabId}].`
@@ -845,12 +851,13 @@ export function formatTabCopyAsText(data: TabCopyResponse): string {
     const where = places.length === 0
       ? 'first: unknown'
       : `${places.length < v.mismatchCount ? 'first: ' : ''}${places.join(', ')}`;
+    differences = `${plural(v.mismatchCount, 'difference')} (${where})`;
     const kept =
       data.mode === 'new'
         ? ` The new tab "${data.target.path}" [${data.target.tabId}] was kept so it can be checked. If it isn't usable, delete it with delete_workspace_document_tab before copying again with the same title.`
         : ` Tab "${data.target.path}" [${data.target.tabId}] was kept as copied so it can be checked; its earlier content can be restored from the document's version history.`;
     lines.push(
-      `Verification: FAILED — ${plural(v.mismatchCount, 'difference')} (${where}).${kept} Do not delete or reset the source until the copy is confirmed.`
+      `Verification: FAILED — ${differences}.${kept} ${PRESERVE_TAB_COPY_SOURCE}`
     );
   }
 
@@ -872,7 +879,7 @@ export function formatTabCopyAsText(data: TabCopyResponse): string {
     lines.push(`Named styles copied: ${data.namedStylesCopied}.`);
   }
 
-  const notCopied = ['headers and footers', 'sub-tabs'];
+  const notCopied = [ALWAYS_NOT_COPIED];
   for (const [kind, count] of Object.entries(data.notCopied)) {
     notCopied.push(`${NOT_COPIED_LABELS[kind] ?? kind} (${count})`);
   }
@@ -885,7 +892,12 @@ export function formatTabCopyAsText(data: TabCopyResponse): string {
   }
   lines.push(`Requests: ${data.requests} in ${data.rounds} rounds; took ${(data.durationMs / 1000).toFixed(1)}s.`);
 
-  return wrapUntrustedContent(lines.join('\n'), `google-workspace:docs:tab-copy/${data.documentId}`);
+  const text = wrapUntrustedContent(lines.join('\n'), `google-workspace:docs:tab-copy/${data.documentId}`);
+  return { text, differences };
+}
+
+export function formatTabCopyAsText(data: TabCopyResponse): string {
+  return formatTabCopyReport(data).text;
 }
 
 /**
@@ -930,11 +942,52 @@ export async function handleCopyDocumentTab(args: CopyDocumentTabArgs): Promise<
       throw preserveGoogleRetryDecision(failure, result);
     }
     const data = result.data as TabCopyResponse;
-    const text = formatTabCopyAsText(data);
+    const { text, differences } = formatTabCopyReport(data);
     if (!data.verification.passed) {
-      // An error result keeps the full report while telling the host and model the copy is not good.
-      const response: McpToolResponse = { content: [{ type: 'text', text }], isError: true, _meta: {} };
-      return response;
+      const newTab = data.mode === 'new';
+      const restoreEarlierContent = "Restore its earlier content from the document's version history if needed.";
+      const kept = newTab
+        ? "The new tab was kept so you can check it. If it isn't usable, delete it before copying again with the same title."
+        : `The copy replaced the existing tab's previous content. ${restoreEarlierContent}`;
+      const omissions = [ALWAYS_NOT_COPIED];
+      let otherElements = 0;
+      for (const [kind, count] of Object.entries(data.notCopied)) {
+        if (Object.hasOwn(NOT_COPIED_LABELS, kind)) {
+          omissions.push(`${NOT_COPIED_LABELS[kind]} (${count})`);
+        } else {
+          otherElements += count;
+        }
+      }
+      if (otherElements > 0) omissions.push(`other elements (${otherElements})`);
+      const fallbacks = data.chipFallbacks.length;
+      const guidance = [
+        kept,
+        ...(fallbacks > 0 ? [`The copy replaced ${plural(fallbacks, 'smart chip')} with links.`] : []),
+        PRESERVE_TAB_COPY_SOURCE,
+        ...(omissions.length > 1 ? ['Check what was left out.'] : []),
+      ].join(' ');
+      const summary = 'The tab copy did not match the source. Found';
+      const omissionText = `Not copied: ${omissions.join(', ')}.`;
+      const withLocations = `${summary} ${differences?.replaceAll('paragraphStyle.', '')}. ${guidance} ${omissionText}`;
+      const withoutLocations = `${summary} ${plural(data.verification.mismatchCount, 'difference')}. ${guidance}`;
+      // The host shows at most 500 characters. Prefer the advice and exclusions to locations.
+      const error = withLocations.length <= 500 ? withLocations : `${withoutLocations} ${omissionText}`;
+      return {
+        content: [{
+          type: 'text',
+          text: JSON.stringify({
+            error: error.length <= 500 ? error : `${withoutLocations} Not copied: ${ALWAYS_NOT_COPIED} and other items. See the copy report for counts by kind.`,
+            ok: false,
+            code: 'DOCS_COPY_VERIFICATION_FAILED',
+            resolution: `${newTab
+              ? "Check the retained new tab. If it isn't usable, delete it with delete_workspace_document_tab before copying again with the same title."
+              : `Check the existing target tab. ${restoreEarlierContent}`} ${PRESERVE_TAB_COPY_SOURCE}`,
+            detail: text,
+          }),
+        }],
+        isError: true,
+        _meta: {},
+      } satisfies McpToolResponse;
     }
     return text;
   });

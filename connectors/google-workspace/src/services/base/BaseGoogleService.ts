@@ -112,8 +112,10 @@ export abstract class BaseGoogleService<TClient> {
         );
       }
 
-      this.oauth2Client.setCredentials(tokenStatus.token);
-      const client = clientFactory(this.oauth2Client);
+      // The account's own OAuth client: the shared one would carry whichever account set it last.
+      const auth = await accountManager.getAuthClientFor(email);
+      auth.setCredentials(tokenStatus.token);
+      const client = clientFactory(auth);
       this.apiClients.set(email, client);
       return client;
     } catch (error) {

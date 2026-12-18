@@ -56,7 +56,7 @@ import {
   readAliasedValue
 } from './arg-aliases.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
-import { envelopeErrorDetail, isServerFormattedError, operationFailure, summariseGoogleError } from '../utils/apiError.js';
+import { envelopeErrorDetail, isServerFormattedError, operationFailure, formatGoogleFailure } from '../utils/apiError.js';
 
 // Handler argument types
 interface ReadSpreadsheetArgs {
@@ -336,9 +336,10 @@ function isFormulaSafetyErrorCode(errorCode: unknown): errorCode is FormulaSafet
 
 const FORMULA_REFUSAL_SOURCE = 'google-workspace:sheets:formula-refusal';
 const FORMULA_UNVERIFIABLE_CAUTION = "Some of those cells may contain formulas. If you approve skipping the check, any formula there is replaced with your new value, and a formula replaced with a fixed value stops calculating; you can bring it back from the sheet's version history.";
+const FORMULA_OVERWRITE_ADVICE = "A formula replaced with a fixed value stops calculating, though you can bring it back from the sheet's version history. The assistant can show which cells contain formulas. Use other cells, or approve replacing those formulas.";
 const FORMULA_REFUSAL_SENTENCES: Record<FormulaSafetyErrorCode, string> = {
   // Every formula_overwrite_refused result carries formula_cells, so the assistant can list them.
-  formula_overwrite_refused: "Stopped so that formulas in the cells you asked to change are not replaced. A formula replaced with a fixed value stops calculating, though you can bring it back from the sheet's version history. The assistant can show which cells contain formulas. Use other cells, or approve replacing those formulas.",
+  formula_overwrite_refused: `Stopped so that formulas in the cells you asked to change are not replaced. ${FORMULA_OVERWRITE_ADVICE}`,
   formula_safety_unverifiable: `Could not check whether the cells you asked to change contain formulas, so nothing was changed. Try again. ${FORMULA_UNVERIFIABLE_CAUTION}`,
 };
 // With a Google summary, its own next step replaces the generic retry advice; the
@@ -363,16 +364,25 @@ function buildFormulaRefusalToolResult(input: {
   // resolution, not "retry with overwrite_formulas", is the next step.
   if (isServerFormattedError(input.cause)) throw input.cause;
   const sentence = FORMULA_REFUSAL_SENTENCES[input.errorCode];
-  const error = input.errorCode === 'formula_safety_unverifiable' && input.cause !== undefined
-    ? `${FORMULA_UNVERIFIABLE_WITH_CAUSE_LEAD} ${summariseGoogleError(input.cause, 'Google Sheets')} ${FORMULA_UNVERIFIABLE_CAUTION}`
+  const failure = input.errorCode === 'formula_safety_unverifiable' && input.cause !== undefined
+    ? formatGoogleFailure(input.cause, 'Google Sheets')
+    : undefined;
+  const error = failure
+    ? `${FORMULA_UNVERIFIABLE_WITH_CAUSE_LEAD} ${failure.action_required} ${FORMULA_UNVERIFIABLE_CAUTION}`
     : sentence;
+  const alternatives = input.alternatives ?? FORMULA_SAFETY_ALTERNATIVES;
   const payload: FormulaOverwriteRefusal = {
+    error,
+    ok: false,
+    code: input.errorCode,
+    resolution: input.errorCode === 'formula_safety_unverifiable'
+      ? `${failure?.summaryAdvice ?? 'Try again.'} ${FORMULA_UNVERIFIABLE_CAUTION} After approval, retry with overwrite_formulas: true.`
+      : 'Retry only after approval.',
     status: 'refused',
     error_code: input.errorCode,
-    error,
     ...(input.error ? { error_detail: envelopeErrorDetail(input.error, FORMULA_REFUSAL_SOURCE) } : {}),
     retry_with: input.retryWith ?? { overwrite_formulas: true },
-    alternatives: input.alternatives ?? FORMULA_SAFETY_ALTERNATIVES,
+    alternatives,
     formula_cells: input.formulaCells?.map(cell => ({
       a1: wrapUntrustedContent(cell.a1, FORMULA_REFUSAL_SOURCE),
       formula: wrapUntrustedContent(cell.formula, FORMULA_REFUSAL_SOURCE),

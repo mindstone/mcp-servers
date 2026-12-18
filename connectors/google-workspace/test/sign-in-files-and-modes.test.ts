@@ -260,7 +260,8 @@ describe('TokenManager reads and writes versioned sign-ins', () => {
     const client = new GoogleOAuthClient();
     const sdk = await client.getAuthClient();
     const refused = new AccountError('Saved sign-in is damaged', 'TOKEN_CORRUPT', 'Reconnect the Google account to replace it.');
-    vi.spyOn(sdk, 'refreshAccessToken').mockRejectedValue(refused as never);
+    // A refresh runs on a client of its own, so the refresh is replaced on every client.
+    vi.spyOn(Object.getPrototypeOf(sdk), 'refreshAccessToken').mockRejectedValue(refused as never);
     await expect(client.refreshToken('refresh-token')).rejects.toBe(refused);
   });
 

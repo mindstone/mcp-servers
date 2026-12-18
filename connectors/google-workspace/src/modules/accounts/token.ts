@@ -12,6 +12,7 @@ import {
   readCredentialFile,
 } from '../../utils/guardedCredentialRead.js';
 import { registerGoogleCredential } from '../../oauth/coordinatedClient.js';
+import type { Credentials } from 'google-auth-library';
 import { isRefreshTokenInvalidError } from './unauthorized.js';
 
 /**
@@ -43,6 +44,13 @@ export class TokenManager {
 
   setOAuthClient(client: GoogleOAuthClient) {
     this.oauthClient = client;
+  }
+
+  private tokenSaved?: (email: string, token: Credentials) => Promise<void>;
+
+  /** Told of every token saved, so the account's own OAuth client can carry it. */
+  onTokenSaved(listener: (email: string, token: Credentials) => Promise<void>): void {
+    this.tokenSaved = listener;
   }
 
   private getTokenPath(email: string): string {
@@ -77,6 +85,7 @@ export class TokenManager {
         error
       );
     }
+    await this.tokenSaved?.(email, tokenData);
   }
 
   /**

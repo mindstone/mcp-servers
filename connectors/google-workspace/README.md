@@ -16,6 +16,30 @@ Google Workspace MCP server — Gmail, Calendar, Drive, Docs, Sheets, Slides, Co
 
 This connector is based on [aaronsb/google-workspace-mcp](https://github.com/aaronsb/google-workspace-mcp) and credited under `package.json#attribution`.
 
+## Tool errors
+
+A failed tool call returns a JSON text body with four standard fields:
+
+- `ok` is `false`.
+- `error` comes first and describes what went wrong. Sheets formula refusals retain their detailed description, and Drive failures name Google Drive.
+- `code` is a stable identifier from the list below.
+- `resolution` explains what to do next, including checking whether the operation already ran before repeating it when the outcome is uncertain.
+
+Existing diagnostics and recovery controls remain available, including `action_required`, `next_step`, `error_detail`, the sign-in handoff fields, Gmail's `not_executed` status and Sheets' `error_code`, `retry_with`, alternatives and formula cells. Failed Docs tab copies summarize the recovery steps and say that headers, footers and sub-tabs are always omitted. The error counts smart chips replaced by links and gives counts by omitted element kind when they fit. The complete verification report is in `detail`. Successful sign-in handoffs retain their existing format. Drive error results can omit the MCP `isError` flag, so consumers should also inspect `ok`.
+
+| Code | Meaning |
+| --- | --- |
+| `INVALID_ARGUMENTS` | Invalid arguments or unknown tool |
+| `CALENDAR_CONFLICT` | An event changed during editing |
+| `AUTH_REQUIRED`, `HOST_ORCHESTRATED_AUTH_REQUIRED` | Sign-in required |
+| `GOOGLE_DAILY_LIMIT`, `GOOGLE_SHORT_WINDOW` | Daily limit or short-window quota reached |
+| `GOOGLE_REFUSED`, `GOOGLE_NOT_FOUND`, `GOOGLE_TEMPORARY`, `REQUEST_FAILED` | Access refused, item missing, temporary problem, or other request failure |
+| `reply_target_unverified`, `attachment_unverified` | Email send refused because reply target or attachment verification failed |
+| `formula_overwrite_refused`, `formula_safety_unverifiable` | Formula overwrite refused or safety check could not complete |
+| `DOCS_COPY_VERIFICATION_FAILED` | Tab copy verification failed; preserve the source until confirmed |
+
+Account errors retain these connector-defined codes: `ACCOUNTS_LOAD_ERROR`, `ACCOUNTS_PARSE_ERROR`, `ACCOUNTS_READ_ERROR`, `ACCOUNTS_SAVE_ERROR`, `ACCOUNT_NOT_FOUND`, `AUTH_CODE_ERROR`, `AUTH_NOT_CONFIGURED`, `AUTH_NOT_READY`, `CONFIG_PATH_INVALID`, `CREDENTIAL_FILE_REFUSED`, `DUPLICATE_ACCOUNT`, `INVALID_EMAIL`, `MODULE_NOT_INITIALIZED`, `NO_ACCOUNTS`, `SANITIZED_SLUG_COLLISION`, `TEMPORARY_AUTH_ERROR`, `TOKEN_CORRUPT`, `TOKEN_DELETE_ERROR`, `TOKEN_LOAD_ERROR`, `TOKEN_PERMISSION_DENIED`, `TOKEN_REFRESH_ERROR`, `TOKEN_RENEWAL_FAILED`, `TOKEN_SAVE_ERROR`, `TOKEN_SCHEMA_UNSUPPORTED`, and `VALIDATION_ERROR`.
+
 ## Why this exists
 
 When we ported this in early 2026, Google had not published a first-party MCP server for the Workspace surface. The community options at the time each got parts of the job right — Aaron Brown's [aaronsb/google-workspace-mcp](https://github.com/aaronsb/google-workspace-mcp), which we used as the starting point, covered the breadth of Workspace APIs but ran its own browser-callback server during OAuth, which our host application already does. We forked it so that the MCP host can own the entire OAuth flow (the connector returns a structured `auth_required` response instead of running a callback server or computing OAuth URLs), per-account token files are written atomically with restrictive permissions and symlink rejection, and the connector goes through our own security review before each release. Google's [Workspace MCP](https://github.com/googleworkspace/mcp) has since shipped; we continue to maintain this one because it integrates with our host's credential-file layout, host-orchestrated OAuth handoff, and recovery-guidance contract. This is now a hard fork maintained independently in this repository — we do not sync changes from the upstream project.
@@ -311,8 +335,8 @@ A Google Doc can hold many tabs, nested up to a few levels deep. Every tab has a
 - Not copied: headers and footers, sub-tabs, images and other special elements (listed under "Not copied"; inline ones also leave a visible `[placeholder]`), and table cell merges (cells are copied unmerged; a table whose merged cells can't be copied is refused before anything is written).
 - Not copied faithfully: links to headings inside the copied tab still point at the original tab's headings, so after a reset they no longer resolve.
 - Which target: to archive or duplicate a tab, use `new_tab_title`. To reset a tab in place from a template tab (keeping its id, position and sub-tabs), use `target_tab_id`, which clears that tab first. Never delete a tab in order to replace it: deleting also deletes its sub-tabs.
-- The result starts with a `Verification:` line comparing text, heading types, paragraph formatting, bullets, list grouping and table shapes with the source. Before deleting or resetting the source, check both that it says `passed` and that the `Not copied` line lists nothing you can't lose: verification can pass while, say, a floating image was left out. A failed verification comes back as an error result.
-- The copy is not atomic. If it stops part-way, the connector tries to delete a new tab again and the result says whether that worked (if not, it names the tab to delete); an existing target may be left cleared or partly written (the document's version history can restore it). If it completes but verification finds differences, the tab is kept so it can be checked, and the result lists the first few places it differs. Long tabs can take 10-60 seconds.
+- The verification report compares text, heading types, paragraph formatting, bullets, list grouping and table shapes with the source. Before deleting or resetting the source, check both `Verification: passed` and the omissions listed under `Not copied`. Verification can pass while a floating image was left out.
+- The copy is not atomic. If it stops part-way, the connector tries to delete a new tab again and the result says whether that worked (if not, it names the tab to delete); an existing target may be left cleared or partly written (the document's version history can restore it). If it completes but verification finds differences, the copy is kept for checking. Any previous content in an existing target was replaced and can be restored from version history. The short error includes the first few difference locations when they fit. See `detail` for the full verification report and omission counts. Long tabs can take 10-60 seconds.
 
 **Example: a weekly archive-and-reset** of a fictional "Acme weekly sync" doc that has a live tab and a Template tab. The business rules (the next meeting date, which lines to keep) are the caller's:
 

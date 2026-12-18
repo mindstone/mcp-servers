@@ -31,16 +31,16 @@ import {
 import { computeMoveApiIndex } from '../src/utils/tabPosition.js';
 import { normalizeArgs } from '../src/tools/param-normalizer.js';
 import {
-  isAddDocumentTabArgs,
-  isDeleteDocumentTabArgs,
-  isInsertDocumentTextArgs,
-  isUpdateDocumentTabArgs,
-  isAppendDocumentArgs,
-  isFindReplaceArgs,
-  isListTabsArgs,
-  isReadDocumentArgs,
-  isReplaceDocumentArgs,
-} from '../src/tools/type-guards.js';
+  addDocumentTabSchema,
+  deleteDocumentTabSchema,
+  insertDocumentTextSchema,
+  updateDocumentTabSchema,
+  appendDocumentSchema,
+  findReplaceSchema,
+  listTabsSchema,
+  readDocumentSchema,
+  replaceDocumentSchema,
+} from '../src/tools/register/docs.js';
 
 const FIXTURE_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), 'fixtures/docs-tabs/nested-doc.json');
 
@@ -298,26 +298,26 @@ describe('server argument path for tab arguments (normalizeArgs + type guards)',
   it('accepts tab arguments in canonical and camelCase form on every Docs tool that takes them', () => {
     for (const tab of [{ tab_id: 't.b' }, { tabId: 't.b' }]) {
       const viaServer = (args: Record<string, unknown>) => normalizeArgs({ ...args, ...tab });
-      expect(isReadDocumentArgs(viaServer(base))).toBe(true);
-      expect(isAppendDocumentArgs(viaServer({ ...base, text: 'x' }))).toBe(true);
-      expect(isReplaceDocumentArgs(viaServer({ ...base, content: 'x' }))).toBe(true);
-      expect(isFindReplaceArgs(viaServer({ ...base, find_text: 'a', replace_text: 'b' }))).toBe(true);
+      expect(readDocumentSchema.safeParse(viaServer(base)).success).toBe(true);
+      expect(appendDocumentSchema.safeParse(viaServer({ ...base, text: 'x' })).success).toBe(true);
+      expect(replaceDocumentSchema.safeParse(viaServer({ ...base, content: 'x' })).success).toBe(true);
+      expect(findReplaceSchema.safeParse(viaServer({ ...base, find_text: 'a', replace_text: 'b' })).success).toBe(true);
     }
-    expect(isReadDocumentArgs(normalizeArgs({ ...base, all_tabs: true }))).toBe(true);
-    expect(isReadDocumentArgs(normalizeArgs({ ...base, allTabs: false }))).toBe(true);
-    expect(isListTabsArgs(normalizeArgs({ ...base, return_json: true }))).toBe(true);
-    expect(isListTabsArgs(normalizeArgs({ ...base, returnJson: true }))).toBe(true);
+    expect(readDocumentSchema.safeParse(normalizeArgs({ ...base, all_tabs: true })).success).toBe(true);
+    expect(readDocumentSchema.safeParse(normalizeArgs({ ...base, allTabs: false })).success).toBe(true);
+    expect(listTabsSchema.safeParse(normalizeArgs({ ...base, return_json: true })).success).toBe(true);
+    expect(listTabsSchema.safeParse(normalizeArgs({ ...base, returnJson: true })).success).toBe(true);
   });
 
   it('rejects wrong-typed tab arguments', () => {
-    expect(isReadDocumentArgs(normalizeArgs({ ...base, tab_id: 3 }))).toBe(false);
-    expect(isReadDocumentArgs(normalizeArgs({ ...base, tabId: ['t.b'] }))).toBe(false);
-    expect(isReadDocumentArgs(normalizeArgs({ ...base, all_tabs: 'yes' }))).toBe(false);
-    expect(isReadDocumentArgs(normalizeArgs({ ...base, allTabs: 1 }))).toBe(false);
-    expect(isAppendDocumentArgs(normalizeArgs({ ...base, text: 'x', tab_id: 3 }))).toBe(false);
-    expect(isReplaceDocumentArgs(normalizeArgs({ ...base, content: 'x', tabId: {} }))).toBe(false);
-    expect(isFindReplaceArgs(normalizeArgs({ ...base, find_text: 'a', replace_text: 'b', tab_id: true }))).toBe(false);
-    expect(isListTabsArgs(normalizeArgs({ ...base, return_json: 'true' }))).toBe(false);
+    expect(readDocumentSchema.safeParse(normalizeArgs({ ...base, tab_id: 3 })).success).toBe(false);
+    expect(readDocumentSchema.safeParse(normalizeArgs({ ...base, tabId: ['t.b'] })).success).toBe(false);
+    expect(readDocumentSchema.safeParse(normalizeArgs({ ...base, all_tabs: 'yes' })).success).toBe(false);
+    expect(readDocumentSchema.safeParse(normalizeArgs({ ...base, allTabs: 1 })).success).toBe(false);
+    expect(appendDocumentSchema.safeParse(normalizeArgs({ ...base, text: 'x', tab_id: 3 })).success).toBe(false);
+    expect(replaceDocumentSchema.safeParse(normalizeArgs({ ...base, content: 'x', tabId: {} })).success).toBe(false);
+    expect(findReplaceSchema.safeParse(normalizeArgs({ ...base, find_text: 'a', replace_text: 'b', tab_id: true })).success).toBe(false);
+    expect(listTabsSchema.safeParse(normalizeArgs({ ...base, return_json: 'true' })).success).toBe(false);
   });
 });
 
@@ -549,22 +549,22 @@ describe('server argument path for the tab-management and insert tools', () => {
   });
 
   it('accepts well-typed arguments in canonical and camelCase form', () => {
-    expect(isAddDocumentTabArgs(normalizeArgs({ ...base, title: 'Q4', parentTabId: 't.0', position: 0 }))).toBe(true);
-    expect(isUpdateDocumentTabArgs(normalizeArgs({ ...base, tabId: 't.b', title: 'New', parentTabId: 't.0', position: 1 }))).toBe(true);
-    expect(isDeleteDocumentTabArgs(normalizeArgs({ ...base, tab_id: 't.b' }))).toBe(true);
-    expect(isDeleteDocumentTabArgs(normalizeArgs({ ...base, tab_id: 't.b', deleteSubTabs: true }))).toBe(true);
-    expect(isInsertDocumentTextArgs(normalizeArgs({ ...base, anchorText: 'Out of office', text: 'x', position: 'next_paragraph_start', expectEmptyParagraph: true }))).toBe(true);
+    expect(addDocumentTabSchema.safeParse(normalizeArgs({ ...base, title: 'Q4', parentTabId: 't.0', position: 0 })).success).toBe(true);
+    expect(updateDocumentTabSchema.safeParse(normalizeArgs({ ...base, tabId: 't.b', title: 'New', parentTabId: 't.0', position: 1 })).success).toBe(true);
+    expect(deleteDocumentTabSchema.safeParse(normalizeArgs({ ...base, tab_id: 't.b' })).success).toBe(true);
+    expect(deleteDocumentTabSchema.safeParse(normalizeArgs({ ...base, tab_id: 't.b', deleteSubTabs: true })).success).toBe(true);
+    expect(insertDocumentTextSchema.safeParse(normalizeArgs({ ...base, anchorText: 'Out of office', text: 'x', position: 'next_paragraph_start', expectEmptyParagraph: true })).success).toBe(true);
   });
 
   it('rejects missing or wrong-typed arguments', () => {
-    expect(isAddDocumentTabArgs(normalizeArgs({ ...base }))).toBe(false);
-    expect(isAddDocumentTabArgs(normalizeArgs({ ...base, title: 'Q4', position: '0' }))).toBe(false);
-    expect(isUpdateDocumentTabArgs(normalizeArgs({ ...base, title: 'x' }))).toBe(false);
-    expect(isUpdateDocumentTabArgs(normalizeArgs({ ...base, tab_id: 't.b', parent_tab_id: 3 }))).toBe(false);
-    expect(isDeleteDocumentTabArgs(normalizeArgs({ ...base }))).toBe(false);
-    expect(isDeleteDocumentTabArgs(normalizeArgs({ ...base, tab_id: 't.b', delete_sub_tabs: 'yes' }))).toBe(false);
-    expect(isInsertDocumentTextArgs(normalizeArgs({ ...base, text: 'x' }))).toBe(false);
-    expect(isInsertDocumentTextArgs(normalizeArgs({ ...base, anchor_text: 'a', text: 'x', position: 2 }))).toBe(false);
-    expect(isInsertDocumentTextArgs(normalizeArgs({ ...base, anchor_text: 'a', text: 'x', expect_empty_paragraph: 1 }))).toBe(false);
+    expect(addDocumentTabSchema.safeParse(normalizeArgs({ ...base })).success).toBe(false);
+    expect(addDocumentTabSchema.safeParse(normalizeArgs({ ...base, title: 'Q4', position: '0' })).success).toBe(false);
+    expect(updateDocumentTabSchema.safeParse(normalizeArgs({ ...base, title: 'x' })).success).toBe(false);
+    expect(updateDocumentTabSchema.safeParse(normalizeArgs({ ...base, tab_id: 't.b', parent_tab_id: 3 })).success).toBe(false);
+    expect(deleteDocumentTabSchema.safeParse(normalizeArgs({ ...base })).success).toBe(false);
+    expect(deleteDocumentTabSchema.safeParse(normalizeArgs({ ...base, tab_id: 't.b', delete_sub_tabs: 'yes' })).success).toBe(false);
+    expect(insertDocumentTextSchema.safeParse(normalizeArgs({ ...base, text: 'x' })).success).toBe(false);
+    expect(insertDocumentTextSchema.safeParse(normalizeArgs({ ...base, anchor_text: 'a', text: 'x', position: 2 })).success).toBe(false);
+    expect(insertDocumentTextSchema.safeParse(normalizeArgs({ ...base, anchor_text: 'a', text: 'x', expect_empty_paragraph: 1 })).success).toBe(false);
   });
 });

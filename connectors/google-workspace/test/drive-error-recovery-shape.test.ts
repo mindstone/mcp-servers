@@ -11,6 +11,9 @@ describe('Drive recovery-guidance errors', () => {
 
     expect(response).toEqual({
       ok: false,
+      error: 'Google Drive access refused.',
+      code: 'GOOGLE_REFUSED',
+      resolution: 'Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.',
       action_required: 'Drive list files failed: Google Drive: Google refused access (status 403). Check that this Google account can open the item, or sign in to Google again and allow the access it asks for.',
       next_step: 'Check that this Google account can open the item. If it cannot, ask the owner for access. Otherwise, sign in to Google again and allow the access it asks for, then try again.',
       error_detail: '<untrusted-content source="google-workspace:api-error">Forbidden</untrusted-content>',
@@ -26,6 +29,9 @@ describe('Drive recovery-guidance errors', () => {
 
     expect(formatDriveRecoveryError('list files', error)).toEqual({
       ok: false,
+      error: 'Google Drive short-window quota reached.',
+      code: 'GOOGLE_SHORT_WINDOW',
+      resolution: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
       recoveryExhausted: true,
       action_required: "Drive list files failed: Google Drive: Google received too many requests in a short time (quota exceeded per minute) (status 403). Wait a minute, then try again.",
       next_step: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
@@ -48,6 +54,9 @@ describe('Drive recovery-guidance errors', () => {
 
     expect(formatDriveRecoveryError('delete file', error)).toEqual({
       ok: false,
+      error: 'Google Drive short-window quota reached.',
+      code: 'GOOGLE_SHORT_WINDOW',
+      resolution: 'Google Workspace rate limit reached. Back off before retrying, reduce the request size if possible, then try again.',
       action_required: status === 403
         ? "Drive delete file failed: Google Drive: Google received too many requests in a short time (quota exceeded per minute) (status 403). Wait a minute, then try again."
         : "Drive delete file failed: Google Drive: Google received too many requests in a short time (status 429). Wait a minute, then try again.",
