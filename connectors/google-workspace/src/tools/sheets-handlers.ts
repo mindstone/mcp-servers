@@ -530,7 +530,12 @@ export async function handleReadSpreadsheetValues(args: ReadValuesArgs): Promise
     
     // Format as human-readable text
     const response = result.data as SpreadsheetResponse;
-    const header = `Range: ${args.range}\nSpreadsheet: ${response.spreadsheetUrl}\n---\n`;
+    const header = [
+      `Range: ${args.range}`,
+      `Spreadsheet: ${response.spreadsheetUrl}`,
+      '---',
+      '',
+    ].join('\n');
     const table = formatValuesAsTable(response.values, {
       firstRowNumber: firstSheetRowNumber(response.valuesRange, majorDimension),
     });
@@ -808,7 +813,12 @@ export async function handleDeleteSheet(args: DeleteSheetArgs): Promise<McpToolR
       );
     }
     
-    return `Sheet deleted successfully!\n\nSpreadsheet URL: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit\nDeleted sheet ID: ${sheetId}`;
+    return [
+      'Sheet deleted successfully!',
+      '',
+      `Spreadsheet URL: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      `Deleted sheet ID: ${sheetId}`,
+    ].join('\n');
   });
 }
 
@@ -997,7 +1007,11 @@ export async function handleBatchGetValues(args: BatchGetValuesArgs): Promise<Mc
 
     if (valueView === 'shaped') {
       const shapedRanges = result.data as Array<BatchShapedValuesResult | BatchAnchorValuesResult>;
-      let output = `Batch Read: ${args.ranges.length} range(s)\nSpreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit\n`;
+      let output = [
+        `Batch Read: ${args.ranges.length} range(s)`,
+        `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+        '',
+      ].join('\n');
       for (const rangeData of shapedRanges) {
         output += `\n--- ${rangeData.range} ---\n`;
         if (isBatchAnchorValuesResult(rangeData)) {
@@ -1011,7 +1025,11 @@ export async function handleBatchGetValues(args: BatchGetValuesArgs): Promise<Mc
     
     // Format as human-readable text with all ranges
     const valueRanges = result.data as Array<BatchValuesResult | BatchAnchorValuesResult>;
-    let output = `Batch Read: ${args.ranges.length} range(s)\nSpreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit\n`;
+    let output = [
+      `Batch Read: ${args.ranges.length} range(s)`,
+      `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      '',
+    ].join('\n');
     
     for (const rangeData of valueRanges) {
       output += `\n--- ${rangeData.range} ---\n`;
@@ -1077,7 +1095,15 @@ export async function handleBatchUpdateValues(args: BatchUpdateValuesArgs): Prom
     }
     
     const ranges = args.data.map(d => d.range).join(', ');
-    let response = `Batch update completed successfully!\n\nSpreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit\nRanges updated: ${ranges}\nTotal cells updated: ${result.totalUpdatedCells ?? 0}\nTotal rows updated: ${result.totalUpdatedRows ?? 0}\nTotal sheets affected: ${result.totalUpdatedSheets ?? 0}`;
+    let response = [
+      'Batch update completed successfully!',
+      '',
+      `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      `Ranges updated: ${ranges}`,
+      `Total cells updated: ${result.totalUpdatedCells ?? 0}`,
+      `Total rows updated: ${result.totalUpdatedRows ?? 0}`,
+      `Total sheets affected: ${result.totalUpdatedSheets ?? 0}`,
+    ].join('\n');
     if (result.warnings && result.warnings.length > 0) {
       response += `\n\nWarnings:\n${result.warnings.map((warning) => `- ${warning.detail}`).join('\n')}`;
     }
@@ -1130,7 +1156,20 @@ export async function handleFindReplace(args: FindReplaceArgs): Promise<McpToolR
     }
     
     const scope = sheetId !== undefined ? `sheet ID ${sheetId}` : 'all sheets';
-    return `Find and replace completed!\n\nSpreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit\nScope: ${scope}\nFind: "${args.find}"\nReplace: "${args.replacement}"\n\nOccurrences changed: ${result.occurrencesChanged ?? 0}\nValues changed: ${result.valuesChanged ?? 0}\nRows changed: ${result.rowsChanged ?? 0}\nSheets changed: ${result.sheetsChanged ?? 0}\nFormulas changed: ${result.formulasChanged ?? 0}`;
+    return [
+      'Find and replace completed!',
+      '',
+      `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      `Scope: ${scope}`,
+      `Find: "${args.find}"`,
+      `Replace: "${args.replacement}"`,
+      '',
+      `Occurrences changed: ${result.occurrencesChanged ?? 0}`,
+      `Values changed: ${result.valuesChanged ?? 0}`,
+      `Rows changed: ${result.rowsChanged ?? 0}`,
+      `Sheets changed: ${result.sheetsChanged ?? 0}`,
+      `Formulas changed: ${result.formulasChanged ?? 0}`,
+    ].join('\n');
   });
 }
 
@@ -1201,6 +1240,13 @@ export async function handleFormatCells(args: FormatCellsArgs): Promise<McpToolR
     if (borderStyle !== undefined || borderColor !== undefined) formatOpts.push('borders');
     
     const rangeDesc = `rows ${(startRowIndex as number)}-${(endRowIndex as number) - 1}, cols ${(startColumnIndex as number)}-${(endColumnIndex as number) - 1}`;
-    return `Formatting applied successfully!\n\nSpreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit\nSheet ID: ${sheetId}\nRange: ${rangeDesc} (0-based indices)\nFormatting: ${formatOpts.join(', ') || 'none specified'}`;
+    return [
+      'Formatting applied successfully!',
+      '',
+      `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
+      `Sheet ID: ${sheetId}`,
+      `Range: ${rangeDesc} (0-based indices)`,
+      `Formatting: ${formatOpts.join(', ') || 'none specified'}`,
+    ].join('\n');
   });
 }

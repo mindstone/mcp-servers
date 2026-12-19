@@ -1,13 +1,13 @@
 // The historical golden remains unchanged. HTML now includes the shared send
 // builder and assistant attribution, so compare the actual click against the old
-// card and keep a separate byte-parity check of builder versus generated HTML.
+// card and keep a separate byte-parity check of freshly generated HTML against
+// the committed runtime template.
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
 import { Window } from 'happy-dom';
-import { buildComposeAppHtml } from '@mindstone/mcp-app-compose/template';
 import { COMPOSE_EMAIL_HTML } from '../src/resources/compose-email-template.js';
-import { GMAIL_COMPOSE_APP_CONFIG } from '../scripts/gen-compose-html.mjs';
+import { buildFileContents } from '../scripts/gen-compose-html.mjs';
 
 const GOLDEN_PATH = fileURLToPath(new URL('./fixtures/compose-email-golden.html', import.meta.url));
 
@@ -39,10 +39,13 @@ describe('compose-email byte parity', () => {
     expect(clickPayload(COMPOSE_EMAIL_HTML)).toEqual(clickPayload(golden));
   });
 
-  it('shared builder with the Gmail config reproduces the committed template', () => {
-    const built = buildComposeAppHtml(GMAIL_COMPOSE_APP_CONFIG);
-    expect(built.length).toBe(COMPOSE_EMAIL_HTML.length);
-    expect(built).toBe(COMPOSE_EMAIL_HTML);
+  it('freshly generated Gmail HTML reproduces the committed runtime template', () => {
+    const { templateTs, previewHtml } = buildFileContents();
+    const runtimeTemplate = readFileSync(new URL('../src/resources/compose-email-template.ts', import.meta.url));
+    expect(Buffer.from(templateTs, 'utf8')).toEqual(runtimeTemplate);
+    const runtimeHtml = '\n' + previewHtml;
+    expect(runtimeHtml.length).toBe(COMPOSE_EMAIL_HTML.length);
+    expect(runtimeHtml).toBe(COMPOSE_EMAIL_HTML);
   });
 });
 
