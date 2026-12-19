@@ -4382,7 +4382,7 @@
     },
     {
       "name": "append_to_workspace_spreadsheet",
-      "description": "Append rows of data to a Google Sheets spreadsheet.\n\n    Data is added after the last row containing data in the specified range.\n    Values are interpreted by Google Sheets (formulas, dates, etc.) by default.\n    If the target column ends with a fill-down formula, this tool warns that the append breaks the pattern. Use overwrite_formulas: true to acknowledge and suppress the warning.\n\n    Usage examples:\n    \n    1. Append single row:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:D\", \"values\": [[\"John\", \"Doe\", \"john@example.com\", \"2024-01-15\"]] }\n    \n    2. Append multiple rows:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1\", \"values\": [[\"Name\", \"Score\"], [\"Alice\", 95], [\"Bob\", 87]] }\n    \n    3. Append raw values (no formula interpretation):\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:B\", \"values\": [[\"=SUM(A1:A10)\"]], \"value_input_option\": \"RAW\" }\n    \n    value_input_option:\n    - USER_ENTERED (default): Values parsed as if typed by user (formulas work)\n    - RAW: Values stored exactly as provided (formulas stored as text)",
+      "description": "Append rows of data to a Google Sheets spreadsheet.\n\n    Google finds the table in the given range and adds the rows directly below it. Each row starts in the table's first column, whatever column the range names, so give one value per table column, left to right, with \"\" for a column to leave empty.\n    Values are interpreted by Google Sheets (formulas, dates, etc.) by default.\n    The result lists each cell written and what it now shows: check it against what was asked before saying it is done.\n    If the target column ends with a fill-down formula, this tool warns that the append breaks the pattern. Use overwrite_formulas: true to acknowledge and suppress the warning.\n\n    Usage examples:\n    \n    1. Append single row:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:D\", \"values\": [[\"John\", \"Doe\", \"john@example.com\", \"2024-01-15\"]] }\n    \n    2. Append multiple rows:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1\", \"values\": [[\"Name\", \"Score\"], [\"Alice\", 95], [\"Bob\", 87]] }\n    \n    3. Append raw values (no formula interpretation):\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:B\", \"values\": [[\"=SUM(A1:A10)\"]], \"value_input_option\": \"RAW\" }\n    \n    value_input_option:\n    - USER_ENTERED (default): Values parsed as if typed by user (formulas work)\n    - RAW: Values stored exactly as provided (formulas stored as text)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -4396,7 +4396,7 @@
           },
           "range": {
             "type": "string",
-            "description": "A1 notation range for where to append (e.g., \"Sheet1!A:D\" or \"Sheet1\")"
+            "description": "A1 notation range of the table to append to (e.g., \"Sheet1!A:D\" or \"Sheet1\"); new rows go below it, from its first column"
           },
           "values": {
             "type": "array",
@@ -10517,7 +10517,7 @@
         },
         {
           "name": "append_to_workspace_spreadsheet",
-          "description": "Append rows of data to a Google Sheets spreadsheet.\n\n    Data is added after the last row containing data in the specified range.\n    Values are interpreted by Google Sheets (formulas, dates, etc.) by default.\n    If the target column ends with a fill-down formula, this tool warns that the append breaks the pattern. Use overwrite_formulas: true to acknowledge and suppress the warning.\n\n    Usage examples:\n    \n    1. Append single row:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:D\", \"values\": [[\"John\", \"Doe\", \"john@example.com\", \"2024-01-15\"]] }\n    \n    2. Append multiple rows:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1\", \"values\": [[\"Name\", \"Score\"], [\"Alice\", 95], [\"Bob\", 87]] }\n    \n    3. Append raw values (no formula interpretation):\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:B\", \"values\": [[\"=SUM(A1:A10)\"]], \"value_input_option\": \"RAW\" }\n    \n    value_input_option:\n    - USER_ENTERED (default): Values parsed as if typed by user (formulas work)\n    - RAW: Values stored exactly as provided (formulas stored as text)",
+          "description": "Append rows of data to a Google Sheets spreadsheet.\n\n    Google finds the table in the given range and adds the rows directly below it. Each row starts in the table's first column, whatever column the range names, so give one value per table column, left to right, with \"\" for a column to leave empty.\n    Values are interpreted by Google Sheets (formulas, dates, etc.) by default.\n    The result lists each cell written and what it now shows: check it against what was asked before saying it is done.\n    If the target column ends with a fill-down formula, this tool warns that the append breaks the pattern. Use overwrite_formulas: true to acknowledge and suppress the warning.\n\n    Usage examples:\n    \n    1. Append single row:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:D\", \"values\": [[\"John\", \"Doe\", \"john@example.com\", \"2024-01-15\"]] }\n    \n    2. Append multiple rows:\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1\", \"values\": [[\"Name\", \"Score\"], [\"Alice\", 95], [\"Bob\", 87]] }\n    \n    3. Append raw values (no formula interpretation):\n       { \"email\": \"user@example.com\", \"spreadsheet_id\": \"1ABC123xyz\", \"range\": \"Sheet1!A:B\", \"values\": [[\"=SUM(A1:A10)\"]], \"value_input_option\": \"RAW\" }\n    \n    value_input_option:\n    - USER_ENTERED (default): Values parsed as if typed by user (formulas work)\n    - RAW: Values stored exactly as provided (formulas stored as text)",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -10531,7 +10531,7 @@
               },
               "range": {
                 "type": "string",
-                "description": "A1 notation range for where to append (e.g., \"Sheet1!A:D\" or \"Sheet1\")"
+                "description": "A1 notation range of the table to append to (e.g., \"Sheet1!A:D\" or \"Sheet1\"); new rows go below it, from its first column"
               },
               "values": {
                 "type": "array",

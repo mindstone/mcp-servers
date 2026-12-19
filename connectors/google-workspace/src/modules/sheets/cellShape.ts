@@ -7,7 +7,7 @@ import type {
   ShapedReadResponse,
   ShapedWarning,
 } from './types.js';
-import { parseA1Range } from './a1Utils.js';
+import { columnIndexToLetter, columnLetterToIndex, parseA1Range } from './a1Utils.js';
 
 export type {
   AnchorReadResponse,
@@ -163,35 +163,6 @@ function inferColumnType(columnCells: CellTriad[]): ColumnType {
 
 function isPositiveInteger(value: unknown): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value > 0;
-}
-
-function columnLetterToIndex(columnLetter: string): number {
-  const normalized = columnLetter.trim().toUpperCase();
-  let index = 0;
-  for (const char of normalized) {
-    const charCode = char.charCodeAt(0);
-    if (charCode < 65 || charCode > 90) {
-      return 0;
-    }
-    index = index * 26 + (charCode - 64);
-  }
-  return index;
-}
-
-function columnIndexToLetter(columnIndex: number): string {
-  if (!Number.isFinite(columnIndex) || columnIndex <= 0) {
-    return 'A';
-  }
-
-  let index = Math.trunc(columnIndex);
-  let output = '';
-  while (index > 0) {
-    const remainder = (index - 1) % 26;
-    output = String.fromCharCode(65 + remainder) + output;
-    index = Math.floor((index - 1) / 26);
-  }
-
-  return output;
 }
 
 function normaliseColumnBounds(

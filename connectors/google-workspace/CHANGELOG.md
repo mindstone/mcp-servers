@@ -30,6 +30,7 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- Sheets append, update and batch update results now list each cell written and what Google stored there (for example `D8: 9`), so a value that landed in another column, or a formula that worked out to something else, shows before the write is reported as done. An update gets Google's copy only when its values fill a rectangle and the range is that rectangle or its first cell; any other update (a range wider than the values such as `A:B`, uneven rows, or a `null` that leaves a cell as it is) says to read the cells back, a few rows at a time, instead, so it never downloads whole columns. Up to 60 cells and 20 warnings are listed, each on one line of at most 200 characters. The append tool's description says where Google puts new rows: below the table in the range, from its first column.
 - Gmail search returns the full HTML body for multipart messages with no plain-text body.
 - Gmail label names, colors and filter text use the external-content envelope in tool results. The same values can be reused in Gmail label edits, label searches and filter edits. Sheets append, update and batch update wrap warning details, and clear wraps the range Google reports clearing.
 

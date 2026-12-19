@@ -199,8 +199,9 @@ export const sheetsTools: ToolMetadata[] = [
     category: 'Sheets/Data',
     description: `Append rows of data to a Google Sheets spreadsheet.
 
-    Data is added after the last row containing data in the specified range.
+    Google finds the table in the given range and adds the rows directly below it. Each row starts in the table's first column, whatever column the range names, so give one value per table column, left to right, with "" for a column to leave empty.
     Values are interpreted by Google Sheets (formulas, dates, etc.) by default.
+    The result lists each cell written and what it now shows: check it against what was asked before saying it is done.
     If the target column ends with a fill-down formula, this tool warns that the append breaks the pattern. Use overwrite_formulas: true to acknowledge and suppress the warning.
 
     Usage examples:
@@ -232,7 +233,7 @@ export const sheetsTools: ToolMetadata[] = [
         },
         range: {
           type: 'string',
-          description: 'A1 notation range for where to append (e.g., "Sheet1!A:D" or "Sheet1")'
+          description: 'A1 notation range of the table to append to (e.g., "Sheet1!A:D" or "Sheet1"); new rows go below it, from its first column'
         },
         values: {
           type: 'array',

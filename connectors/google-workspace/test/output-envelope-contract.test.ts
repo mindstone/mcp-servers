@@ -285,7 +285,7 @@ describe('Sheets write results', () => {
         return HttpResponse.json({ values: [[4], [6]] });
       }),
       http.post(`${sheets}/values:batchUpdate`, async ({ request }) => {
-        expect(await request.json()).toEqual({ valueInputOption: 'USER_ENTERED', data });
+        expect(await request.json()).toEqual({ valueInputOption: 'USER_ENTERED', includeValuesInResponse: true, data });
         return HttpResponse.json({ totalUpdatedCells: 1, totalUpdatedRows: 1, totalUpdatedSheets: 1 });
       }),
     );
@@ -295,9 +295,106 @@ describe('Sheets write results', () => {
     expect(success).toBe([
       'Batch update completed successfully!', '',
       `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      `Ranges updated: ${range}`, 'Total cells updated: 1', 'Total rows updated: 1', 'Total sheets affected: 1',
+      'Total cells updated: 1', 'Total rows updated: 1', 'Total sheets affected: 1',
     ].join('\n'));
     expect(warning).toBe(wrapUntrustedContent(detail, sheetSource));
+  });
+
+  // FOX-11118: asked for a total row, the model said the total was there, but
+  // Google had put the sum in a different column. The result now shows each
+  // cell as Google stored it, so the model can see that before claiming it.
+  it('shows each appended cell as Google stored it, so a total in the wrong column is visible', async () => {
+    const queries: Array<string | null> = [];
+    mswServer.use(
+      http.get(sheets, () => HttpResponse.json({ sheets: [{ properties: { title: sheetTitle, sheetId: 1 } }] })),
+      http.get(`${sheets}/values/:range`, () => HttpResponse.json({ values: [] })),
+      http.post(`${sheets}/values/:range`, ({ request }) => {
+        queries.push(new URL(request.url).searchParams.get('includeValuesInResponse'));
+        const updatedRange = "'Weekly Budget'!B8:D8";
+        return HttpResponse.json({ updates: {
+          updatedRange, updatedCells: 3, updatedRows: 1,
+          updatedData: { range: updatedRange, values: [['Total', '', 9]] },
+        } });
+      }),
+    );
+    const text = await callText('append_to_workspace_spreadsheet', {
+      spreadsheet_id: spreadsheetId, range: "'Weekly Budget'!C:D", values: [['Total', '', '=SUM(D2:D7)']],
+    });
+    const written = ["Range: 'Weekly Budget'!B8:D8", '  B8: Total', '  C8: (empty)', '  D8: 9'].join('\n');
+    expect(queries).toEqual(['true']);
+    expect(text).toBe([
+      `Append completed successfully!\n\n${sheetUrl}\nUpdated cells: 3\nUpdated rows: 1`,
+      '',
+      'Now in the sheet, as Google stored it:',
+      wrapUntrustedContent(written, sheetSource),
+      'Check these cells hold what was asked for, in the right columns, before saying the write is done.',
+    ].join('\n'));
+  });
+
+  it('shows the cells an update and a batch update stored', async () => {
+    const range = "'Weekly Budget'!C8";
+    mswServer.use(
+      http.get(sheets, () => HttpResponse.json({ sheets: [{ properties: { title: sheetTitle, sheetId: 1 } }] })),
+      http.get(`${sheets}/values/:range`, () => HttpResponse.json({ values: [] })),
+      http.put(`${sheets}/values/:range`, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('includeValuesInResponse')).toBe('true');
+        return HttpResponse.json({ updatedRange: range, updatedCells: 1, updatedRows: 1,
+          updatedData: { range, values: [[327]] } });
+      }),
+      http.post(`${sheets}/values:batchUpdate`, () => HttpResponse.json({
+        totalUpdatedCells: 3, totalUpdatedRows: 2, totalUpdatedSheets: 1,
+        responses: [
+          { updatedRange: "'Weekly Budget'!A1:B1", updatedData: { range: "'Weekly Budget'!A1:B1", values: [['Item', 'Cost']] } },
+          { updatedRange: range, updatedData: { range } },
+        ],
+      })),
+    );
+    const updated = await callText('update_workspace_spreadsheet_values', {
+      spreadsheet_id: spreadsheetId, range, values: [['=SUM(C2:C7)']],
+    });
+    expect(updated).toContain(wrapUntrustedContent(`Range: ${range}\n  C8: 327`, sheetSource));
+
+    const batch = await callText('batch_update_workspace_spreadsheet_values', {
+      spreadsheet_id: spreadsheetId,
+      data: [{ range: "'Weekly Budget'!A1:B1", values: [['Item', 'Cost']] }, { range, values: [['']] }],
+    });
+    expect(batch).toContain(wrapUntrustedContent([
+      "Range: 'Weekly Budget'!A1:B1", '  A1: Item', '  B1: Cost', `Range: ${range}`, '  C8: (empty)',
+    ].join('\n'), sheetSource));
+    // The tab title an editor chose appears only inside the envelope.
+    expect(batch.replace(/<untrusted-content[\s\S]*?<\/untrusted-content>/g, '')).not.toContain('Weekly Budget');
+  });
+
+  // Asked for the stored values, Google sends back the whole requested range,
+  // so a range wider than the write would bring back whole columns.
+  it('does not ask for the stored values when the range is wider than the write', async () => {
+    const wide = "'Weekly Budget'!A:B";
+    const written = "'Weekly Budget'!A1:B1";
+    mswServer.use(
+      http.get(sheets, () => HttpResponse.json({ sheets: [{ properties: { title: sheetTitle, sheetId: 1 } }] })),
+      http.get(`${sheets}/values/:range`, () => HttpResponse.json({ values: [] })),
+      http.put(`${sheets}/values/:range`, ({ request }) => {
+        expect(new URL(request.url).searchParams.get('includeValuesInResponse')).toBe('false');
+        return HttpResponse.json({ updatedRange: written, updatedCells: 2, updatedRows: 1 });
+      }),
+      http.post(`${sheets}/values:batchUpdate`, async ({ request }) => {
+        expect(((await request.json()) as { includeValuesInResponse: boolean }).includeValuesInResponse).toBe(false);
+        return HttpResponse.json({ totalUpdatedCells: 3, responses: [
+          { updatedRange: written }, { updatedRange: "'Weekly Budget'!C8" },
+        ] });
+      }),
+    );
+    const notReturned = `Range: ${written}\n  (Google did not return these cells.)`;
+    const updated = await callText('update_workspace_spreadsheet_values', {
+      spreadsheet_id: spreadsheetId, range: wide, values: [['Item', 'Cost']],
+    });
+    expect(updated).toContain(wrapUntrustedContent(notReturned, sheetSource));
+
+    const batch = await callText('batch_update_workspace_spreadsheet_values', {
+      spreadsheet_id: spreadsheetId,
+      data: [{ range: wide, values: [['Item', 'Cost']] }, { range: "'Weekly Budget'!C8", values: [[1]] }],
+    });
+    expect(batch).toContain(notReturned);
   });
 
   it('displays the resolved cleared range from the provider and preserves the success text', async () => {

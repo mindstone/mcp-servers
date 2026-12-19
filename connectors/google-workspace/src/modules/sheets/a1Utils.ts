@@ -271,6 +271,37 @@ export function quoteSheetNameIfNeeded(name: string): string {
   return quoteSheetTitle(unquoted);
 }
 
+/** Column letters to a 1-based index ("A" → 1, "AA" → 27); 0 when not letters. */
+export function columnLetterToIndex(columnLetter: string): number {
+  const normalized = columnLetter.trim().toUpperCase();
+  let index = 0;
+  for (const char of normalized) {
+    const charCode = char.charCodeAt(0);
+    if (charCode < 65 || charCode > 90) {
+      return 0;
+    }
+    index = index * 26 + (charCode - 64);
+  }
+  return index;
+}
+
+/** A 1-based column index to its letters (1 → "A", 27 → "AA"); "A" for anything below 1. */
+export function columnIndexToLetter(columnIndex: number): string {
+  if (!Number.isFinite(columnIndex) || columnIndex <= 0) {
+    return 'A';
+  }
+
+  let index = Math.trunc(columnIndex);
+  let output = '';
+  while (index > 0) {
+    const remainder = (index - 1) % 26;
+    output = String.fromCharCode(65 + remainder) + output;
+    index = Math.floor((index - 1) / 26);
+  }
+
+  return output;
+}
+
 /**
  * Sheet row number of the first row in an A1 range ("Sheet1!B20:F35" → 20;
  * a column or whole-sheet range starts at row 1). Undefined when the range
@@ -351,4 +382,36 @@ export function rowCountFromA1(range: string): number | null {
 
   const rowCount = parsed.endRow - parsed.startRow + 1;
   return rowCount > 0 ? rowCount : null;
+}
+
+/**
+ * Whether Google's copy of an update's cells stays no bigger than the update.
+ * Asked for the stored values, update and batch update send back every value in
+ * the range Google expands the write to, which can be far wider than the values
+ * given (a whole column for "A:B", or the widest row times every row for a
+ * ragged write from "B8"). So the copy is asked for only when the values fill
+ * their own rectangle (every row the same length, every place given a value)
+ * and the range is that rectangle's start cell or exactly that rectangle: then
+ * Google sends back exactly the cells written, whatever else the sheet holds.
+ */
+export function updateEchoFitsWrite(range: string, values: readonly (readonly unknown[])[]): boolean {
+  const rows = values.length;
+  const cols = values[0]?.length ?? 0;
+  if (rows === 0 || cols === 0) return false;
+  for (const row of values) {
+    if (row.length !== cols) return false;
+    // A null leaves its cell as it is, and a hole sends nothing: neither is written.
+    for (let i = 0; i < cols; i++) {
+      if (row[i] === null || row[i] === undefined) return false;
+    }
+  }
+  const bounds = parseA1Range(range);
+  if (!bounds || bounds.isUnbounded || !bounds.startCol || !bounds.endCol
+    || bounds.startRow === undefined || bounds.endRow === undefined) {
+    return false;
+  }
+  const width = columnLetterToIndex(bounds.endCol) - columnLetterToIndex(bounds.startCol) + 1;
+  const height = bounds.endRow - bounds.startRow + 1;
+  const startCell = width === 1 && height === 1;
+  return startCell || (width === cols && height === rows);
 }

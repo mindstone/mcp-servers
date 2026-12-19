@@ -102,7 +102,7 @@ node dist/index.js
 
 **Values you pass back stay exact.** Results mark text that comes from outside (email bodies, file names, event titles) as untrusted content, by wrapping it in an `<untrusted-content>` tag. Values meant to be passed back into another call are returned exactly as Google sent them: page tokens (which fetch the next page of results) and the IDs of messages, threads, files, events, calendars, Chat spaces and Meet records. You can pass them straight into the next call.
 
-Gmail label names, colors and filter criteria are wrapped too. You can copy these values into the corresponding label or filter edits, and label names into the include or exclude lists in email search. Gmail label and filter IDs and their structured controls remain directly usable. Sheets write results wrap warning details and the range Google reports clearing.
+Gmail label names, colors and filter criteria are wrapped too. You can copy these values into the corresponding label or filter edits, and label names into the include or exclude lists in email search. Gmail label and filter IDs and their structured controls remain directly usable. Sheets write results wrap warning details, the range Google reports clearing, and the written cells as Google stored them (up to 60). When Google does not send back every written cell, the result says so outside the wrapped text and asks for the missing cells to be read back in narrow ranges.
 
 This server is designed to run alongside a host application that performs the Google OAuth flow on its own. The host writes credentials to disk; this server reads them.
 

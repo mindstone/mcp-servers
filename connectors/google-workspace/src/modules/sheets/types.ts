@@ -293,6 +293,18 @@ export interface SheetsOperationResult {
   updatedRows?: number;
   updatedColumns?: number;
   clearedRange?: string;
+  /** What Google says it stored after a value write: where, and what the cells now show. */
+  written?: WrittenRange[];
+}
+
+/** One range Google wrote, as it reports it: the exact range and the cells' displayed values. */
+export interface WrittenRange {
+  /** The cells written (Google's updatedRange). */
+  range: string;
+  /** Where `values` starts, when Google says (updatedData.range); it can be wider than `range`. */
+  valuesRange?: string;
+  /** The cells' displayed values; undefined when Google returned none (no updatedData). */
+  values?: CellValue[][];
 }
 
 export interface ListSheetsOptions {
@@ -357,6 +369,8 @@ export interface BatchOperationResult {
   totalUpdatedCells?: number;
   totalUpdatedRows?: number;
   totalUpdatedSheets?: number;
+  /** What Google says it stored, one entry per range written. */
+  written?: WrittenRange[];
 }
 
 // Find and replace

@@ -35,6 +35,7 @@ import {
   ShapedReadResponse,
   ShapedWarning,
   WriteResponse,
+  WrittenRange,
   DuplicateSheetOptions,
   UpdateSheetOptions,
   InsertDimensionOptions,
@@ -53,7 +54,7 @@ import {
   parseContinuationToken,
 } from './cellShape.js';
 import { rewriteSheetsApiError } from './errorRewriter.js';
-import { parseA1Range, quoteSheetTitle, rowCountFromA1 } from './a1Utils.js';
+import { columnIndexToLetter, columnLetterToIndex, parseA1Range, quoteSheetTitle, rowCountFromA1, updateEchoFitsWrite } from './a1Utils.js';
 import {
   detectFormulaOverwrite,
   detectRawFormulaLiterals,
@@ -94,6 +95,27 @@ interface FormulaPreReadResult {
   errorKind?: 'permission' | 'transient' | 'unknown';
   /** The failed pre-read's original error (non-enumerable, via withCause). */
   readonly cause?: unknown;
+}
+
+/**
+ * Where Google says each value write landed and what those cells now show
+ * (needs includeValuesInResponse). The model checks this against the request
+ * before it tells the person the write is done: a write Google placed
+ * somewhere unexpected is otherwise invisible behind a cell count.
+ */
+function toWrittenRanges(
+  responses: ReadonlyArray<sheets_v4.Schema$UpdateValuesResponse | null | undefined>,
+): WrittenRange[] | undefined {
+  const written: WrittenRange[] = [];
+  for (const response of responses) {
+    const range = response?.updatedRange ?? response?.updatedData?.range;
+    if (!range) continue;
+    const data = response?.updatedData;
+    written.push(data
+      ? { range, valuesRange: data.range ?? undefined, values: (data.values ?? []) as CellValue[][] }
+      : { range });
+  }
+  return written.length > 0 ? written : undefined;
 }
 
 export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
@@ -258,35 +280,6 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
     return options.anchorMode === 'always';
   }
 
-  private columnLetterToIndex(columnLetter: string): number {
-    const normalized = columnLetter.trim().toUpperCase();
-    let index = 0;
-    for (const char of normalized) {
-      const charCode = char.charCodeAt(0);
-      if (charCode < 65 || charCode > 90) {
-        return 0;
-      }
-      index = index * 26 + (charCode - 64);
-    }
-    return index;
-  }
-
-  private columnIndexToLetter(columnIndex: number): string {
-    if (!Number.isFinite(columnIndex) || columnIndex <= 0) {
-      return 'A';
-    }
-
-    let index = Math.trunc(columnIndex);
-    let output = '';
-    while (index > 0) {
-      const remainder = (index - 1) % 26;
-      output = String.fromCharCode(65 + remainder) + output;
-      index = Math.floor((index - 1) / 26);
-    }
-
-    return output;
-  }
-
   private toCellTriadMatrix(values: CellValue[][] | undefined, valueView?: ReadValueView): CellTriad[][] {
     const matrix = values ?? [];
     return matrix.map((row) =>
@@ -377,10 +370,10 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
     const endRow = Math.max(startRow, Math.min(unclampedEndRow, gridRowCount));
 
     const startCol = (parsed?.startCol ?? 'A').toUpperCase();
-    const startColIndex = this.columnLetterToIndex(startCol) || 1;
+    const startColIndex = columnLetterToIndex(startCol) || 1;
     const endCol = parsed?.endCol?.toUpperCase()
-      ?? this.columnIndexToLetter(startColIndex + safeColumnCount - 1);
-    const endColIndex = this.columnLetterToIndex(endCol) || startColIndex;
+      ?? columnIndexToLetter(startColIndex + safeColumnCount - 1);
+    const endColIndex = columnLetterToIndex(endCol) || startColIndex;
     const columnCount = Math.max(1, endColIndex - startColIndex + 1);
 
     return {
@@ -1167,7 +1160,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
       }
 
       const columnIndex = startColumnIndex + columnOffset;
-      const columnLetter = this.columnIndexToLetter(columnIndex + 1);
+      const columnLetter = columnIndexToLetter(columnIndex + 1);
       const endRow = appendedStartRow + values.length - 1;
 
       warnings.push({
@@ -1209,15 +1202,15 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
     }
 
     const startColIndex = parsed?.startCol
-      ? Math.max(1, this.columnLetterToIndex(parsed.startCol)) - 1
+      ? Math.max(1, columnLetterToIndex(parsed.startCol)) - 1
       : 0;
     const proposedWidth = Math.max(1, ...values.map((row) => row.length), 1);
     const defaultEndColIndex = startColIndex + proposedWidth - 1;
     const endColIndex = parsed?.endCol
-      ? Math.max(startColIndex, this.columnLetterToIndex(parsed.endCol) - 1)
+      ? Math.max(startColIndex, columnLetterToIndex(parsed.endCol) - 1)
       : defaultEndColIndex;
-    const startColLetter = this.columnIndexToLetter(startColIndex + 1);
-    const endColLetter = this.columnIndexToLetter(endColIndex + 1);
+    const startColLetter = columnIndexToLetter(startColIndex + 1);
+    const endColLetter = columnIndexToLetter(endColIndex + 1);
 
     const readStartRow = Math.max(1, rowCount - 4);
     const sheetName = quoteSheetTitle(targetSheet.properties.title);
@@ -1384,6 +1377,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
         range: options.range,
         valueInputOption,
         insertDataOption: 'INSERT_ROWS',
+        includeValuesInResponse: true,
         requestBody: {
           values: options.values,
         },
@@ -1403,6 +1397,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
         updatedCells: updates?.updatedCells ?? undefined,
         updatedRows: updates?.updatedRows ?? undefined,
         updatedColumns: updates?.updatedColumns ?? undefined,
+        written: toWrittenRanges([updates]),
       };
     } catch (error) {
       // Keep the reconnect signal: an expired/revoked grant must not collapse to a plain string.
@@ -1479,6 +1474,8 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
         spreadsheetId: options.spreadsheetId,
         range: options.range,
         valueInputOption,
+        // Without the stored values, the result asks the model to read the cells back.
+        includeValuesInResponse: updateEchoFitsWrite(options.range, options.values),
         requestBody: {
           values: options.values,
         },
@@ -1497,6 +1494,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
         updatedCells: response.data.updatedCells ?? undefined,
         updatedRows: response.data.updatedRows ?? undefined,
         updatedColumns: response.data.updatedColumns ?? undefined,
+        written: toWrittenRanges([response.data]),
       };
     } catch (error) {
       // Keep the reconnect signal: an expired/revoked grant must not collapse to a plain string.
@@ -1882,7 +1880,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
 
       const a1Bounds = isRows
         ? `${options.startIndex + 1}:${endIndex}`
-        : `${this.columnIndexToLetter(options.startIndex + 1)}:${this.columnIndexToLetter(endIndex)}`;
+        : `${columnIndexToLetter(options.startIndex + 1)}:${columnIndexToLetter(endIndex)}`;
       return {
         success: true,
         data: {
@@ -2249,6 +2247,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
         spreadsheetId: options.spreadsheetId,
         requestBody: {
           valueInputOption,
+          includeValuesInResponse: options.data.every(d => updateEchoFitsWrite(d.range, d.values)),
           data: options.data.map(d => ({
             range: d.range,
             values: d.values,
@@ -2262,6 +2261,7 @@ export class SheetsService extends BaseGoogleService<sheets_v4.Sheets> {
         totalUpdatedCells: response.data.totalUpdatedCells ?? undefined,
         totalUpdatedRows: response.data.totalUpdatedRows ?? undefined,
         totalUpdatedSheets: response.data.totalUpdatedSheets ?? undefined,
+        written: toWrittenRanges(response.data.responses ?? []),
       };
     } catch (error) {
       // Keep the reconnect signal: an expired/revoked grant must not collapse to a plain string.

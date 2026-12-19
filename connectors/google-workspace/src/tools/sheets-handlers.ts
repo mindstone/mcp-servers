@@ -18,6 +18,7 @@ import {
   formatSheetUpdatedAsText,
   formatDimensionInsertedAsText,
   formatWriteWarnings,
+  formatWrittenCells,
 } from '../modules/sheets/formatters.js';
 import {
   AnchorMode,
@@ -623,6 +624,7 @@ export async function handleAppendValues(args: AppendValuesArgs): Promise<McpToo
       updatedCells: result.updatedCells,
       updatedRows: result.updatedRows,
       warnings: writeResponse?.warnings,
+      written: result.written,
     });
   });
 }
@@ -678,6 +680,7 @@ export async function handleUpdateValues(args: UpdateValuesArgs): Promise<McpToo
       updatedCells: result.updatedCells,
       updatedRows: result.updatedRows,
       warnings: writeResponse?.warnings,
+      written: result.written,
     });
   });
 }
@@ -1095,17 +1098,19 @@ export async function handleBatchUpdateValues(args: BatchUpdateValuesArgs): Prom
       );
     }
     
-    const ranges = args.data.map(d => d.range).join(', ');
+    // Where the values went is in the written cells below, inside the untrusted
+    // envelope: a requested range can carry a tab title an editor chose.
     const response = [
       'Batch update completed successfully!',
       '',
       `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
-      `Ranges updated: ${ranges}`,
       `Total cells updated: ${result.totalUpdatedCells ?? 0}`,
       `Total rows updated: ${result.totalUpdatedRows ?? 0}`,
       `Total sheets affected: ${result.totalUpdatedSheets ?? 0}`,
     ].join('\n');
-    return response + formatWriteWarnings(options.spreadsheetId, result.warnings);
+    return response
+      + formatWrittenCells(options.spreadsheetId, result.written)
+      + formatWriteWarnings(options.spreadsheetId, result.warnings);
   });
 }
 
