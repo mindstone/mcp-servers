@@ -44,12 +44,12 @@ function isNotFoundError(error: unknown): boolean {
  * Recursively find text/plain or text/html body in nested MIME parts.
  * Handles multipart/alternative and multipart/mixed structures.
  */
-function findBodyPart(part: MessagePart, preferHtml = false): MessagePart | undefined {
+function findBodyPart(part: MessagePart, preference: 'plain-only' | 'prefer-plain' | 'prefer-html'): MessagePart | undefined {
   // Direct match
   if (part.mimeType === 'text/plain' && part.body?.data) {
     return part;
   }
-  if (part.mimeType === 'text/html' && part.body?.data && preferHtml) {
+  if (part.mimeType === 'text/html' && part.body?.data && preference !== 'plain-only') {
     return part;
   }
   
@@ -60,7 +60,7 @@ function findBodyPart(part: MessagePart, preferHtml = false): MessagePart | unde
     let htmlPart: MessagePart | undefined;
     
     for (const subPart of part.parts) {
-      const found = findBodyPart(subPart, preferHtml);
+      const found = findBodyPart(subPart, preference);
       if (found) {
         if (found.mimeType === 'text/plain') {
           textPart = found;
@@ -71,7 +71,7 @@ function findBodyPart(part: MessagePart, preferHtml = false): MessagePart | unde
     }
     
     // Return preferred format
-    if (preferHtml && htmlPart) return htmlPart;
+    if (preference === 'prefer-html' && htmlPart) return htmlPart;
     if (textPart) return textPart;
     if (htmlPart) return htmlPart;
   }
@@ -274,8 +274,8 @@ export class EmailService {
         // Extract body if requested
         let body: { text?: string; html?: string } | undefined;
         if (includeBody && msg.payload) {
-          const textBodyPart = findBodyPart(msg.payload, false);
-          const htmlBodyPart = findBodyPart(msg.payload, true);
+          const textBodyPart = findBodyPart(msg.payload, 'plain-only');
+          const htmlBodyPart = findBodyPart(msg.payload, 'prefer-html');
           body = {
             text: textBodyPart?.body?.data ? Buffer.from(textBodyPart.body.data, 'base64').toString() : undefined,
             html: htmlBodyPart?.body?.data ? Buffer.from(htmlBodyPart.body.data, 'base64').toString() : undefined
@@ -412,7 +412,7 @@ export class EmailService {
             if (email.payload?.body?.data) {
               body = Buffer.from(email.payload.body.data, 'base64').toString();
             } else if (email.payload) {
-              const bodyPart = findBodyPart(email.payload);
+              const bodyPart = findBodyPart(email.payload, 'prefer-plain');
               if (bodyPart?.body?.data) {
                 body = Buffer.from(bodyPart.body.data, 'base64').toString();
               }
