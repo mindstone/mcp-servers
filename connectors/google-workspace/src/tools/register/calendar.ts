@@ -9,7 +9,7 @@ import {
   handleCreateWorkspaceCalendarEvent,
   handleDeleteWorkspaceCalendarEvent
 } from '../calendar-handlers.js';
-import { aliased, emailShape, string, number, baseSchema, baseMessage } from '../input-schemas.js';
+import { aliased, argumentFields, emailShape, string, number, baseSchema, baseMessage } from '../input-schemas.js';
 import type { RegisterTool } from './registration.js';
 
 const calendarEventSchema = aliased(z.object({
@@ -27,6 +27,19 @@ const emailEventIdSchema = aliased(z.object({
   calendar_id: string.optional(),
 }), { event_id: 'eventId', calendar_id: 'calendarId' });
 
+/** The invitation reply takes only the actions it publishes; event edits go through manage_workspace_calendar_event. */
+export const respondToEventSchema = z.object({
+  ...emailShape,
+  action: z.enum(['accept', 'decline', 'tentative', 'propose_new_time']),
+});
+
+const respondToEventMessage = (args: unknown) => {
+  const fields = argumentFields(args);
+  return fields && !respondToEventSchema.shape.action.validate(fields.action)
+    ? 'Invalid invitation response - action must be one of: accept, decline, tentative, propose_new_time. To edit an event, use manage_workspace_calendar_event.'
+    : baseMessage;
+};
+
 export function registerCalendar(register: RegisterTool): void {
   register('get_current_time', baseSchema, baseMessage, handleGetCurrentTime);
   register('find_free_slots', baseSchema, baseMessage, handleFindFreeSlots);
@@ -40,7 +53,8 @@ export function registerCalendar(register: RegisterTool): void {
     'Missing required email or event_id parameter',
     handleGetWorkspaceCalendarEvent);
   register('manage_workspace_calendar_event', baseSchema, baseMessage, handleManageWorkspaceCalendarEvent);
-  register('respond_to_workspace_calendar_event', baseSchema, baseMessage, handleManageWorkspaceCalendarEvent);
+  // Registered under the canonical name, so every alias that resolves here gets the same check.
+  register('respond_to_workspace_calendar_event', respondToEventSchema, respondToEventMessage, handleManageWorkspaceCalendarEvent);
   register('create_workspace_calendar_event', baseSchema, baseMessage, handleCreateWorkspaceCalendarEvent);
   register('delete_workspace_calendar_event', emailEventIdSchema,
     'Missing required email or event_id parameter',

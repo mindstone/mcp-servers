@@ -6,6 +6,8 @@ import { getAccountManager, validateEmail, resolveEmail } from '../modules/accou
 import { isSurfacedAccountError } from '../modules/accounts/types.js';
 import { EditableEventFields, EventResponse, EventTime } from '../modules/calendar/types.js';
 import { google } from 'googleapis';
+import { z } from 'zod';
+import { string } from './input-schemas.js';
 import { wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
 
@@ -747,6 +749,24 @@ export async function handleCreateWorkspaceCalendarEvent(params: any) {
   });
 }
 
+/** One side of an edit's new time, in the forms Google takes: a timed dateTime or an all-day date, with an optional zone. */
+// RFC 3339 allows a lowercase "t" and "z", and the service reads them; Zod's check takes them only in capitals.
+// It also accepts a local time with no offset, for an entry that names its timeZone.
+const rfc3339DateTime = z.iso.datetime({ offset: true, local: true });
+/**
+ * Zod 4 needs seconds before a "Z" or offset, and a colon in the offset; earlier releases took
+ * "10:00Z" and "+0530", so they are spelled out for the check alone. Google still receives the
+ * caller's own string. Only the spelling changes, so an out-of-range offset stays out of range.
+ */
+const forDateTimeCheck = (value: string) => value.toUpperCase()
+  .replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2})(?=Z$|[+-]\d{2}:?\d{2}$)/, '$1:00')
+  .replace(/^(\d{4}-\d{2}-\d{2}T\d{2}:\d{2}(?::\d{2}(?:\.\d+)?)?[+-]\d{2})(\d{2})$/, '$1:$2');
+const newDateTime = string.refine(value => rfc3339DateTime.safeParse(forDateTimeCheck(value)).success);
+const newTimeSide = z.object({ dateTime: newDateTime.optional(), date: z.iso.date().optional(), timeZone: string.optional() })
+  .refine(side => side.dateTime !== undefined || side.date !== undefined);
+/** The one new_times entry an update_time edit writes. */
+const updateTimeEntry = z.object({ start: newTimeSide, end: newTimeSide });
+
 export async function handleManageWorkspaceCalendarEvent(params: any) {
   await initializeServices();
   const { action, comment } = params;
@@ -781,12 +801,24 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
   }
 
   const expectedEtag = readAliasedString(params, 'expected_etag', 'expectedEtag');
-  if (action === 'update_time' && fields.attendees) {
-    fields.attendees.forEach(attendee => validateEmail(attendee.email));
-    if (!expectedEtag) {
+  if (action === 'update_time') {
+    // A version given in any other form must not be read as no version: that would turn a guest
+    // list meant to replace the event's guests into one that only adds.
+    const etagGiven = 'expected_etag' in params || 'expectedEtag' in params;
+    if (etagGiven && (expectedEtag === undefined || expectedEtag === '')) {
       throw new McpError(
         ErrorCode.InvalidParams,
-        'expected_etag is required with attendees: pass the etag of the event as you read it (get_workspace_calendar_event), so a guest someone else has added since is not dropped'
+        'expected_etag must be the etag of the event as you read it (get_workspace_calendar_event returns it), or left out'
+      );
+    }
+    fields.attendees?.forEach(attendee => validateEmail(attendee.email));
+    // The edit writes the first entry when the list has one (as the service reads it): checked here,
+    // so a malformed one is refused before any file uploads.
+    if (!!newTimes && newTimes.length > 0 && (!Array.isArray(newTimes) || !updateTimeEntry.validate(newTimes[0]))) {
+      throw new McpError(
+        ErrorCode.InvalidParams,
+        'Invalid new_times: the first entry needs start and end, each with "dateTime" (timed, with an optional "timeZone") or "date" (all-day, YYYY-MM-DD). ' +
+        'Example: { "start": { "dateTime": "2026-01-15T10:00:00-06:00", "timeZone": "America/Chicago" }, "end": { "dateTime": "2026-01-15T11:00:00-06:00", "timeZone": "America/Chicago" } }. Nothing was changed.'
       );
     }
   }
@@ -804,7 +836,8 @@ export async function handleManageWorkspaceCalendarEvent(params: any) {
         calendarId,
         expectedEtag
       });
-      return wrapUntrustedJsonControls(managedEvent, `google-workspace:calendar:event/${eventId}`, ['attachments.*.fileId']);
+      // guests.mode and guests.result are the connector's own words for the guest edit, not Google's text.
+      return wrapUntrustedJsonControls(managedEvent, `google-workspace:calendar:event/${eventId}`, ['attachments.*.fileId', 'guests.mode', 'guests.result']);
     } catch (error) {
       throw toMcpError(error, 'Failed to manage calendar event');
     }

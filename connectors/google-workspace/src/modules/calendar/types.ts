@@ -132,7 +132,10 @@ export interface ManageEventParams extends EditableEventFields {
   }[];
   /** Calendar holding the event (defaults to 'primary'). */
   calendarId?: string;
-  /** The event's etag as last read; required with attendees, so a guest someone else added is not dropped. */
+  /**
+   * The event's etag as last read. With it, attendees replace the guest list (and a changed event is
+   * refused); without it, attendees only add guests the event does not have yet.
+   */
   expectedEtag?: string;
 }
 
@@ -146,6 +149,21 @@ export interface ManageEventResponse {
     start: EventTime;
     end: EventTime;
   }[];
+  /**
+   * For an edit given attendees: the mode asked for, and what Google's reply to the write confirms.
+   * Neither says whether invitation emails were delivered.
+   */
+  guests?: {
+    /** add: no expected_etag, so only new guests were added; replace: the list given is the whole list. */
+    mode: 'add' | 'replace';
+    /** added / replaced: the reply confirms it; not_confirmed: Google accepted the edit but its reply does not show it; unchanged: nothing to add. */
+    result: 'added' | 'replaced' | 'not_confirmed' | 'unchanged';
+    /** New guests the reply lists. */
+    confirmed?: string[];
+    /** New guests sent but missing from the reply. */
+    notConfirmed?: string[];
+    note?: string;
+  };
   /** After a series' time changed: the person's changes to single entries that were put back, by date. */
   singleEntryChangesKept?: { date: string; change: string }[];
   /** And those that could not be, with why: the reply must tell the person. */

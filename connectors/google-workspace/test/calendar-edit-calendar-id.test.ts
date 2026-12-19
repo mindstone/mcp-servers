@@ -18,7 +18,7 @@ type RecordedRequest = { method: string; calendarId: string; eventId: string; se
 
 let directory: string | undefined;
 
-async function loadServer() {
+async function startServer() {
   directory = fs.mkdtempSync(path.join(os.tmpdir(), 'calendar-edit-calendar-id-'));
   const credentials = path.join(directory, 'credentials');
   fs.mkdirSync(credentials);
@@ -47,7 +47,11 @@ async function loadServer() {
       _requestHandlers: Map<string, (request: unknown, extra: unknown) => Promise<ToolResponse>>;
     };
   };
-  const handler = server.server._requestHandlers.get('tools/call');
+  return server.server._requestHandlers;
+}
+
+async function loadServer() {
+  const handler = (await startServer()).get('tools/call');
   if (!handler) throw new Error('Tool call handler is not registered');
 
   return async (name: string, args: Record<string, unknown>): Promise<ToolResponse> => handler({
@@ -208,17 +212,385 @@ describe('manage_workspace_calendar_event update_time', () => {
     });
   });
 
-  it('refuses a new guest list without the etag of the event as read, before any request', async () => {
-    const requests = recordCalendarRequests();
-    const call = await loadServer();
+  describe('guests added without a version', () => {
+    // The event as Google has it now. Dave and the room were added after the caller's read, so the
+    // caller neither saw them nor asked to remove them.
+    const CURRENT_GUESTS = [
+      { email: 'organizer@example.com', organizer: true, self: true, responseStatus: 'accepted' },
+      { email: 'alice@example.com', displayName: 'Alice', responseStatus: 'accepted', comment: 'See you there' },
+      { email: 'dave@example.com', optional: true, responseStatus: 'tentative', additionalGuests: 1 },
+      { email: 'room-1@resource.example.com', resource: true, displayName: 'Room 1', responseStatus: 'accepted' },
+    ];
+    const READ_ETAG = '"guests-v7"';
 
-    const response = await call('manage_workspace_calendar_event', {
-      event_id: 'evt-guests', action: 'update_time', attendees: [{ email: 'alice@example.com' }],
+    type Served = {
+      /** The event at the second read, the one the write is made from, when it differs from the first. */
+      later?: Record<string, unknown>;
+      /** Google's answer to the write, in place of the event as written. */
+      reply?: (body: Record<string, unknown>) => Response;
+    };
+
+    function serveCurrentEvent(eventId: string, event: Record<string, unknown> = {}, reads: RecordedRequest[] = [], served: Served = {}): RecordedRequest[] {
+      const patches: RecordedRequest[] = [];
+      mswServer.use(
+        http.get(`${CALENDARS_ROOT}/primary/events/${eventId}`, () => {
+          reads.push({ method: 'GET', calendarId: 'primary', eventId });
+          const now = reads.length > 1 && served.later ? served.later : event;
+          return HttpResponse.json({ id: eventId, etag: READ_ETAG, summary: 'Planning', attendees: CURRENT_GUESTS, ...now });
+        }),
+        // Google replies with the event as written, so the result can report from the reply.
+        http.patch(`${CALENDARS_ROOT}/primary/events/${eventId}`, async ({ request }) => {
+          const body = await request.json() as Record<string, unknown>;
+          patches.push({
+            method: 'PATCH', calendarId: 'primary', eventId,
+            sendUpdates: new URL(request.url).searchParams.get('sendUpdates'), ifMatch: request.headers.get('if-match'), body,
+          });
+          if (served.reply) return served.reply(body);
+          return HttpResponse.json({
+            id: eventId, etag: '"guests-v8"', summary: 'Planning', attendees: CURRENT_GUESTS,
+            htmlLink: 'https://calendar.google.com/event?eid=x', ...body,
+          });
+        }),
+      );
+      return patches;
+    }
+
+    it('adds a new guest to a guest-only edit, keeping every current guest and reply', async () => {
+      const patches = serveCurrentEvent('evt-add');
+      const call = await loadServer();
+
+      // The caller's list is from an older read: it has Alice (in other case) and the new guest only.
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-add', action: 'update_time',
+        attendees: [{ email: 'Alice@example.com' }, { email: 'carol@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      expect(patches[0].ifMatch).toBe(READ_ETAG);
+      expect(patches[0].sendUpdates).toBe('all');
+      const written = patches[0].body?.attendees as Array<Record<string, unknown>>;
+      expect(written).toHaveLength(CURRENT_GUESTS.length + 1);
+      expect(written).toEqual(expect.arrayContaining([...CURRENT_GUESTS, { email: 'carol@example.com' }]));
+      expect(Object.keys(patches[0].body ?? {})).toEqual(['attendees']);
+      const result = JSON.parse(response.content[0].text);
+      expect(result.guests).toMatchObject({ mode: 'add', result: 'added' });
+      expect(JSON.stringify(result.guests.confirmed)).toContain('carol@example.com');
+      expect(result.guests.notConfirmed).toBeUndefined();
+      expect(result.guests.note).toBeUndefined();
     });
 
-    expect(response.isError).toBe(true);
-    expect(response.content[0].text).toContain('expected_etag is required with attendees');
-    expect(requests).toEqual([]);
+    it('claims only the guests Google\'s reply lists, not the ones it was sent', async () => {
+      // Google accepts the write but its reply does not list carol.
+      const patches = serveCurrentEvent('evt-unconfirmed', {}, [], {
+        reply: () => HttpResponse.json({ id: 'evt-unconfirmed', etag: '"guests-v8"', attendees: CURRENT_GUESTS }),
+      });
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-unconfirmed', action: 'update_time', attendees: [{ email: 'carol@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      const result = JSON.parse(response.content[0].text);
+      // The write was asked to add, but the reply confirms no addition: never reported as added.
+      expect(result.guests).toMatchObject({ mode: 'add', result: 'not_confirmed' });
+      expect(result.guests.confirmed).toBeUndefined();
+      expect(JSON.stringify(result.guests.notConfirmed)).toContain('carol@example.com');
+      expect(result.guests.note).toContain('does not list');
+    });
+
+    it('confirms a new guest that Google\'s reply lists, even when the reply lists only some guests', async () => {
+      const patches = serveCurrentEvent('evt-partial-reply', {}, [], {
+        reply: () => HttpResponse.json({ id: 'evt-partial-reply', etag: '"guests-v8"', attendeesOmitted: true, attendees: [{ email: 'carol@example.com' }] }),
+      });
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-partial-reply', action: 'update_time', attendees: [{ email: 'Carol@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      const result = JSON.parse(response.content[0].text);
+      expect(result.guests).toMatchObject({ mode: 'add', result: 'added' });
+      expect(JSON.stringify(result.guests.confirmed)).toContain('Carol@example.com');
+      expect(result.guests.notConfirmed).toBeUndefined();
+    });
+
+    it('applies a time and title change with guests, adding the new guest and keeping the rest', async () => {
+      const patches = serveCurrentEvent('evt-mixed');
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-mixed', action: 'update_time', new_times: NEW_TIMES, summary: 'Planning, moved',
+        // carol twice, in two spellings: invited once.
+        attendees: [{ email: 'alice@example.com' }, { email: 'carol@example.com' }, { email: 'Carol@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      expect(patches[0].ifMatch).toBe(READ_ETAG);
+      expect(patches[0].body).toMatchObject({ summary: 'Planning, moved', start: NEW_TIMES[0].start, end: NEW_TIMES[0].end });
+      const written = patches[0].body?.attendees as Array<Record<string, unknown>>;
+      expect(written).toHaveLength(CURRENT_GUESTS.length + 1);
+      expect(written).toEqual(expect.arrayContaining([...CURRENT_GUESTS, { email: 'carol@example.com' }]));
+      expect(JSON.stringify(JSON.parse(response.content[0].text).guests.confirmed)).toContain('carol@example.com');
+    });
+
+    it('applies the other changes of a mixed edit that adds no one, leaving the guests as they are', async () => {
+      const patches = serveCurrentEvent('evt-mixed-same');
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-mixed-same', action: 'update_time', summary: 'Planning, renamed',
+        attendees: [{ email: 'alice@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      expect(patches[0].body).toEqual({ summary: 'Planning, renamed' });
+      const result = JSON.parse(response.content[0].text);
+      expect(result.guests).toMatchObject({ mode: 'add', result: 'unchanged' });
+      expect(result.guests.note).toContain('expected_etag');
+    });
+
+    it('refuses the guests of a cancelled event after reading it', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-gone-guests', { status: 'cancelled' }, reads);
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-gone-guests', action: 'update_time', attendees: [{ email: 'carol@example.com' }],
+      });
+
+      expect(response.isError).toBe(true);
+      expect(reads).toHaveLength(1);
+      expect(response.content[0].text).toContain('cancelled');
+      expect(patches).toEqual([]);
+    });
+
+    it('refuses the guests of an event read without a version', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-no-version', { etag: undefined }, reads);
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-no-version', action: 'update_time', summary: 'Planning, renamed', attendees: [{ email: 'carol@example.com' }],
+      });
+
+      expect(response.isError).toBe(true);
+      expect(reads).toHaveLength(1);
+      expect(response.content[0].text).toContain('without a usable version');
+      expect(patches).toEqual([]);
+    });
+
+    it('refuses, without trying again, when another edit lands between the read and the write', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-race', {}, reads, {
+        reply: () => HttpResponse.json({ error: { code: 412, message: 'Precondition Failed' } }, { status: 412 }),
+      });
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-race', action: 'update_time', attendees: [{ email: 'carol@example.com' }],
+      });
+
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain('The event changed while it was being edited');
+      expect(patches).toHaveLength(1);
+      expect(patches[0].ifMatch).toBe(READ_ETAG);
+      expect(reads).toHaveLength(1);
+    });
+
+    it('checks the guest list before uploading a file given with it', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-omitted-file', { attendeesOmitted: true }, reads);
+      let uploads = 0;
+      mswServer.use(http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain' });
+      }));
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-omitted-file', action: 'update_time', attendees: [{ email: 'carol@example.com' }],
+        attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+      });
+
+      expect(response.isError).toBe(true);
+      expect(reads).toHaveLength(1);
+      expect(response.content[0].text).toMatch(/guest list.*incomplete/i);
+      expect(uploads).toBe(0);
+      expect(patches).toEqual([]);
+    });
+
+    it('checks the guest list again on the read the write is made from, after an upload', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-late-cancel', {}, reads, { later: { status: 'cancelled' } });
+      let uploads = 0;
+      mswServer.use(http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain', webViewLink: 'https://drive.google.com/file/d/uploaded-file/view' });
+      }));
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-late-cancel', action: 'update_time', attendees: [{ email: 'carol@example.com' }],
+        attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+      });
+
+      expect(response.isError).toBe(true);
+      expect(reads).toHaveLength(2);
+      expect(uploads).toBe(1);
+      expect(response.content[0].text).toContain('cancelled');
+      // The upload is reported, for attaching by ID next time rather than uploading again.
+      expect(response.content[0].text).toContain('uploaded-file');
+      expect(patches).toEqual([]);
+    });
+
+    it('refuses a guest edit when someone else changes the event while its file uploads', async () => {
+      const reads: RecordedRequest[] = [];
+      // Someone fixes the title while the file uploads: the second read has a newer version.
+      const patches = serveCurrentEvent('evt-upload-race', {}, reads, { later: { etag: '"guests-v8"', summary: 'Planning (fixed)' } });
+      let uploads = 0;
+      mswServer.use(http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain', webViewLink: 'https://drive.google.com/file/d/uploaded-file/view' });
+      }));
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-upload-race', action: 'update_time', summary: 'Planning, moved', attendees: [{ email: 'carol@example.com' }],
+        attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+      });
+
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain('The event changed while it was being edited');
+      // The receipt names the uploaded file, to attach by ID next time rather than upload again.
+      expect(response.content[0].text).toContain('uploaded-file');
+      expect(reads).toHaveLength(2);
+      expect(uploads).toBe(1);
+      expect(patches).toEqual([]);
+    });
+
+    it('writes a guest edit with a file when the event is unchanged after the upload', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-upload-steady', {}, reads);
+      let uploads = 0;
+      mswServer.use(http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain', webViewLink: 'https://drive.google.com/file/d/uploaded-file/view' });
+      }));
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-upload-steady', action: 'update_time', summary: 'Planning, moved', attendees: [{ email: 'carol@example.com' }],
+        attachments: [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(reads).toHaveLength(2);
+      expect(uploads).toBe(1);
+      expect(patches).toHaveLength(1);
+      expect(patches[0].ifMatch).toBe(READ_ETAG);
+      expect(patches[0].body).toMatchObject({ summary: 'Planning, moved' });
+      expect(JSON.parse(response.content[0].text).guests).toMatchObject({ mode: 'add', result: 'added' });
+    });
+
+    it.each([
+      ['a number', 42],
+      ['an empty string', ''],
+      ['null', null],
+    ])('refuses a version given as %s, rather than treating it as no version', async (_label, version) => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-bad-version', {}, reads);
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-bad-version', action: 'update_time', attendees: [{ email: 'carol@example.com' }], expected_etag: version,
+      });
+
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain('expected_etag must be');
+      expect(reads).toEqual([]);
+      expect(patches).toEqual([]);
+    });
+
+    it('replaces the guest list exactly with the current version, removing guests left out', async () => {
+      const patches = serveCurrentEvent('evt-replace');
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-replace', action: 'update_time', expected_etag: READ_ETAG,
+        attendees: [{ email: 'Alice@example.com' }, { email: 'carol@example.com' }, { email: 'alice@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      expect(patches[0].ifMatch).toBe(READ_ETAG);
+      expect(patches[0].body?.attendees).toEqual([CURRENT_GUESTS[1], { email: 'carol@example.com' }]);
+      const result = JSON.parse(response.content[0].text);
+      expect(result.guests).toMatchObject({ mode: 'replace', result: 'replaced' });
+      expect(result.guests.note).toBeUndefined();
+    });
+
+    it.each([
+      ['leaves the guests out', () => ({ id: 'evt-replace-reply', etag: '"guests-v8"' })],
+      ['marks its guest list incomplete', () => ({ id: 'evt-replace-reply', etag: '"guests-v8"', attendeesOmitted: true, attendees: [CURRENT_GUESTS[1]] })],
+      ['still lists a removed guest', () => ({ id: 'evt-replace-reply', etag: '"guests-v8"', attendees: [CURRENT_GUESTS[1], CURRENT_GUESTS[2]] })],
+    ])('does not confirm a removal-only replacement whose reply %s', async (_label, reply) => {
+      const patches = serveCurrentEvent('evt-replace-reply', {}, [], { reply: () => HttpResponse.json(reply()) });
+      const call = await loadServer();
+
+      // Only Alice stays: a replacement that removes guests and adds no one.
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-replace-reply', action: 'update_time', expected_etag: READ_ETAG, attendees: [{ email: 'alice@example.com' }],
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(patches).toHaveLength(1);
+      expect(patches[0].body?.attendees).toEqual([CURRENT_GUESTS[1]]);
+      const result = JSON.parse(response.content[0].text);
+      expect(result.success).toBe(true);
+      expect(result.guests).toMatchObject({ mode: 'replace', result: 'not_confirmed' });
+      expect(result.guests.notConfirmed).toBeUndefined();
+      expect(result.guests.note).toContain('does not show the whole new guest list');
+    });
+
+    it('changes nothing when an event read with an incomplete guest list would be rewritten', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-omitted', { attendeesOmitted: true }, reads);
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-omitted', action: 'update_time', attendees: [{ email: 'carol@example.com' }],
+      });
+
+      expect(response.isError).toBe(true);
+      // Refused after reading the event, because of what the read showed.
+      expect(reads).toHaveLength(1);
+      expect(response.content[0].text).toMatch(/guest list.*incomplete/i);
+      expect(patches).toEqual([]);
+    });
+
+    it('changes nothing for a guest-only edit that adds no one, and points to expected_etag for removals', async () => {
+      const reads: RecordedRequest[] = [];
+      const patches = serveCurrentEvent('evt-same', {}, reads);
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-same', action: 'update_time', attendees: [{ email: 'alice@example.com' }],
+      });
+
+      expect(response.isError).toBe(true);
+      // Refused after reading the event and finding every guest given already invited.
+      expect(reads).toHaveLength(1);
+      expect(response.content[0].text).toContain('already invited');
+      expect(response.content[0].text).toContain('expected_etag');
+      expect(patches).toEqual([]);
+    });
   });
 
   it('refuses a new guest list made from an older read, so a guest added since is not dropped', async () => {
@@ -340,6 +712,75 @@ describe('manage_workspace_calendar_event update_time', () => {
     expect(response.content[0].text).toContain('cancelled');
     expect(uploads).toBe(0);
     expect(requests.some(r => r.method === 'PATCH')).toBe(false);
+  });
+
+  describe('the new time an edit writes, checked before any upload', () => {
+    const FILE = [{ content: Buffer.from('agenda bytes').toString('base64'), name: 'agenda.txt', mimeType: 'text/plain' }];
+
+    function countUploads() {
+      const counter = { uploads: 0 };
+      mswServer.use(http.post('https://www.googleapis.com/upload/drive/v3/files', () => {
+        counter.uploads += 1;
+        return HttpResponse.json({ id: 'uploaded-file', name: 'agenda.txt', mimeType: 'text/plain', webViewLink: 'https://drive.google.com/file/d/uploaded-file/view' });
+      }));
+      return counter;
+    }
+
+    it.each([
+      ['a start time given as a number', [{ start: { dateTime: 20261124 }, end: NEW_TIMES[0].end }]],
+      ['no end', [{ start: NEW_TIMES[0].start }]],
+      ['a start with neither dateTime nor date', [{ start: { timeZone: 'Europe/London' }, end: NEW_TIMES[0].end }]],
+      ['a start given as a plain string', [{ start: '2026-11-24T10:00:00Z', end: NEW_TIMES[0].end }]],
+      ['an empty start time', [{ start: { dateTime: '' }, end: NEW_TIMES[0].end }]],
+      ['a start time in words', [{ start: { dateTime: 'tomorrow' }, end: NEW_TIMES[0].end }]],
+      ['a start on a day that does not exist', [{ start: { dateTime: '2026-02-30T10:00:00Z' }, end: NEW_TIMES[0].end }]],
+      ['an end at an hour that does not exist', [{ start: NEW_TIMES[0].start, end: { dateTime: '2026-11-24T25:00:00Z' } }]],
+      ['an all-day date without leading zeros', [{ start: { date: '2026-1-5' }, end: { date: '2026-01-06' } }]],
+      ['an all-day date that does not exist', [{ start: { date: '2026-02-30' }, end: { date: '2026-03-01' } }]],
+      ['an offset hour that does not exist', [{ start: { dateTime: '2026-11-24T10:00:00+24:00' }, end: NEW_TIMES[0].end }]],
+      ['an offset minute that does not exist', [{ start: NEW_TIMES[0].start, end: { dateTime: '2026-11-24T11:00:00+05:60' } }]],
+      ['an offset hour that does not exist, without a colon', [{ start: { dateTime: '2026-11-24T10:00+2400' }, end: NEW_TIMES[0].end }]],
+      ['an offset minute that does not exist, without a colon', [{ start: NEW_TIMES[0].start, end: { dateTime: '2026-11-24T11:00:00+0560' } }]],
+    ])('refuses %s with nothing read or uploaded', async (_label, newTimes) => {
+      const requests = recordCalendarRequests();
+      const counter = countUploads();
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-bad-time', action: 'update_time', new_times: newTimes, attachments: FILE,
+      });
+
+      expect(response.isError).toBe(true);
+      expect(response.content[0].text).toContain('Invalid new_times');
+      expect(response.content[0].text).toContain('dateTime');
+      expect(counter.uploads).toBe(0);
+      expect(requests).toEqual([]);
+    });
+
+    it.each([
+      ['a timed entry with zones', [{ start: { dateTime: '2026-11-24T10:00:00', timeZone: 'Europe/London' }, end: { dateTime: '2026-11-24T11:00:00', timeZone: 'Europe/London' } }]],
+      ['an all-day entry', [{ start: { date: '2026-11-24' }, end: { date: '2026-11-25' } }]],
+      ['a UTC entry', NEW_TIMES],
+      ['an entry with offsets, with and without a colon, and a fraction of a second', [{ start: { dateTime: '2026-11-24T10:00:00.250-06:00' }, end: { dateTime: '2026-11-24T11:00:00-0600' } }]],
+      ['an entry in lowercase t and z', [{ start: { dateTime: '2026-11-24t10:00:00z' }, end: { dateTime: '2026-11-24t11:00:00z' } }]],
+      ['an entry with a half-hour offset, with and without a colon', [{ start: { dateTime: '2026-11-24T10:00:00+05:30' }, end: { dateTime: '2026-11-24T11:00:00+0530' } }]],
+      ['an entry with an offset or UTC and no seconds', [{ start: { dateTime: '2026-11-24T10:00Z' }, end: { dateTime: '2026-11-24T11:00+0530' } }]],
+    ])('uploads and writes %s', async (_label, newTimes) => {
+      const requests = recordCalendarRequests();
+      const counter = countUploads();
+      const call = await loadServer();
+
+      const response = await call('manage_workspace_calendar_event', {
+        event_id: 'evt-good-time', action: 'update_time', new_times: newTimes, attachments: FILE,
+      });
+
+      expect(response.isError).toBeFalsy();
+      expect(counter.uploads).toBe(1);
+      const patch = requests.find(r => r.method === 'PATCH');
+      expect(patch?.body).toMatchObject({ start: newTimes[0].start, end: newTimes[0].end });
+      // Google gets the caller's own spelling, not the one used for the check.
+      expect([patch?.body.start.dateTime, patch?.body.end.dateTime]).toEqual([newTimes[0].start.dateTime, newTimes[0].end.dateTime]);
+    });
   });
 
   it('asks Google to refuse the write if the event changed after a given etag was checked', async () => {
@@ -604,5 +1045,52 @@ describe('manage_workspace_calendar_event replies', () => {
 
     expect(response.isError).toBeFalsy();
     expect(requests.some(r => r.method === 'PATCH')).toBe(true);
+  });
+});
+
+describe('respond_to_workspace_calendar_event', () => {
+  it('advertises only the documented reply actions', async () => {
+    const list = (await startServer()).get('tools/list') as unknown as
+      ((request: unknown, extra: unknown) => Promise<{ tools: Array<{ name: string; inputSchema: { properties: Record<string, { enum?: string[] }> } }> }>);
+    const { tools } = await list({ method: 'tools/list', params: {} }, {});
+
+    const rsvp = tools.find(tool => tool.name === 'respond_to_workspace_calendar_event');
+    expect(rsvp?.inputSchema.properties.action.enum).toEqual(['accept', 'decline', 'tentative', 'propose_new_time']);
+  });
+
+  it('checks the action at the registration every name of the tool resolves to', async () => {
+    const { respondToEventSchema } = await import('../src/tools/register/calendar.js');
+    for (const action of ['accept', 'decline', 'tentative', 'propose_new_time']) {
+      expect(respondToEventSchema.safeParse({ action }).success).toBe(true);
+    }
+    // Edits belong to manage_workspace_calendar_event.
+    expect(respondToEventSchema.safeParse({ action: 'update_time' }).success).toBe(false);
+  });
+
+  it.each([
+    'respond_to_workspace_calendar_event',
+    'respond_to_event',
+    'rsvp_workspace_calendar_event',
+  ])('%s accepts, changing only the account\'s own reply', async (tool) => {
+    const requests = recordCalendarRequests();
+    mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-invite`, () => HttpResponse.json({
+      id: 'evt-invite', etag: '"invite-v1"',
+      attendees: [
+        { email: 'organizer@example.com', organizer: true, responseStatus: 'accepted' },
+        { email: EMAIL, responseStatus: 'needsAction' },
+      ],
+    })));
+    const call = await loadServer();
+
+    const response = await call(tool, { event_id: 'evt-invite', action: 'accept' });
+
+    expect(response.isError).toBeFalsy();
+    const patches = requests.filter(r => r.method === 'PATCH');
+    expect(patches).toHaveLength(1);
+    expect(patches[0].ifMatch).toBe('"invite-v1"');
+    expect(patches[0].body).toEqual({ attendees: [
+      { email: 'organizer@example.com', organizer: true, responseStatus: 'accepted' },
+      { email: EMAIL, responseStatus: 'accepted' },
+    ] });
   });
 });

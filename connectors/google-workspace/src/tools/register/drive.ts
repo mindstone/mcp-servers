@@ -16,13 +16,14 @@ import {
   handleDownloadFileRevision,
   handleQueryDriveActivity
 } from '../drive-handlers.js';
-import { aliased, emailShape, string, number, boolean, strings, baseSchema, baseMessage, arraySchema } from '../input-schemas.js';
+import { aliased, argumentFields, emailShape, string, number, boolean, strings, baseSchema, baseMessage, arraySchema } from '../input-schemas.js';
 import type { RegisterTool } from './registration.js';
 
-function driveListMessage(issues: z.ZodIssue[]): string {
-  // Report null options only when the email is valid, preserving diagnostic order.
-  if (!issues.some(issue => issue.path[0] === 'email') && issues.some(issue =>
-    issue.path.length === 1 && issue.path[0] === 'options' && issue.code === 'invalid_type' && issue.received === 'null')) {
+function driveListMessage(args: unknown): string {
+  // Report null options only when the email is valid, preserving diagnostic order. The schema's
+  // preprocess turns every other non-object into {}, so null is the only options it refuses outright.
+  const fields = argumentFields(args);
+  if (fields && emailShape.email.validate(fields.email) && fields.options === null) {
     return "Cannot read properties of null (reading 'folderId')";
   }
   return 'Invalid file list parameters. Required: email';

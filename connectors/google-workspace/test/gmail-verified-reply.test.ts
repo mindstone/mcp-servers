@@ -209,6 +209,40 @@ describe('send_workspace_email verification', () => {
     expect(result.structuredContent).toEqual({ messageId: 'sent-1', threadId });
   });
 
+  it('threads a verified reply onto a parent with a few references', async () => {
+    const references = '<first@example.com> <second@example.com>\r\n <third@example.com>';
+    get.mockResolvedValue({ data: { ...parent, payload: { headers: [...parentHeaders.slice(0, 2), { name: 'References', value: references }] } } });
+    const result = await sendEmail(verifiedReply);
+    expect(result.isError).toBeUndefined();
+    const mime = Buffer.from(send.mock.calls[0][0].requestBody?.raw ?? '', 'base64url').toString('utf8');
+    expect(mime).toContain('In-Reply-To: <parent@example.com>\r\n');
+    expect(mime).toContain('References: <first@example.com> <second@example.com> <third@example.com> <parent@example.com>\r\n');
+  });
+
+  it('sends a verified reply whose parent has a malformed reference the reply leaves out', async () => {
+    // 60 references plus the parent: the reply keeps the first and the last 49, so ref5 is not sent.
+    const refs = Array.from({ length: 60 }, (_, i) => (i === 5 ? 'not-a-message-id' : `<ref${i}@example.com>`));
+    get.mockResolvedValue({ data: { ...parent, payload: { headers: [...parentHeaders.slice(0, 2), { name: 'References', value: refs.join(' ') }] } } });
+    const result = await sendEmail(verifiedReply);
+    expect(result.isError).toBeUndefined();
+    expect(send).toHaveBeenCalledOnce();
+    const mime = Buffer.from(send.mock.calls[0][0].requestBody?.raw ?? '', 'base64url').toString('utf8');
+    const sent = /References: ([^\r\n]*)\r\n/.exec(mime)?.[1].split(' ') ?? [];
+    expect(sent).toHaveLength(50);
+    expect(sent[0]).toBe('<ref0@example.com>');
+    expect(sent.at(-1)).toBe('<parent@example.com>');
+    expect(sent).not.toContain('not-a-message-id');
+  });
+
+  it('refuses a verified reply whose kept references include a malformed one', async () => {
+    const refs = ['<first@example.com>', 'not-a-message-id', '<third@example.com>'];
+    get.mockResolvedValue({ data: { ...parent, payload: { headers: [...parentHeaders.slice(0, 2), { name: 'References', value: refs.join(' ') }] } } });
+    const result = await sendEmail(verifiedReply);
+    expect(get).toHaveBeenCalledOnce();
+    expect(send).not.toHaveBeenCalled();
+    expect(result.structuredContent).toMatchObject({ status: 'not_executed', code: 'reply_target_unverified' });
+  });
+
   it('uses the parent Message-ID as References when the parent has no References header', async () => {
     get.mockResolvedValue({ data: { ...parent, payload: { headers: parentHeaders.slice(0, 2) } } });
     const result = await sendEmail(verifiedReply);

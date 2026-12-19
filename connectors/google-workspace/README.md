@@ -215,6 +215,10 @@ Until the host has written `${ACCOUNTS_PATH}` and the matching per-account token
 }
 ```
 
+### Live probe (opt-in)
+
+`test/live.test.ts` runs only with `MCP_GOOGLE_WORKSPACE_LIVE_PROBE=1`, against a test account you are already signed in to (`MCP_GW_LIVE_ACCOUNT`, `MCP_GW_LIVE_INSTANCE_ROOT`, `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`). It finds the scratch resources you create yourself by exact name: a Gmail label (`MCP_GW_LIVE_GMAIL_LABEL`, default `example-live-probe`), a calendar (`MCP_GW_LIVE_CALENDAR`, default `Example Live Probe`) and a Drive folder (`MCP_GW_LIVE_DRIVE_FOLDER`, default `Example Live Probe Scratch`). Its only writes are to put that label on the newest unread email and take it off again, and to create and delete one event on that calendar; each is skipped when its label or calendar is not found. It uses the same label name for the label lookup and its Gmail searches. The Drive folder is only read: the probe looks there first for a Doc, Sheet and Slides file to read, then elsewhere in the account.
+
 ## Tools (123)
 
 The full list lives under [`src/tools/definitions/`](./src/tools/definitions/) and is also surfaced in [`tools-inventory.json`](./tools-inventory.json). Grouped by domain:
@@ -244,8 +248,8 @@ is a string property. Send the Gmail thread ID as `expected_thread_id`, the Gmai
 message ID of its parent as `reply_to_message_id`, and the matching reply subject.
 If the property is absent, skip the verified send.
 
-The connector checks the parent ID, thread ID, subject, and threading headers in
-the sender's mailbox before sending. If it cannot verify the reply, it returns
+The connector checks the parent ID, thread ID, subject, and the threading headers
+the reply sends (In-Reply-To and the References it keeps) in the sender's mailbox before sending. If it cannot verify the reply, it returns
 `isError: true` with `status: "not_executed"` and
 `code: "reply_target_unverified"` in `structuredContent`. A successful send still
 returns Gmail's `messageId` and `threadId`. Check the thread ID against the
@@ -291,6 +295,16 @@ An anchor read returns its `continuationToken` at `anchorValues.continuationToke
 ### Calendar attachments
 
 Event attachments are returned as Drive references: the file's `fileId` and its link, each when Google provides it. When an attachment has a `fileId`, open it with `download_drive_file`, passing that ID. When creating an event, each attachment is either an existing Drive file (`driveFileId`, the same Drive ID a read returns as `fileId`) or `content`, a base64-encoded string, which is uploaded to your Drive first. Editing an event (`manage_workspace_calendar_event` with `update_time`) takes attachments in the same forms and adds them to the ones the event already has. If any attachment fails, the event is not created or changed; files already uploaded for it stay in your Drive.
+
+### Calendar guests
+
+When editing an event (`manage_workspace_calendar_event` with `update_time`), `attendees` without `expected_etag` only adds guests: the request keeps every guest row the event read returned, replies included, and an address already on the event is not invited twice. To replace the guest list, which is how a guest is removed, read the event (`get_workspace_calendar_event` returns its `etag`) and pass the whole new guest list with `expected_etag` set to that etag; if the event changed since, nothing is changed. Guests given with other changes (a new time or title, say) are acted on too: before this release such an edit changed the other fields and ignored its guests.
+
+The reply's `guests` field gives the `mode` used (`add` or `replace`) and a `result` that reports only what Google's reply to the write confirms. `added` means the reply lists every new guest. `replaced` means the reply's guest list is complete and has exactly the guests written. `not_confirmed` means Google accepted the edit but its reply leaves it uncertain whether the new guests are on the event or the list was replaced, even when some new guests are listed; the note says so, and the connector makes no additional request to confirm the guest outcome (a change to a repeating event's time or repeat rule can still put back changes made to single occurrences afterwards, as it does without guests). Separately, `confirmed` names the newly invited guests the reply lists and `notConfirmed` those it does not. Neither result says whether invitation emails were delivered. Without `expected_etag`, if every guest given was already invited, nothing is changed for the guests: a guest-only edit is refused, and an edit with other changes makes them and reports `guests.result: "unchanged"`. When the event read returns an incomplete guest list or no version for the event, an edit with guests is refused as a whole before Calendar writes: none of its changes are made. Guest rows are sent back as Google returned them; this connector does not check how Google treats the fields it manages itself, or replies held on other guests' calendars.
+
+With a file to upload, the event is checked before the upload: a missing, cancelled or changed event, a guest list that cannot be written, or a first `new_times` entry that is not a real date-time (RFC 3339, with an offset or a local time with `timeZone`) or all-day date (`YYYY-MM-DD`) is refused with nothing uploaded. Rules only Google applies, such as a known time zone or an end after the start, are checked by Google after the upload; if it refuses, the reply names each file left in Drive by its `driveFileId`, as above. If the event changes while a file uploads, a guest edit is refused and the reply names each file already uploaded by its `driveFileId`, so the next attempt attaches it rather than uploading it again.
+
+`respond_to_workspace_calendar_event` takes only the invitation answers `accept`, `decline`, `tentative` and `propose_new_time`.
 
 ### Shared drives
 

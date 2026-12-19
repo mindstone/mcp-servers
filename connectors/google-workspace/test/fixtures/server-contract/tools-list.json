@@ -1526,7 +1526,7 @@
     },
     {
       "name": "manage_workspace_calendar_event",
-      "description": "Manage calendar event responses and edit events: accept/decline, propose new times, and change anything creating an event can set (time, title, description, location, guests, attachments, repeat rule, reminders, color, busy/free).\n    \n    IMPORTANT: Before managing events:\n    1. Verify account access with list_workspace_accounts\n    2. Confirm calendar account if multiple exist\n    3. Verify event exists and is modifiable\n    \n    Common Actions:\n    - Accept/Decline invitations\n    - Propose alternative times\n    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To change guests, pass attendees as the whole new list with expected_etag, the etag of the event as you read it\n    - Add comments to responses\n    - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars\n    \n    Color Support:\n    - Use color_id (1-11) with 'update_time' action to set event color\n    - Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato\n    - NOTE: You can only set color on events you organize (not invitations from others)\n    \n    Example Flow:\n    1. Check account access\n    2. Verify event exists\n    3. Perform desired action\n    4. Confirm changes applied",
+      "description": "Manage calendar event responses and edit events: accept/decline, propose new times, and change anything creating an event can set (time, title, description, location, guests, attachments, repeat rule, reminders, color, busy/free).\n    \n    IMPORTANT: Before managing events:\n    1. Verify account access with list_workspace_accounts\n    2. Confirm calendar account if multiple exist\n    3. Verify event exists and is modifiable\n    \n    Common Actions:\n    - Accept/Decline invitations\n    - Propose alternative times\n    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To invite guests, pass attendees with just the new guests and omit expected_etag; current guests stay. To replace the guest list (needed to remove a guest), pass attendees as the whole new list with expected_etag, the current etag of the event (get_workspace_calendar_event returns it). Guests given with other changes are acted on too. The reply's guests field gives the mode used and what Google's reply confirms (not_confirmed: Google accepted the edit but the guest outcome is uncertain); it does not show whether invitation emails were delivered\n    - Add comments to responses\n    - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars\n    \n    Color Support:\n    - Use color_id (1-11) with 'update_time' action to set event color\n    - Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato\n    - NOTE: You can only set color on events you organize (not invitations from others)\n    \n    Example Flow:\n    1. Check account access\n    2. Verify event exists\n    3. Perform desired action\n    4. Confirm changes applied",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1622,7 +1622,7 @@
               },
               "required": []
             },
-            "description": "Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies), and pass expected_etag."
+            "description": "Guests, with update_time. Without expected_etag, only adds: pass just the new guests; the request carries every current guest row and reply as read. With expected_etag set to the current etag, this is the whole new guest list (needed to remove a guest): include the guests to keep, whose rows and replies the request carries as read."
           },
           "attachments": {
             "type": "array",
@@ -1722,7 +1722,7 @@
           },
           "expected_etag": {
             "type": "string",
-            "description": "Required with attendees: the etag of the event as you read it (get_workspace_calendar_event returns it). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry."
+            "description": "The etag of the event as you read it (get_workspace_calendar_event returns it). Omit it to only add guests. With it, attendees replaces the whole guest list (needed to remove a guest). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry."
           }
         },
         "required": [
@@ -1852,7 +1852,7 @@
               },
               "required": []
             },
-            "description": "Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies), and pass expected_etag."
+            "description": "Optional list of event guests."
           },
           "attachments": {
             "type": "array",
@@ -7405,7 +7405,7 @@
         },
         {
           "name": "manage_workspace_calendar_event",
-          "description": "Manage calendar event responses and edit events: accept/decline, propose new times, and change anything creating an event can set (time, title, description, location, guests, attachments, repeat rule, reminders, color, busy/free).\n    \n    IMPORTANT: Before managing events:\n    1. Verify account access with list_workspace_accounts\n    2. Confirm calendar account if multiple exist\n    3. Verify event exists and is modifiable\n    \n    Common Actions:\n    - Accept/Decline invitations\n    - Propose alternative times\n    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To change guests, pass attendees as the whole new list with expected_etag, the etag of the event as you read it\n    - Add comments to responses\n    - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars\n    \n    Color Support:\n    - Use color_id (1-11) with 'update_time' action to set event color\n    - Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato\n    - NOTE: You can only set color on events you organize (not invitations from others)\n    \n    Example Flow:\n    1. Check account access\n    2. Verify event exists\n    3. Perform desired action\n    4. Confirm changes applied",
+          "description": "Manage calendar event responses and edit events: accept/decline, propose new times, and change anything creating an event can set (time, title, description, location, guests, attachments, repeat rule, reminders, color, busy/free).\n    \n    IMPORTANT: Before managing events:\n    1. Verify account access with list_workspace_accounts\n    2. Confirm calendar account if multiple exist\n    3. Verify event exists and is modifiable\n    \n    Common Actions:\n    - Accept/Decline invitations\n    - Propose alternative times\n    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To invite guests, pass attendees with just the new guests and omit expected_etag; current guests stay. To replace the guest list (needed to remove a guest), pass attendees as the whole new list with expected_etag, the current etag of the event (get_workspace_calendar_event returns it). Guests given with other changes are acted on too. The reply's guests field gives the mode used and what Google's reply confirms (not_confirmed: Google accepted the edit but the guest outcome is uncertain); it does not show whether invitation emails were delivered\n    - Add comments to responses\n    - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars\n    \n    Color Support:\n    - Use color_id (1-11) with 'update_time' action to set event color\n    - Colors: 1=Lavender, 2=Sage, 3=Grape, 4=Flamingo, 5=Banana, 6=Tangerine, 7=Peacock, 8=Graphite, 9=Blueberry, 10=Basil, 11=Tomato\n    - NOTE: You can only set color on events you organize (not invitations from others)\n    \n    Example Flow:\n    1. Check account access\n    2. Verify event exists\n    3. Perform desired action\n    4. Confirm changes applied",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -7501,7 +7501,7 @@
                   },
                   "required": []
                 },
-                "description": "Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies), and pass expected_etag."
+                "description": "Guests, with update_time. Without expected_etag, only adds: pass just the new guests; the request carries every current guest row and reply as read. With expected_etag set to the current etag, this is the whole new guest list (needed to remove a guest): include the guests to keep, whose rows and replies the request carries as read."
               },
               "attachments": {
                 "type": "array",
@@ -7601,7 +7601,7 @@
               },
               "expected_etag": {
                 "type": "string",
-                "description": "Required with attendees: the etag of the event as you read it (get_workspace_calendar_event returns it). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry."
+                "description": "The etag of the event as you read it (get_workspace_calendar_event returns it). Omit it to only add guests. With it, attendees replaces the whole guest list (needed to remove a guest). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry."
               }
             },
             "required": [
@@ -7731,7 +7731,7 @@
                   },
                   "required": []
                 },
-                "description": "Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies), and pass expected_etag."
+                "description": "Optional list of event guests."
               },
               "attachments": {
                 "type": "array",

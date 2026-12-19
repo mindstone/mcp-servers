@@ -277,7 +277,7 @@ async function readRestoreOccurrence(calendar: calendar_v3.Calendar, calendarId:
 
 /** Require one strong version tag so If-Match guards the exact snapshot used for a restoration write. */
 function restorationVersion(entry: CalendarEvent) {
-  if (!entry.etag || !/^"[\x21\x23-\x7e\x80-\xff]*"$/.test(entry.etag)) {
+  if (!hasStrongVersion(entry)) {
     throw new Error('the entry had no usable version tag, so it could not be updated safely');
   }
   return ifUnchanged(entry.etag);
@@ -1108,11 +1108,18 @@ export class CalendarService {
 
     // Resolved before the Calendar call and its retry, so that retry never uploads twice.
     const uploads = action === 'update_time' ? attachments : [];
-    // A guest list or a given etag is checked against the event as it is now.
-    const checksVersion = !!attendees || expectedEtag !== undefined;
+    // A given etag is checked against the event as it is now. With one, a guest list replaces the
+    // event's guests; without one, it only adds the guests not yet invited.
+    const checksVersion = expectedEtag !== undefined;
+    const guests = action === 'update_time' ? attendees : undefined;
+    // The version the event had when it was checked before the uploads. A guest edit is written from
+    // that same event: if it changes while the files upload, the edit is refused rather than written
+    // over the change.
+    let checkedVersion = expectedEtag;
     if (uploads.length > 0) {
-      // The event is read before any file goes to Drive: an event that cannot be reached, or one
-      // changed since the caller's read, is refused with no file left behind.
+      // The event is read before any file goes to Drive: an event that cannot be reached, one
+      // changed since the caller's read, or one whose guests cannot be written safely is refused
+      // with no file left behind.
       await this.handleCalendarOperation(email, async () => {
         const calendar = await this.getCalendarClient(email);
         const { data } = await calendar.events.get({ calendarId: targetCalendarId, eventId });
@@ -1121,6 +1128,10 @@ export class CalendarService {
           throw new CalendarError('Event not found', 'NOT_FOUND', `The event ${eventId} has been cancelled`);
         }
         if (checksVersion && expectedEtag !== data?.etag) throw eventChanged([]);
+        if (guests) {
+          assertGuestsWritable(data, eventId);
+          checkedVersion = data?.etag ?? undefined;
+        }
       });
     }
     const uploadedFiles: UploadedFile[] = [];
@@ -1225,20 +1236,31 @@ export class CalendarService {
             // null is dropped too: an omitted field must never clear what the event has.
             Object.entries(fields).filter(([, value]) => value != null)
           );
-          // The list given is the new guest list, made from the event as the caller read it: if the
-          // event has changed since, a guest someone else added would be dropped, so refuse instead.
-          // A caller who gives an etag without guests gets the same check.
-          if (checksVersion && expectedEtag !== event.data.etag) throw eventChanged(uploadedFiles);
-          if (attendees) {
-            // Guests already on it keep their replies.
-            const existing = event.data.attendees ?? [];
-            changes.attendees = attendees.map(({ email: guest }) =>
-              existing.find(a => a.email?.toLowerCase() === guest.toLowerCase()) ?? { email: guest });
+          // With an etag, the list given is the new guest list, made from the event as the caller read
+          // it: if the event has changed since, a guest someone else added would be dropped, so refuse
+          // instead. A caller who gives an etag without guests gets the same check, and a guest edit
+          // with files is held to the version checked before they uploaded.
+          if (checkedVersion !== undefined && checkedVersion !== event.data.etag) throw eventChanged(uploadedFiles);
+          let guestReport: GuestPlan | undefined;
+          if (guests) {
+            // Checked again on this read, the one the guest list is written from.
+            assertGuestsWritable(event.data, eventId);
+            guestReport = checksVersion
+              ? replaceGuests(event.data.attendees ?? [], guests)
+              : addGuests(event.data.attendees ?? [], guests);
+            if (guestReport.attendees) changes.attendees = guestReport.attendees;
           }
           if (newAttachments.length > 0) {
             changes.attachments = [...(event.data.attachments ?? []), ...newAttachments];
           }
           const readDependent = !!changes.attendees || !!changes.attachments;
+          if (!hasNewTime && Object.keys(changes).length === 0 && guestReport) {
+            throw new CalendarError(
+              'Every guest given is already invited, so nothing was changed.',
+              'INVALID_REQUEST',
+              REMOVE_GUESTS_HINT
+            );
+          }
           if (!hasNewTime && Object.keys(changes).length === 0) {
             throw new CalendarError(
               'Nothing to change',
@@ -1281,6 +1303,7 @@ export class CalendarService {
             action,
             status: 'updated',
             htmlLink: updatedEvent.htmlLink || undefined,
+            ...(guestReport ? { guests: reportGuests(guestReport, updatedEvent) } : {}),
             ...(kept.length ? { singleEntryChangesKept: kept } : {}),
             ...(notKept.length ? { singleEntryChangesNotKept: notKept } : {})
           };
@@ -1382,6 +1405,122 @@ interface UploadedFile {
 }
 
 const DRIVE_FILE_ID = /^[A-Za-z0-9_-]{1,200}$/;
+
+/** One strong version tag, so If-Match holds a write to the exact snapshot it was made from. */
+function hasStrongVersion(entry: CalendarEvent): boolean {
+  return !!entry.etag && /^"[\x21\x23-\x7e\x80-\xff]*"$/.test(entry.etag);
+}
+
+const REMOVE_GUESTS_HINT = 'Without expected_etag, a guest list only adds guests. To remove a guest, read the event (get_workspace_calendar_event) and pass the whole new guest list with expected_etag set to the etag it returns.';
+
+/**
+ * A guest list is written over the event as read, so that read must be the whole, live event with a
+ * version Google can hold the write to; otherwise guests the read left out could be dropped.
+ */
+function assertGuestsWritable(event: CalendarEvent | undefined, eventId: string): void {
+  if (!event || event.status === 'cancelled') {
+    throw new CalendarError('Event not found', 'NOT_FOUND', `The event ${eventId} has been cancelled`);
+  }
+  if (event.attendeesOmitted) {
+    throw new CalendarError(
+      'The guest list Google returned for this event is incomplete, so the guests were not changed.',
+      'INVALID_REQUEST',
+      'Nothing was changed. Change the other fields without attendees, or change the guests in Google Calendar.'
+    );
+  }
+  if (!hasStrongVersion(event)) {
+    throw new CalendarError(
+      'Google returned the event without a usable version, so the guests could not be changed safely.',
+      'INVALID_REQUEST',
+      'Nothing was changed. Read the event again, then make the edit again.'
+    );
+  }
+}
+
+type GuestRow = calendar_v3.Schema$EventAttendee;
+
+interface GuestPlan {
+  mode: 'add' | 'replace';
+  /** The guest list to write, or none when every guest given is already invited. */
+  attendees?: GuestRow[];
+  /** Addresses this write puts on the guest list that the event did not have. */
+  invited: string[];
+}
+
+/**
+ * Without a version the caller's list may be from an older read, so a guest missing from it may
+ * just be one they never saw: every current row is kept exactly as Google has it (replies and all),
+ * and each address not yet on the event is added once.
+ */
+function addGuests(current: GuestRow[], requested: Array<{ email: string }>): GuestPlan {
+  const onEvent = new Set(current.flatMap(row => (row.email ? [row.email.toLowerCase()] : [])));
+  const invited: string[] = [];
+  for (const { email } of requested) {
+    const key = email.toLowerCase();
+    if (onEvent.has(key)) continue;
+    onEvent.add(key);
+    invited.push(email);
+  }
+  return {
+    mode: 'add',
+    attendees: invited.length > 0 ? [...current, ...invited.map(email => ({ email }))] : undefined,
+    invited,
+  };
+}
+
+/** With the current version, the list given is the whole new list; guests who stay keep their rows. */
+function replaceGuests(current: GuestRow[], requested: Array<{ email: string }>): GuestPlan {
+  const rows = new Map<string, GuestRow>();
+  for (const row of current) {
+    const key = row.email?.toLowerCase();
+    if (key && !rows.has(key)) rows.set(key, row);
+  }
+  const seen = new Set<string>();
+  const attendees: GuestRow[] = [];
+  const invited: string[] = [];
+  for (const { email } of requested) {
+    const key = email.toLowerCase();
+    if (seen.has(key)) continue;
+    seen.add(key);
+    const row = rows.get(key);
+    if (!row) invited.push(email);
+    attendees.push(row ?? { email });
+  }
+  return { mode: 'replace', attendees, invited };
+}
+
+const emailsOf = (rows: GuestRow[]) => new Set(rows.flatMap(row => (row.email ? [row.email.toLowerCase()] : [])));
+
+/**
+ * What Google's reply to the write shows about the guests: the mode is what was asked, the result
+ * only what the reply confirms. A new guest is confirmed when the reply lists them, even in a partial
+ * list; a replacement only when the reply's whole guest list is the one written. Neither says whether
+ * invitation emails reached anyone.
+ */
+function reportGuests(plan: GuestPlan, reply: CalendarEvent): NonNullable<ManageEventResponse['guests']> {
+  if (!plan.attendees) {
+    return { mode: plan.mode, result: 'unchanged', note: `Every guest given was already invited, so the guest list was left as it is. ${REMOVE_GUESTS_HINT}` };
+  }
+  const listed = emailsOf(reply.attendees ?? []);
+  const confirmed = plan.invited.filter(email => listed.has(email.toLowerCase()));
+  const notConfirmed = plan.invited.filter(email => !listed.has(email.toLowerCase()));
+  const intended = emailsOf(plan.attendees);
+  const confirmedAll = plan.mode === 'add'
+    ? notConfirmed.length === 0
+    : !reply.attendeesOmitted && Array.isArray(reply.attendees)
+      && listed.size === intended.size && [...intended].every(email => listed.has(email));
+  return {
+    mode: plan.mode,
+    result: confirmedAll ? (plan.mode === 'add' ? 'added' : 'replaced') : 'not_confirmed',
+    ...(confirmed.length ? { confirmed } : {}),
+    ...(notConfirmed.length ? { notConfirmed } : {}),
+    ...(confirmedAll ? {} : {
+      note: plan.mode === 'add'
+        ? "Google accepted the edit, but its reply does not list these new guests, so their addition is not confirmed. Check the event in Google Calendar before inviting them again."
+        : "Google accepted the edit, but its reply does not show the whole new guest list, so the replacement is not confirmed. Check the event in Google Calendar before changing the guests again.",
+    }),
+  };
+}
 
 /** Ask Google to refuse the write if the event is no longer the version that was read. */
 function ifUnchanged(etag: string | null | undefined): { headers?: Record<string, string> } {

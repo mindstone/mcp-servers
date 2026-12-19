@@ -87,6 +87,15 @@ const replyHeaders = z.object({
   references: z.array(messageIdHeaderValue).nonempty(),
 });
 
+/**
+ * A verified reply checks the headers it sends (In-Reply-To and the References kept, at most 50),
+ * by validation alone, as tool arguments are checked. Headers that fail refuse the send rather than
+ * throwing; a parent reference the reply leaves out is not sent, so it is not checked.
+ */
+function hasVerifiableReplyHeaders(outgoing: ReplyThreadingHeaders): boolean {
+  return replyHeaders.validate(outgoing);
+}
+
 function sendNotExecuted(code: 'reply_target_unverified' | 'attachment_unverified', message: string, nextStep?: string) {
   const payload = {
     error: message,
@@ -181,7 +190,7 @@ async function resolveReplyThreading(
         !parentSubject ||
         /[\r\n]/.test(expectedReply.subject) ||
         parentSubject.replace(replyPrefix, '') !== expectedReply.subject.replace(replyPrefix, '') ||
-        !replyHeaders.safeParse(result).success
+        !hasVerifiableReplyHeaders(result)
       ) {
         return NO_REPLY_THREADING;
       }
@@ -249,7 +258,7 @@ const verifiedAttachmentSchema = z.object({
   // Line breaks are stripped from MIME headers and backslashes escape quoted filename characters.
   name: z.string().min(1).regex(/^[^\\\r\n]+$/),
   expected_sha256: z.string().length(64).regex(/^[0-9a-fA-F]+$/),
-  content: z.undefined(),
+  content: z.undefined().optional(),
 });
 type VerifiedAttachment = z.infer<typeof verifiedAttachmentSchema>;
 class AttachmentVerificationError extends Error {}

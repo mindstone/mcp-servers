@@ -20,6 +20,14 @@ const instanceRoot = process.env.MCP_GW_LIVE_INSTANCE_ROOT ?? path.join(os.homed
 const accountsPath = path.join(instanceRoot, 'accounts.json');
 const credentialsPath = path.join(instanceRoot, 'credentials');
 const tokenFileName = `${liveAccount}.token.json`;
+// The scratch resources the probe writes to are matched by exact name. Each one is
+// created by hand in the test account; the probe never creates, renames or widens them.
+const scratchLabelName = process.env.MCP_GW_LIVE_GMAIL_LABEL ?? 'example-live-probe';
+const scratchCalendarName = process.env.MCP_GW_LIVE_CALENDAR ?? 'Example Live Probe';
+const scratchFolderName = process.env.MCP_GW_LIVE_DRIVE_FOLDER ?? 'Example Live Probe Scratch';
+// Quoted so a configured name with spaces or quotes stays one exact term.
+const driveQuoted = (value: string) => "'" + value.replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+const gmailLabelTerm = 'label:' + JSON.stringify(scratchLabelName);
 const tokenPath = path.join(credentialsPath, tokenFileName);
 const reportPath = path.join(root, 'reports/live-probe-google-workspace.json');
 
@@ -314,19 +322,19 @@ afterEach(async () => {
       expect(tools.tools.map(tool => tool.name).sort()).toEqual(allTools.map(tool => tool.name).sort());
 
       await callTool(probe, report, 'local', 'list_workspace_accounts', {});
-      await callTool(probe, report, 'gmail', 'search_workspace_emails', { query: 'rebel-oss-live-probe', max_results: 5, return_json: true });
+      await callTool(probe, report, 'gmail', 'search_workspace_emails', { query: gmailLabelTerm, max_results: 5, return_json: true });
       await callTool(probe, report, 'calendar', 'list_workspace_calendar_events', { calendar_id: 'primary', max_results: 5, return_json: true });
       const driveList = await callTool(probe, report, 'drive', 'list_drive_files', { options: { query: '', pageSize: 5 }, return_json: true });
 
       const scratchFolder = findObjectByName(
         (await callTool(probe, report, 'drive', 'list_drive_files', {
           options: {
-            query: "mimeType = 'application/vnd.google-apps.folder' and name = 'Rebel OSS Live Probe Scratch' and trashed = false",
+            query: `mimeType = 'application/vnd.google-apps.folder' and name = ${driveQuoted(scratchFolderName)} and trashed = false`,
             pageSize: 10,
           },
           return_json: true,
         })).payload,
-        'Rebel OSS Live Probe Scratch',
+        scratchFolderName,
       );
       if (typeof scratchFolder?.id === 'string') {
         report.scratchResources.driveFolder = { found: true, id: scratchFolder.id };
@@ -392,13 +400,13 @@ afterEach(async () => {
       }
 
       const labels = await callTool(probe, report, 'gmail', 'list_workspace_labels', {});
-      const scratchLabel = findObjectByName(labels.payload, 'rebel-oss-live-probe');
+      const scratchLabel = findObjectByName(labels.payload, scratchLabelName);
       if (typeof scratchLabel?.id === 'string') {
         report.scratchResources.gmailLabel = { found: true, id: scratchLabel.id };
       }
 
       const calendars = await callTool(probe, report, 'calendar', 'list_workspace_calendars', {});
-      const scratchCalendar = findObjectByName(calendars.payload, 'Rebel OSS Live Probe');
+      const scratchCalendar = findObjectByName(calendars.payload, scratchCalendarName);
       if (typeof scratchCalendar?.id === 'string') {
         report.scratchResources.calendar = { found: true, id: scratchCalendar.id };
       }
@@ -417,7 +425,7 @@ afterEach(async () => {
             label_ids: [report.scratchResources.gmailLabel.id],
           }, { bucket: 'writes' });
           await callTool(probe, report, 'gmail', 'search_workspace_emails', {
-            query: `label:rebel-oss-live-probe rfc822msgid:${messageId}`,
+            query: `${gmailLabelTerm} rfc822msgid:${messageId}`,
             max_results: 1,
             return_json: true,
           }, { bucket: 'writes', allowError: true });

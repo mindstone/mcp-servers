@@ -30,44 +30,38 @@ export function aliased<S extends z.ZodTypeAny>(schema: S, aliases: Record<strin
   }, schema);
 }
 
-export type ValidationMessage = string | ((issues: z.ZodIssue[]) => string);
+/**
+ * A tool's refusal message: fixed, or built from the few fields that decide its wording.
+ * A builder reads those fields itself, so a refusal never lists the arguments' problems.
+ */
+export type ValidationMessage = string | ((args: unknown) => string);
 
 /** Keeps the legacy error envelope while identifying argument failures for classification. */
 export class InvalidArgumentsError extends Error {}
 
 /**
- * Most problems one call's arguments may have before checking stops.
- * Zod 3 keeps every problem it finds, so a long list of bad items could exhaust memory
- * (GHSA-mrhx-c7xc-m3w5). None of these schemas sets its own message, so Zod reports every
- * problem through the error map, which counts them and stops the check past the limit.
- * Items Zod does not check one by one, such as Sheets cells, add nothing.
+ * The fields of arguments a z.object would check, or undefined when they are not an object.
+ * Message builders read single fields through this, never the whole arguments.
  */
-export const MAX_ARGUMENT_PROBLEMS = 10_000;
-
-export const tooManyProblemsMessage =
-  `The arguments have too many problems to check (more than ${MAX_ARGUMENT_PROBLEMS}). Fix the arguments, or split the work into smaller calls.`;
-
-class TooManyProblems extends Error {}
-
-/** safeParse that stops once the arguments have more than MAX_ARGUMENT_PROBLEMS problems. */
-export function safeParseBounded<S extends z.ZodTypeAny>(schema: S, args: unknown): z.SafeParseReturnType<unknown, z.output<S>> {
-  let problems = 0;
-  const errorMap: z.ZodErrorMap = (_issue, ctx) => {
-    problems += 1;
-    if (problems > MAX_ARGUMENT_PROBLEMS) throw new TooManyProblems();
-    return { message: ctx.defaultError };
-  };
-  try {
-    return schema.safeParse(args, { errorMap });
-  } catch (error) {
-    if (error instanceof TooManyProblems) throw new InvalidArgumentsError(tooManyProblemsMessage);
-    throw error;
-  }
+export function argumentFields(args: unknown): Record<string, unknown> | undefined {
+  return typeof args === 'object' && args !== null && !Array.isArray(args) ? args as Record<string, unknown> : undefined;
 }
 
+/**
+ * The parsed arguments when they are valid, or undefined. Zod's validate stops at the first
+ * problem it cannot continue past and builds no error, so a long list of bad items is not
+ * checked item by item into a list of problems (GHSA-mrhx-c7xc-m3w5). A union passes on a
+ * branch's continuable problem, and numeric checks, refinements and the unknown-key check go on
+ * unless they abort: a check inside a list that should stop it sets { abort: true }, or is put
+ * in front of the object, as for the host's file reads.
+ */
+export function parseIfValid<S extends z.ZodTypeAny>(schema: S, args: unknown): z.output<S> | undefined {
+  return schema.validate(args) ? schema.parse(args) : undefined;
+}
+
+/** Refuses invalid arguments with the tool's message, without listing their problems. */
 export function validateInput(schema: z.ZodTypeAny, message: ValidationMessage, args: unknown): void {
-  const parsed = safeParseBounded(schema, args);
-  if (!parsed.success) {
-    throw new InvalidArgumentsError(typeof message === 'string' ? message : message(parsed.error.issues));
+  if (!schema.validate(args)) {
+    throw new InvalidArgumentsError(typeof message === 'string' ? message : message(args));
   }
 }

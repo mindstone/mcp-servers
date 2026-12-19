@@ -18,7 +18,7 @@ import {
   handleFindReplace,
   handleFormatCells
 } from '../sheets-handlers.js';
-import { aliased, emailShape, string, number, boolean, strings, arraySchema } from '../input-schemas.js';
+import { aliased, argumentFields, emailShape, string, number, boolean, strings, arraySchema } from '../input-schemas.js';
 import type { RegisterTool } from './registration.js';
 
 const editSheetShape = {
@@ -45,8 +45,16 @@ const colorSchema = z.union([z.object({
   red: number.optional(), green: number.optional(), blue: number.optional(), alpha: number.optional(),
 }), arraySchema]);
 
-export function readSpreadsheetValuesMessage(issues: z.ZodIssue[]): string {
-  const invalidLimits = ['max_rows', 'max_cols'].filter(key => issues.some(issue => issue.path[0] === key));
+// Any whole number from 1 up, as before Zod 4, whose int() also stops at the largest safe integer.
+const wholeLimit = z.number().min(1).refine(Number.isInteger).optional();
+const limitAliases = { max_rows: 'maxRows', max_cols: 'maxCols' } as const;
+
+export function readSpreadsheetValuesMessage(args: unknown): string {
+  const fields = argumentFields(args);
+  // Each limit is read with the schema's own alias fallback, in the order the schema lists them.
+  const invalidLimits = !fields ? [] : Object.entries(limitAliases)
+    .filter(([canonical, legacy]) => !wholeLimit.validate(fields[canonical] ?? fields[legacy]))
+    .map(([canonical]) => canonical);
   if (invalidLimits.length) {
     return `Invalid read spreadsheet values parameters: ${invalidLimits.join(', ')} must be positive whole numbers.`;
   }
@@ -77,8 +85,8 @@ export const readSpreadsheetValuesSchema = aliased(z.object({
   ...emailShape,
   spreadsheet_id: string,
   range: string,
-  max_rows: z.number().int().min(1).optional(),
-  max_cols: z.number().int().min(1).optional(),
+  max_rows: wholeLimit,
+  max_cols: wholeLimit,
   major_dimension: z.enum(['ROWS', 'COLUMNS']).optional(),
   return_json: boolean.optional(),
   value_view: z.enum(['formatted', 'shaped', 'formula', 'unformatted']).optional(),

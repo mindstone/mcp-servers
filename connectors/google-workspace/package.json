@@ -11,6 +11,7 @@
   "files": [
     "dist",
     "!dist/**/*.map",
+    "!dist/scripts",
     "README.md",
     "LICENSE",
     "SECURITY.md"
@@ -47,7 +48,7 @@
     "google-auth-library": "^10.2.0",
     "googleapis": "^171.4.0",
     "uuid": "^11.1.0",
-    "zod": "^3.23.0"
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "@mindstone/mcp-app-compose": "file:../../packages/mcp-app-compose",

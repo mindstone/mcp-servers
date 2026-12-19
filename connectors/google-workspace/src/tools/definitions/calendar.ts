@@ -22,7 +22,7 @@ const EVENT_FIELDS = {
       },
       required: []
     },
-    description: 'Optional list of event guests. When editing, this is the whole new guest list: include the guests to keep (they keep their replies), and pass expected_etag.'
+    description: 'Optional list of event guests.'
   },
   attachments: {
     type: 'array',
@@ -348,7 +348,7 @@ Usage examples:
     Common Actions:
     - Accept/Decline invitations
     - Propose alternative times
-    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To change guests, pass attendees as the whole new list with expected_etag, the etag of the event as you read it
+    - Edit existing events with 'update_time': pass new_times and/or any event field (summary, description, location, attendees, attachments, recurrence, reminders, color_id, transparency); fields you omit stay as they are. To invite guests, pass attendees with just the new guests and omit expected_etag; current guests stay. To replace the guest list (needed to remove a guest), pass attendees as the whole new list with expected_etag, the current etag of the event (get_workspace_calendar_event returns it). Guests given with other changes are acted on too. The reply's guests field gives the mode used and what Google's reply confirms (not_confirmed: Google accepted the edit but the guest outcome is uncertain); it does not show whether invitation emails were delivered
     - Add comments to responses
     - Events on a shared calendar: pass calendar_id (defaults to 'primary'); get IDs from list_workspace_calendars
     
@@ -427,13 +427,17 @@ Usage examples:
           description: 'New event title (rename). Only works with update_time action.'
         },
         ...EVENT_FIELDS,
+        attendees: {
+          ...EVENT_FIELDS.attendees,
+          description: 'Guests, with update_time. Without expected_etag, only adds: pass just the new guests; the request carries every current guest row and reply as read. With expected_etag set to the current etag, this is the whole new guest list (needed to remove a guest): include the guests to keep, whose rows and replies the request carries as read.'
+        },
         calendar_id: {
           type: 'string',
           description: "Calendar ID holding the event. Defaults to 'primary' (your calendar). Get shared calendar IDs from list_workspace_calendars."
         },
         expected_etag: {
           type: 'string',
-          description: 'Required with attendees: the etag of the event as you read it (get_workspace_calendar_event returns it). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry.'
+          description: 'The etag of the event as you read it (get_workspace_calendar_event returns it). Omit it to only add guests. With it, attendees replaces the whole guest list (needed to remove a guest). If the event has changed since, nothing is changed, so a guest someone else added is not dropped; read the event again and retry.'
         }
       },
       required: ['event_id', 'action']
