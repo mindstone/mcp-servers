@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.16] - 2026-12-19
+
+### Changed
+
+- The compose card says the assistant sent the original version only after it was actually sent, not after a failed or waiting attempt.
+
 ### Fixed
 
 - When neither a personal Slack app nor the person is in a channel, a thread reply now says so, naming both, and how to fix it, instead of a generic error that asked only to invite the app.
