@@ -553,10 +553,10 @@ describe('a renewed sign-in that cannot be saved', () => {
 });
 
 describe('an edit that writes the guest list or attachments from the event as read', () => {
-  function serveEvent(onPatch: (ifMatch: string | null) => Response) {
+  function serveEvent(onPatch: (ifMatch: string | null) => Response, eventFields: Record<string, unknown> = {}) {
     let patches = 0;
     mswServer.use(
-      http.get(`${CALENDAR_EVENTS}/evt-1`, () => HttpResponse.json({ id: 'evt-1', etag: '"v1"', summary: 'Planning' })),
+      http.get(`${CALENDAR_EVENTS}/evt-1`, () => HttpResponse.json({ id: 'evt-1', etag: '"v1"', summary: 'Planning', ...eventFields })),
       http.patch(`${CALENDAR_EVENTS}/evt-1`, ({ request }) => { patches += 1; return onPatch(request.headers.get('if-match')); }),
     );
     return () => patches;
@@ -612,7 +612,10 @@ describe('an edit that writes the guest list or attachments from the event as re
 
   it('an RSVP is sent with the version it read, and refused if the event keeps changing', async () => {
     const seen: Array<string | null> = [];
-    const patches = serveEvent(ifMatch => { seen.push(ifMatch); return HttpResponse.json({ error: { code: 412, message: 'Precondition Failed' } }, { status: 412 }); });
+    const patches = serveEvent(ifMatch => {
+      seen.push(ifMatch);
+      return HttpResponse.json({ error: { code: 412, message: 'Precondition Failed' } }, { status: 412 });
+    }, { attendees: [{ email: 'user@example.com', responseStatus: 'needsAction' }] });
     const call = await loadToolServer();
     const result = await call('manage_workspace_calendar_event', { eventId: 'evt-1', action: 'accept' });
     expect(seen).toEqual(['"v1"', '"v1"']);
@@ -634,7 +637,10 @@ describe('an edit that writes the guest list or attachments from the event as re
         const ifMatch = request.headers.get('if-match');
         writes.push({ ifMatch, body: await request.json() as never });
         if (ifMatch !== event.etag) return HttpResponse.json({ error: { code: 412, message: 'Precondition Failed' } }, { status: 412 });
-        return HttpResponse.json({ ...event, htmlLink: 'https://calendar.google.com/x' });
+        return HttpResponse.json({
+          ...event, etag: '"v3"', htmlLink: 'https://calendar.google.com/x',
+          attendees: [guests[0], { ...guests[1], responseStatus: 'accepted' }],
+        });
       }),
     );
     const call = await loadToolServer();

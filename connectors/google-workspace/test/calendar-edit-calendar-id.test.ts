@@ -85,7 +85,7 @@ const RECURRING_EVENTS: Record<string, Record<string, unknown>> = {
   'count-rdate-master': { id: 'count-rdate-master', recurrence: ['RRULE:FREQ=DAILY;COUNT=3', 'RDATE;VALUE=DATE:20261121'], start: { date: '2026-11-01' } },
 };
 
-function recordCalendarRequests(): RecordedRequest[] {
+function recordCalendarRequests(patchReplies: Record<string, Record<string, unknown>> = {}): RecordedRequest[] {
   const requests: RecordedRequest[] = [];
   const route = `${CALENDARS_ROOT}/:calendarId/events/:eventId`;
   mswServer.use(
@@ -100,7 +100,7 @@ function recordCalendarRequests(): RecordedRequest[] {
         method: 'PATCH', calendarId: String(params.calendarId), eventId: String(params.eventId),
         sendUpdates: query.get('sendUpdates'), supportsAttachments: query.get('supportsAttachments'), ifMatch: request.headers.get('if-match'), body,
       });
-      return HttpResponse.json({ id: String(params.eventId), htmlLink: 'https://calendar.google.com/event?eid=x' });
+      return HttpResponse.json(patchReplies[String(params.eventId)] ?? { id: String(params.eventId), htmlLink: 'https://calendar.google.com/event?eid=x' });
     }),
     http.delete(route, ({ params }) => {
       requests.push({ method: 'DELETE', calendarId: String(params.calendarId), eventId: String(params.eventId) });
@@ -1034,9 +1034,24 @@ describe('dot-only ids', () => {
   });
 });
 
+function recordCompleteInvitation(eventId: string, otherGuests: Array<{ email: string; organizer: boolean; responseStatus: string }> = []) {
+  const event = { id: eventId, etag: '"invite-v1"', status: 'confirmed' };
+  const attendee = { email: EMAIL, responseStatus: 'needsAction' };
+  const requests = recordCalendarRequests({
+    [eventId]: {
+      ...event, etag: '"invite-v2"', htmlLink: 'https://calendar.google.com/event?eid=x',
+      attendees: [...otherGuests, { ...attendee, responseStatus: 'accepted' }],
+    },
+  });
+  mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/${eventId}`, () => HttpResponse.json({
+    ...event, attendees: [...otherGuests, attendee],
+  })));
+  return requests;
+}
+
 describe('manage_workspace_calendar_event replies', () => {
   it('ignores edit-only fields such as guests when accepting', async () => {
-    const requests = recordCalendarRequests();
+    const requests = recordCompleteInvitation('evt-reply');
     const call = await loadServer();
 
     const response = await call('manage_workspace_calendar_event', {
@@ -1072,14 +1087,9 @@ describe('respond_to_workspace_calendar_event', () => {
     'respond_to_event',
     'rsvp_workspace_calendar_event',
   ])('%s accepts, changing only the account\'s own reply', async (tool) => {
-    const requests = recordCalendarRequests();
-    mswServer.use(http.get(`${CALENDARS_ROOT}/primary/events/evt-invite`, () => HttpResponse.json({
-      id: 'evt-invite', etag: '"invite-v1"',
-      attendees: [
-        { email: 'organizer@example.com', organizer: true, responseStatus: 'accepted' },
-        { email: EMAIL, responseStatus: 'needsAction' },
-      ],
-    })));
+    const requests = recordCompleteInvitation('evt-invite', [
+      { email: 'organizer@example.com', organizer: true, responseStatus: 'accepted' },
+    ]);
     const call = await loadServer();
 
     const response = await call(tool, { event_id: 'evt-invite', action: 'accept' });

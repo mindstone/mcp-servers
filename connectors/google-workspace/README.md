@@ -308,6 +308,8 @@ With a file to upload, the event is checked before the upload: a missing, cancel
 
 `respond_to_workspace_calendar_event` takes only the invitation answers `accept`, `decline`, `tentative` and `propose_new_time`.
 
+Accepting, declining or replying tentatively uses the invitation on the selected calendar and requires Google to identify you as an attendee. The reply is sent only against the event version the connector read. When Google returns an incomplete guest list, the connector updates just your reply once it can verify that the invitation is your copy. If your attendee entry is missing, for example on an invitation sent to a group, open the invitation on your primary calendar in Google Calendar and reply there. If Google cannot confirm your reply after the request, check the invitation before replying again.
+
 ### Shared drives
 
 All Drive file, permission, and comment tools work on shared-drive files (the `files.*` and `permissions.*` calls pass `supportsAllDrives`; the Comments API addresses files by ID and defines no such flag). Listing and search default to the user's own corpus plus files shared with them, so shared-drive content the user has access to but has never opened may not surface by default. To work with shared drives explicitly:

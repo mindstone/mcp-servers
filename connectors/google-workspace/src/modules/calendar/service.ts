@@ -1157,44 +1157,124 @@ export class CalendarService {
         case 'accept':
         case 'decline':
         case 'tentative': {
-          const responseStatus = action === 'accept' ? 'accepted' : 
-                               action === 'decline' ? 'declined' : 
-                               'tentative';
+          const responseStatus = action === 'accept' ? 'accepted' : action === 'decline' ? 'declined' : 'tentative';
+          const target = { calendarId: targetCalendarId, eventId };
+          const readEvent = async () => (await calendar.events.get(target)).data;
+          let isPrimary: boolean | undefined = targetCalendarId === 'primary' ? true : undefined;
 
-          // Preserve existing attendees, only update current user's response
-          const own = (read: CalendarEvent) => (read.attendees || []).find(a => a.email?.toLowerCase() === email.toLowerCase());
-          const reply = (read: CalendarEvent) => {
-            const existingAttendees = read.attendees || [];
-            const userIndex = existingAttendees.findIndex(a => a.email?.toLowerCase() === email.toLowerCase());
-            // The guest list is written from the event as read, so it carries that version too.
-            return calendar.events.patch({
-              calendarId: targetCalendarId,
-              eventId,
-              sendUpdates: 'all',
-              requestBody: {
-                attendees: userIndex >= 0
-                  ? existingAttendees.map((a, i) => i === userIndex ? { ...a, responseStatus } : a)
-                  : [...existingAttendees, { email, responseStatus }]
-              }
-            }, ifUnchanged(read.etag));
+          const assertLive = (read: CalendarEvent) => {
+            if (!read || read.status === 'cancelled' || (read.id && read.id !== eventId)) {
+              throw new CalendarError('Event not found', 'NOT_FOUND', 'Open the invitation in Google Calendar and check that it is still on the selected calendar.');
+            }
           };
+          const findRespondent = async (read: CalendarEvent) => {
+            assertLive(read);
+            const attendees = read.attendees ?? [];
+            const accountRows = attendees.filter(row => row.email?.toLowerCase() === email.toLowerCase());
+            if (accountRows.length > 1) return;
+            const [accountRow] = accountRows;
+            if (!isPrimary && !read.attendeesOmitted && accountRow) return accountRow;
 
-          const { data: updatedEvent } = await reply(event.data).catch(async (error: unknown) => {
-            if (extractHttpStatus(error) !== 412) throw error;
-            // The event changed after it was read (a title fixed, another guest's reply): the reply is
-            // written again on the fresh version, unless the person's own answer itself changed meanwhile.
-            const fresh = (await calendar.events.get({ calendarId: targetCalendarId, eventId })).data;
-            if (fresh.status === 'cancelled' || own(fresh)?.responseStatus !== own(event.data)?.responseStatus) throw error;
-            return reply(fresh);
-          }).catch(refuseIfChanged([]));
+            const selfRows = attendees.filter(row => row.self);
+            if (selfRows.length > 1 || (accountRow && selfRows[0] && accountRow !== selfRows[0])) return;
+            const respondent = accountRow ?? selfRows[0];
+            if (!respondent?.email || uniqueAttendee(attendees, respondent.email) !== respondent) return;
+            // On a named copy, Calendar's self flag identifies the copy. A matching account row
+            // with that flag proves both the connected attendee and the copy in the same read.
+            if (isPrimary || (accountRow && accountRow === selfRows[0])) return respondent;
 
-          return {
+            if (isPrimary === undefined) {
+              const { data } = await calendar.calendarList.get({ calendarId: targetCalendarId })
+                .catch((error: unknown) => {
+                  if (extractHttpStatus(error) === 404) return { data: undefined };
+                  throw error;
+                });
+              isPrimary = data?.primary === true;
+            }
+            if (isPrimary) return respondent;
+          };
+          const completed = (read: CalendarEvent) => ({
             success: true,
             eventId,
             action,
-            status: 'completed',
-            htmlLink: updatedEvent.htmlLink || undefined
+            status: 'completed' as const,
+            htmlLink: read.htmlLink || undefined,
+          });
+          const reply = (read: CalendarEvent, respondent: GuestRow) => {
+            if (!hasStrongVersion(read)) {
+              throw new CalendarError('Google Calendar did not provide a usable event version for this reply.',
+                'INVALID_REQUEST', 'Open the invitation in Google Calendar and reply there.');
+            }
+            const requestBody = read.attendeesOmitted
+              ? { attendeesOmitted: true, attendees: [{ email: respondent.email, responseStatus }] }
+              : { attendees: read.attendees?.map(row => row === respondent ? { ...row, responseStatus } : row) };
+            return calendar.events.patch({
+              ...target,
+              sendUpdates: 'all',
+              requestBody,
+            }, ifUnchanged(read.etag)).catch(markIfMayHaveRun);
           };
+
+          let snapshot = event.data;
+          let respondent = await findRespondent(snapshot);
+          if (!respondent || (!hasStrongVersion(snapshot) && respondent.responseStatus !== responseStatus)) {
+            snapshot = await readEvent();
+            respondent = await findRespondent(snapshot);
+          }
+          if (!respondent?.email) {
+            throw new CalendarError('Google Calendar did not identify you as an attendee on this invitation.',
+              'INVALID_REQUEST', 'Open the invitation on your primary calendar in Google Calendar and reply there.');
+          }
+          if (respondent.responseStatus === responseStatus) return completed(snapshot);
+
+          const respondentEmail = respondent.email;
+          let updatedEvent: CalendarEvent;
+          try {
+            ({ data: updatedEvent } = await reply(snapshot, respondent));
+          } catch (error) {
+            if (!isDefiniteVersionConflict(error)) throw error;
+            // Google refused the first write. The same attendee must still have the same prior
+            // response on the fresh copy before another conditional write can notify the guests.
+            try {
+              const fresh = await readEvent();
+              const freshRespondent = await findRespondent(fresh);
+              if (freshRespondent?.email?.toLowerCase() !== respondentEmail.toLowerCase()) throw eventChanged([]);
+              if (freshRespondent.responseStatus === responseStatus) return completed(fresh);
+              if (respondent.responseStatus == null || freshRespondent.responseStatus !== respondent.responseStatus) {
+                throw eventChanged([]);
+              }
+              ({ data: updatedEvent } = await reply(fresh, freshRespondent).catch((retryError: unknown) => {
+                if (isDefiniteVersionConflict(retryError)) throw eventChanged([]);
+                throw retryError;
+              }));
+            } catch (recoveryError) {
+              if (mayHaveWritten(recoveryError)) throw recoveryError;
+              const accessRefused = isGoogleAuthFailure(recoveryError)
+                || (extractHttpStatus(recoveryError) === 403
+                  && !isShortWindowRateLimit(recoveryError) && !isGoogleRecoveryExhausted(recoveryError));
+              if (!accessRefused) throw recoveryError;
+              // Passing the refusal as a cause would let renewal restart with a new snapshot.
+              throw new CalendarError(
+                'Google Calendar refused access after the invitation changed. This attempt did not apply your reply.',
+                'RSVP_INTERRUPTED',
+                'Open the invitation in Google Calendar with the connected account. Sign in if prompted, then reply there.'
+              );
+            }
+          }
+
+          const confirmsReply = (read: CalendarEvent) => read && read.status !== 'cancelled'
+            && (!read.id || read.id === eventId)
+            && uniqueAttendee(read.attendees ?? [], respondentEmail)?.responseStatus === responseStatus;
+          try {
+            if (confirmsReply(updatedEvent)) return completed(updatedEvent);
+            const confirmed = await readEvent();
+            if (confirmsReply(confirmed)) return completed(confirmed);
+            throw new CalendarError('Google Calendar did not confirm your reply.', 'INVALID_REQUEST',
+              'Check the invitation in Google Calendar before replying again.');
+          } catch (error) {
+            // A successful PATCH can already have notified guests, even if the confirming GET fails.
+            throw markMayHaveWritten(error instanceof Error ? error : new Error('Could not confirm the Calendar reply.', { cause: error }));
+          }
         }
 
         case 'propose_new_time': {
@@ -1438,6 +1518,18 @@ function assertGuestsWritable(event: CalendarEvent | undefined, eventId: string)
 }
 
 type GuestRow = calendar_v3.Schema$EventAttendee;
+
+function uniqueAttendee(attendees: GuestRow[], email: string): GuestRow | undefined {
+  const address = email.toLowerCase();
+  const matches = attendees.filter(row => row.email?.toLowerCase() === address);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function isDefiniteVersionConflict(error: unknown): boolean {
+  return typeof error === 'object' && error !== null
+    && (error as { response?: { status?: unknown } }).response?.status === 412
+    && !mayHaveWritten(error);
+}
 
 interface GuestPlan {
   mode: 'add' | 'replace';
