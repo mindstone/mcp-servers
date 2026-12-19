@@ -373,20 +373,18 @@ export function formatOperationResult(
     lines.push(`Updated rows: ${details.updatedRows}`);
   }
   if (details?.clearedRange) {
-    lines.push(`Cleared range: ${details.clearedRange}`);
+    lines.push(`Cleared range: ${wrapUntrustedContent(details.clearedRange, spreadsheetSource(spreadsheetId))}`);
   }
   if (details?.sheetTitle) {
     lines.push(`Sheet: ${details.sheetTitle}`);
   }
-  if (details?.warnings && details.warnings.length > 0) {
-    lines.push('');
-    lines.push('Warnings:');
-    for (const warning of details.warnings) {
-      lines.push(`- ${warning.detail}`);
-    }
-  }
+  return lines.join('\n') + formatWriteWarnings(spreadsheetId, details?.warnings);
+}
 
-  return lines.join('\n');
+export function formatWriteWarnings(spreadsheetId: string, warnings: SuspiciousWriteWarning[] | undefined): string {
+  if (!warnings?.length) return '';
+  const details = warnings.map(warning => `- ${warning.detail}`).join('\n');
+  return `\n\nWarnings:\n${wrapUntrustedContent(details, spreadsheetSource(spreadsheetId))}`;
 }
 
 function spreadsheetSource(spreadsheetId: string): string {

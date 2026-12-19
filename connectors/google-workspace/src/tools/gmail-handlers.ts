@@ -18,7 +18,7 @@ import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, rea
 import path from 'path';
 import { McpToolResponse } from './types.js';
 import { assertSendEmailArgs } from './gmail-input.js';
-import { wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
+import { unwrapUntrusted, wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
 import logger from '../utils/logger.js';
 
@@ -671,6 +671,12 @@ export async function handleComposeWorkspaceEmail(
   };
 }
 
+function unwrapGmailTextList(values: string[] | undefined): string[] | undefined {
+  return Array.isArray(values)
+    ? values.map(value => typeof value === 'string' ? unwrapUntrusted(value) : value)
+    : values;
+}
+
 export async function handleSearchWorkspaceEmails(params: SearchEmailsParams & Record<string, unknown>) {
   await initializeServices();
 
@@ -731,7 +737,11 @@ export async function handleSearchWorkspaceEmails(params: SearchEmailsParams & R
     mergedOptions.maxResults = unknownParams.max_messages;
   }
 
-  const search = mergedSearch;
+  const search = {
+    ...mergedSearch,
+    labels: unwrapGmailTextList(mergedSearch.labels),
+    excludeLabels: unwrapGmailTextList(mergedSearch.excludeLabels),
+  };
   const options = mergedOptions;
 
   // Normalize search.from - if it's a partial name (no @), convert to content query
@@ -1324,6 +1334,9 @@ export async function handleManageWorkspaceDraft(params: ManageDraftParams, cont
   });
 }
 
+const labelControls = ['id', 'type', 'messageListVisibility', 'labelListVisibility'];
+const labelListControls = labelControls.map(field => `labels.*.${field}`);
+
 export async function handleManageWorkspaceLabel(params: ManageLabelParams) {
   await initializeServices();
   const rawParams = params as unknown as Record<string, unknown>;
@@ -1336,21 +1349,31 @@ export async function handleManageWorkspaceLabel(params: ManageLabelParams) {
     ?? (typeof rawData.messageListVisibility === 'string' ? rawData.messageListVisibility : undefined);
   const labelListVisibility = readAliasedString(rawParams, 'label_list_visibility', 'labelListVisibility')
     ?? (typeof rawData.labelListVisibility === 'string' ? rawData.labelListVisibility : undefined);
+  const color = typeof rawData.color === 'object' && rawData.color !== null
+    ? rawData.color as NonNullable<ManageLabelParams['data']>['color']
+    : undefined;
   const data = {
-    ...(typeof rawData.name === 'string' ? { name: rawData.name } : {}),
+    ...(typeof rawData.name === 'string' ? { name: unwrapUntrusted(rawData.name) } : {}),
     ...(messageListVisibility ? { messageListVisibility: messageListVisibility as NonNullable<ManageLabelParams['data']>['messageListVisibility'] } : {}),
     ...(labelListVisibility ? { labelListVisibility: labelListVisibility as NonNullable<ManageLabelParams['data']>['labelListVisibility'] } : {}),
-    ...(typeof rawData.color === 'object' && rawData.color !== null ? { color: rawData.color as NonNullable<ManageLabelParams['data']>['color'] } : {}),
+    ...(color ? { color: {
+      ...color,
+      textColor: typeof color.textColor === 'string' ? unwrapUntrusted(color.textColor) : color.textColor,
+      backgroundColor: typeof color.backgroundColor === 'string' ? unwrapUntrusted(color.backgroundColor) : color.backgroundColor,
+    } } : {}),
   };
 
   return accountManager.withTokenRenewal(email, async () => {
     try {
-      return await gmailService.manageLabel({
+      const result = await gmailService.manageLabel({
         action: params.action,
         email,
         ...(labelId ? { labelId } : {}),
         ...(Object.keys(data).length > 0 ? { data } : {}),
       });
+      if (result === undefined) return result;
+      return wrapUntrustedJsonControls(result, 'google-workspace:gmail:label',
+        'labels' in result ? labelListControls : labelControls);
     } catch (error) {
       throw toMcpError(error, 'Failed to manage label');
     }
@@ -1545,6 +1568,9 @@ export async function handleManageWorkspaceAttachment(params: ManageAttachmentPa
   });
 }
 
+const filterControls = ['id', 'labelId', 'criteria.size.operator'];
+const filterListControls = filterControls.map(field => `filters.*.${field}`);
+
 export async function handleManageWorkspaceLabelFilter(params: ManageLabelFilterParams) {
   await initializeServices();
   const rawParams = params as unknown as Record<string, unknown>;
@@ -1556,16 +1582,31 @@ export async function handleManageWorkspaceLabelFilter(params: ManageLabelFilter
   const data = typeof rawParams.data === 'object' && rawParams.data !== null
     ? rawParams.data as ManageLabelFilterParams['data']
     : undefined;
+  const criteria = data?.criteria;
+  const filterData = data && criteria ? {
+    ...data,
+    criteria: {
+      ...criteria,
+      from: unwrapGmailTextList(criteria.from),
+      to: unwrapGmailTextList(criteria.to),
+      subject: typeof criteria.subject === 'string' ? unwrapUntrusted(criteria.subject) : criteria.subject,
+      hasWords: unwrapGmailTextList(criteria.hasWords),
+      doesNotHaveWords: unwrapGmailTextList(criteria.doesNotHaveWords),
+    },
+  } : data;
 
   return accountManager.withTokenRenewal(email, async () => {
     try {
-      return await gmailService.manageLabelFilter({
+      const result = await gmailService.manageLabelFilter({
         action: params.action,
         email,
         ...(filterId ? { filterId } : {}),
         ...(labelId ? { labelId } : {}),
-        ...(data ? { data } : {}),
+        ...(filterData ? { data: filterData } : {}),
       });
+      if (result === undefined) return result;
+      return wrapUntrustedJsonControls(result, 'google-workspace:gmail:label-filter',
+        'filters' in result ? filterListControls : filterControls);
     } catch (error) {
       throw toMcpError(error, 'Failed to manage label filter');
     }

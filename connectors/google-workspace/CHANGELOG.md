@@ -31,6 +31,7 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 ### Fixed
 
 - Gmail search returns the full HTML body for multipart messages with no plain-text body.
+- Gmail label names, colors and filter text use the external-content envelope in tool results. The same values can be reused in Gmail label edits, label searches and filter edits. Sheets append, update and batch update wrap warning details, and clear wraps the range Google reports clearing.
 
 - A damaged sign-in file and one the server may not read now get their own errors (logged as `TOKEN_CORRUPT` and `TOKEN_PERMISSION_DENIED`), each with its own fix, instead of one general load error. These, and a refused saved sign-in, now reach the tool result from a token refresh and from the calendar time zone lookup too, instead of becoming a retryable refresh failure, a signed-in account or a UTC answer. A token refresh no longer overwrites a sign-in file that changed into one the server cannot read while it ran. Each is logged with its code, and any other error reading the file now says what to do.
 - The start-up sign-in banner is written to stderr in every log mode, so it never reaches the MCP protocol stream. The README now documents `LOG_MODE=strict` for stdio hosts.

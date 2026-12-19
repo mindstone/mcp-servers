@@ -17,6 +17,7 @@ import {
   formatSheetDuplicatedAsText,
   formatSheetUpdatedAsText,
   formatDimensionInsertedAsText,
+  formatWriteWarnings,
 } from '../modules/sheets/formatters.js';
 import {
   AnchorMode,
@@ -1095,7 +1096,7 @@ export async function handleBatchUpdateValues(args: BatchUpdateValuesArgs): Prom
     }
     
     const ranges = args.data.map(d => d.range).join(', ');
-    let response = [
+    const response = [
       'Batch update completed successfully!',
       '',
       `Spreadsheet: https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,
@@ -1104,11 +1105,7 @@ export async function handleBatchUpdateValues(args: BatchUpdateValuesArgs): Prom
       `Total rows updated: ${result.totalUpdatedRows ?? 0}`,
       `Total sheets affected: ${result.totalUpdatedSheets ?? 0}`,
     ].join('\n');
-    if (result.warnings && result.warnings.length > 0) {
-      response += `\n\nWarnings:\n${result.warnings.map((warning) => `- ${warning.detail}`).join('\n')}`;
-    }
-
-    return response;
+    return response + formatWriteWarnings(options.spreadsheetId, result.warnings);
   });
 }
 
