@@ -1211,7 +1211,20 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
             next_step: 'authenticate_slack_workspace',
           });
         }
-        result = await userClient.chat.postMessage(post);
+        try {
+          result = await userClient.chat.postMessage(post);
+        } catch (userError) {
+          if ((userError as { data?: { error?: string } })?.data?.error !== 'not_in_channel') throw userError;
+          const hint = app.botUsername
+            ? `Ask the person to join the channel, or to have someone in it add the app with /invite @${app.botUsername}.`
+            : 'Ask the person to join the channel, or to have someone in it invite the app.';
+          return errorJson({
+            code: 'not_in_channel',
+            error: `Not sent: neither ${wrapUntrusted(appName, 'slack:reply-note')} nor you are in this channel.`,
+            action_required: wrapUntrusted(hint, 'slack:reply-note') ?? hint,
+            next_step: 'invite_app_to_channel',
+          });
+        }
         note = wrapUntrusted(`Posted as you because ${appName} isn't in this channel; ${invitation}`, 'slack:reply-note');
       }
       if (expectedUserId !== undefined && !confirmsLiteralPost(result, channelId, expectedUserId, args.thread_ts)) {

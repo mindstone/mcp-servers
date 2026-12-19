@@ -76,13 +76,14 @@ describe('workspace OAuth refresh credentials', () => {
 describe('thread reply identity', () => {
   const args = { channel: 'C123TEST', thread_ts: '1700000000.000001', text: 'A reply' };
 
-  function capturePosts(error?: string): string[] {
+  function capturePosts(error?: string, userError?: string): string[] {
     const tokens: string[] = [];
     mswServer.use(http.post(`${SLACK_API_BASE}/chat.postMessage`, async ({ request }) => {
       const params = new URLSearchParams(await request.text());
       const token = request.headers.get('authorization')?.replace(/^Bearer /i, '') ?? params.get('token') ?? '';
       tokens.push(token);
       if (error && token === 'xoxb-fake-own-bot') return HttpResponse.json({ ok: false, error });
+      if (userError && token === 'xoxp-fake-user') return HttpResponse.json({ ok: false, error: userError });
       return HttpResponse.json({ ok: true, channel: args.channel, ts: '1700000001.000001' });
     }));
     return tokens;
@@ -121,6 +122,29 @@ describe('thread reply identity', () => {
     capturePosts('not_in_channel');
     const result = await (await connect()).callTool('reply_to_slack_thread', args);
     expect((result.json as { note: string }).note).toContain("Posted as you because Alex's Assistant isn't in this channel; invite the app to this channel");
+  });
+
+  it('names both senders when neither the app nor the person is in the channel', async () => {
+    writeTokens({ ...ownApp, botUsername: 'alexs_assistant' });
+    const posts = capturePosts('not_in_channel', 'not_in_channel');
+    const result = await (await connect()).callTool('reply_to_slack_thread', args);
+    expect(posts).toEqual(['xoxb-fake-own-bot', 'xoxp-fake-user']);
+    expect(result.json).toMatchObject({
+      ok: false,
+      code: 'not_in_channel',
+      error: `Not sent: neither <untrusted-content source="slack:reply-note">Alex's Assistant</untrusted-content> nor you are in this channel.`,
+      action_required: '<untrusted-content source="slack:reply-note">Ask the person to join the channel, or to have someone in it add the app with /invite @alexs_assistant.</untrusted-content>',
+      next_step: 'invite_app_to_channel',
+    });
+  });
+
+  it('surfaces any other error from the fallback post unchanged', async () => {
+    writeTokens(ownApp);
+    const posts = capturePosts('not_in_channel', 'is_archived');
+    const result = await (await connect()).callTool('reply_to_slack_thread', args);
+    expect(posts).toEqual(['xoxb-fake-own-bot', 'xoxp-fake-user']);
+    expect(result.isError).toBe(true);
+    expect(result.json).toMatchObject({ ok: false, code: 'is_archived', error: 'Slack API error: is_archived' });
   });
 
   it('explains why the reply was not sent when the bot cannot find the channel', async () => {

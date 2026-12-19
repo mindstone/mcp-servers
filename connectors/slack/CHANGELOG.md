@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Fixed
+
+- When neither a personal Slack app nor the person is in a channel, a thread reply now says so, naming both, and how to fix it, instead of a generic error that asked only to invite the app.
+
 ## [0.3.15] - 2026-12-17
 
 ### Changed
