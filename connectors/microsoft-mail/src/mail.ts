@@ -997,7 +997,12 @@ export async function updateDraft(
         updated = GraphMessageMutationSchema.parse(response);
       }
       for (const id of superseded) {
-        await request((client, signal) => client.api(`${attachmentEndpoint}/${id}`).options({ signal }).delete());
+        try {
+          await request((client, signal) => client.api(`${attachmentEndpoint}/${id}`).options({ signal }).delete());
+        } catch (error) {
+          // Outlook may already have deleted an inline file that the saved body no longer names.
+          if ((error as { statusCode?: number })?.statusCode !== 404) throw error;
+        }
         removed++;
       }
     });

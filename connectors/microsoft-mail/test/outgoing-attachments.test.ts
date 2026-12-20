@@ -410,6 +410,42 @@ it.each([403, 413])('reports partial upload progress with safe guidance for HTTP
   }
 });
 
+it.each([
+  ['swapped', html],
+  ['removed', '<p>No picture now</p>'],
+])('succeeds when Outlook already deleted the picture that was %s', async (_change, body) => {
+  const mcp = await connect();
+  respond = ({ method, url }) => {
+    if (method === 'GET') {
+      if (url.pathname === draft) return currentBody(url, oldImage);
+      return HttpResponse.json({ value: [retired] });
+    }
+    if (method === 'DELETE') return fail(404);
+  };
+  const result = await mcp.callTool('update_draft', {
+    id: 'draft-1', body, ...(body === html && { attachments: [inline()] }),
+  });
+  expect(sequence().at(-1)).toBe(`DELETE ${collection}/old%2Fid`);
+  expect(result.isError, result.text).toBeFalsy();
+  expect(result.json).toMatchObject({ message: 'Draft updated. Removed 1 inline image.' });
+});
+
+it('removes the other old pictures when Outlook already deleted one', async () => {
+  const mcp = await connect();
+  const other = { ...retired, id: 'old-2', contentId: 'old-chart-2@outlook.example' };
+  respond = ({ method, url }) => {
+    if (method === 'GET') {
+      if (url.pathname === draft) return currentBody(url, `${oldImage}<img src="cid:old-chart-2%40outlook.example">`);
+      return HttpResponse.json({ value: [retired, other] });
+    }
+    if (method === 'DELETE' && url.pathname.endsWith('old%2Fid')) return fail(404);
+  };
+  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: '<p>No pictures now</p>' });
+  expect(result.isError, result.text).toBeFalsy();
+  expect(sequence().slice(-2)).toEqual([`DELETE ${collection}/old%2Fid`, `DELETE ${collection}/old-2`]);
+  expect(result.json).toMatchObject({ message: 'Draft updated. Removed 2 inline images.' });
+});
+
 it.each(['upload', 'patch', 'cleanup'])('reports draft progress after a failed %s', async stage => {
   const mcp = await connect();
   let uploads = 0;
