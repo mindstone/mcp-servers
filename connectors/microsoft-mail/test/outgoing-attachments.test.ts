@@ -1,4 +1,5 @@
-import { mkdtempSync, mkdirSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
+import fs, { mkdtempSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, unlinkSync, writeFileSync } from 'node:fs';
+import { syncBuiltinESMExports } from 'node:module';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
@@ -10,18 +11,16 @@ import { mswServer } from './fixtures/setup.js';
 const graph = 'https://graph.microsoft.com';
 const draft = '/v1.0/me/messages/draft-1';
 const collection = draft + '/attachments';
-const select = 'id,name,contentType,isInline,size,microsoft.graph.fileAttachment/contentId';
+const select = 'id,name,contentType,isInline,size';
 const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+jRZsAAAAASUVORK5CYII=', 'base64');
 const ordinary = Buffer.from('ordinary attachment\n');
 const capabilities = { experimental: { 'files/readModes': { version: 1 } } };
 const fileType = '#microsoft.graph.fileAttachment';
 const existing = [
-  { id: 'keep', '@odata.type': fileType, isInline: true, contentId: 'native@outlook.example' },
-  { id: 'ordinary', '@odata.type': fileType, isInline: false, contentId: 'ordinary' },
+  { id: 'keep', '@odata.type': fileType, isInline: true },
+  { id: 'ordinary', '@odata.type': fileType, isInline: false },
   { id: 'not-file', '@odata.type': '#microsoft.graph.itemAttachment', isInline: true },
 ];
-const retired = { id: 'old/id', '@odata.type': fileType, isInline: true, contentId: 'old-chart@outlook.example' };
-const oldImage = '<img src="cid:old-chart%40outlook.example">';
 
 let cfg: MicrosoftTestConfig;
 let client: McpTestClient | undefined;
@@ -54,6 +53,7 @@ beforeEach(() => {
     }
     const response = respond(captured);
     if (response) return response;
+    if (method === 'GET' && url.pathname === draft) return HttpResponse.json({ id: 'draft-1', isDraft: true });
     if (method === 'GET') return HttpResponse.json({ value: [] });
     if (method === 'DELETE') return new HttpResponse(null, { status: 204 });
     if (url.pathname === '/v1.0/me/sendMail' || url.pathname.endsWith('/send')) {
@@ -86,17 +86,15 @@ function sends() {
   return { to: ['jane@example.com'], subject: 'Report', body: 'Results' };
 }
 
+// Adding files starts by checking that the message is still a draft.
+const draftCheck = `GET ${draft}`;
+
 function sequence() {
   return requests.map(({ method, url }) => `${method} ${url.pathname}`);
 }
 
 function fail(status: number) {
   return HttpResponse.json({ error: { code: 'TestError', message: 'Graph rejected the request.' } }, { status });
-}
-
-function currentBody(url: URL, content: string, contentType = 'html') {
-  expect(url.searchParams.get('$select')).toBe('body');
-  return HttpResponse.json({ body: { contentType, content } });
 }
 
 const html = "<p>before</p><IMG ALT='x > y' SRC='CID:chart'><p>after</p><img src=\"cid:chart\">";
@@ -185,8 +183,8 @@ it.each(['send_email', 'create_draft', 'update_draft'])('uses exact authorized c
 
   const result = await mcp.client.callTool({ name: tool, arguments: inputs, _meta: { 'files/readMode': extra } });
   expect(result.isError, JSON.stringify(result.content)).toBeFalsy();
-  expect(requests).toHaveLength(1);
-  const { body } = requests[0];
+  expect(requests).toHaveLength(tool === 'update_draft' ? 2 : 1);
+  const { body } = requests.at(-1)!;
   const message = (tool === 'send_email' ? body!.message : body) as { attachments: Record<string, string>[] };
   assertOrdinary(tool === 'update_draft' ? body as Record<string, string> : message.attachments[0]);
 });
@@ -224,6 +222,96 @@ it.skipIf(process.platform === 'win32')('rejects a canonical attachment path ret
   expect(result.isError).toBe(true);
   expect(JSON.stringify(result.content)).toContain('changed during validation');
   expect(requests).toHaveLength(0);
+});
+
+it('names the attachment, not its full path, when an approved file has moved', async () => {
+  const mcp = await connect(true);
+  const result = await mcp.client.callTool({
+    name: 'send_email', arguments: { ...sends(), attachments: [{ path: 'report.txt' }] },
+    _meta: { 'files/readMode': { version: 1, mode: 'central', reads: [
+      { rawPath: 'report.txt', canonicalPath: join(workspace, 'report.txt'), location: ['attachments', 0, 'path'] },
+    ] } },
+  });
+  expect(result.isError).toBe(true);
+  expect(JSON.stringify(result.content)).toContain('Attachment 1 could not be opened');
+  expect(JSON.stringify(result.content)).not.toContain(workspace);
+  expect(requests).toHaveLength(0);
+});
+
+it('leaves the folder path out when the workspace is missing', async () => {
+  const mcp = await connect();
+  rmSync(workspace, { recursive: true });
+  const result = await mcp.callTool('send_email', { ...sends(), attachments: [{ path: imagePath }] });
+  expect(result.isError).toBe(true);
+  expect(result.text).toContain('The workspace folder could not be opened');
+  expect(result.text).not.toContain(workspace);
+  expect(requests).toHaveLength(0);
+});
+
+it.each([
+  ['is swapped for another', 'statSync', 'Attachment 1 changed during validation'],
+  ['grows', 'fstatSync', 'Attachment 1 changed size while being read'],
+] as const)('sends nothing when a file %s while it is being read', async (change, step, message) => {
+  const mcp = await connect();
+  const real = fs[step] as (...args: unknown[]) => fs.Stats;
+  const open = fs.openSync;
+  let fd: number | undefined;
+  const openSpy = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
+    const opened = open(...args);
+    if (args[0] === imagePath) fd = opened;
+    return opened;
+  });
+  const stepSpy = vi.spyOn(fs, step).mockImplementation(((...args: unknown[]) => {
+    const stat = real(...args);
+    if (fd === undefined || (args[0] !== imagePath && args[0] !== fd)) return stat;
+    if (change === 'grows') fs.appendFileSync(imagePath, 'more');
+    else stat.ino += 1;
+    return stat;
+  }) as never);
+  syncBuiltinESMExports();
+  try {
+    const result = await mcp.callTool('send_email', { ...sends(), attachments: [{ path: imagePath }] });
+    expect(result.isError).toBe(true);
+    expect(result.text).toContain(message);
+    expect(requests).toHaveLength(0);
+  } finally {
+    stepSpy.mockRestore();
+    openSpy.mockRestore();
+    syncBuiltinESMExports();
+  }
+});
+
+it.each(['realpathSync', 'statSync'] as const)('leaves the path out when a file vanishes before %s checks it again', async step => {
+  const mcp = await connect(true);
+  const real = fs[step] as (...args: unknown[]) => unknown;
+  let opened = false;
+  const open = fs.openSync;
+  const openSpy = vi.spyOn(fs, 'openSync').mockImplementation((...args) => {
+    opened ||= args[0] === imagePath;
+    return open(...args);
+  });
+  const stepSpy = vi.spyOn(fs, step).mockImplementation(((...args: unknown[]) => {
+    if (opened && args[0] === imagePath) throw new Error(`ENOENT: no such file or directory, '${imagePath}'`);
+    return real(...args);
+  }) as never);
+  syncBuiltinESMExports();
+  try {
+    const result = await mcp.client.callTool({
+      name: 'send_email', arguments: { ...sends(), attachments: [{ path: imagePath }] },
+      _meta: { 'files/readMode': { version: 1, mode: 'central', reads: [
+        { rawPath: imagePath, canonicalPath: imagePath, location: ['attachments', 0, 'path'] },
+      ] } },
+    });
+    expect(opened).toBe(true);
+    expect(result.isError).toBe(true);
+    expect(JSON.stringify(result.content)).toContain('Attachment 1 changed during validation');
+    expect(JSON.stringify(result.content)).not.toContain(workspace);
+    expect(requests).toHaveLength(0);
+  } finally {
+    stepSpy.mockRestore();
+    openSpy.mockRestore();
+    syncBuiltinESMExports();
+  }
 });
 
 it.each([
@@ -306,7 +394,7 @@ it('maps a Graph 413 to size guidance', async () => {
   expect(result.text).toContain('smaller or fewer files');
 });
 
-it('lists attachments and updates the body with the derived contentId select and an encoded message ID', async () => {
+it('lists every page of attachments with the metadata-only select and an encoded message ID', async () => {
   const mcp = await connect();
   const encoded = collection.replace('draft-1', 'draft-1%3D');
   const literal = collection.replace('draft-1', 'draft-1=');
@@ -326,97 +414,87 @@ it('lists attachments and updates the body with the derived contentId select and
   const list = await mcp.callTool('list_attachments', { id });
   expect(list.isError, list.text).toBeFalsy();
   expect(list.json).toMatchObject({ messageId: id, count: 3, attachments: existing.map(({ id }) => ({ id })) });
-
-  const listResponse = respond;
-  respond = (request) => request.method === 'GET' && request.url.pathname === `${draft}%3D`
-    ? currentBody(request.url, '<p>Previous body</p>') : listResponse(request);
-  const update = await mcp.callTool('update_draft', { id, body: '<p>New body</p>' });
-  expect(update.isError, update.text).toBeFalsy();
-  expect(sequence()).toEqual([
-    `GET ${encoded}`, `GET ${literal}`, `GET ${encoded}`, `GET ${literal}`,
-    `GET ${draft}%3D`, `PATCH ${draft}%3D`,
-  ]);
+  expect(sequence()).toEqual([`GET ${encoded}`, `GET ${literal}`]);
 });
 
-it('retains existing file references, removes a replaced inline image and retries only the rejected PATCH', async () => {
+it('keeps existing file references and retries only the rejected PATCH', async () => {
   const mcp = await connect();
   let patches = 0;
-  const retain = '<img src="cid:native%40outlook.example"><img src="cid:ordinary">';
-  respond = ({ method, url }) => {
-    if (method === 'GET') {
-      if (url.pathname === draft) return currentBody(url, oldImage + retain);
-      expect(url.pathname).toBe(collection);
-      if (url.searchParams.get('$skiptoken') === 'page+2=') return HttpResponse.json({ value: [retired] });
-      expect(url.searchParams.get('$select')).toBe(select);
-      return HttpResponse.json({
-        value: existing, '@odata.nextLink': `${graph}${collection}?$skiptoken=page%2B2%3D`,
-      });
-    }
-    if (method === 'PATCH' && patches++ === 0) return fail(401);
-  };
-  const kept = `${retain}<blockquote><img src="cid:image001.png@example.com"></blockquote>`;
+  respond = ({ method }) => method === 'PATCH' && patches++ === 0 ? fail(401) : undefined;
+  const kept = '<img src="cid:native%40outlook.example"><img src="cid:ordinary"><blockquote><img src="cid:image001.png@example.com"></blockquote>';
   const result = await mcp.callTool('update_draft', {
     id: 'draft-1', body: html + fakeReferences + kept,
     attachments: [inline(), { path: ordinaryPath }],
   });
   expect(result.isError, result.text).toBeFalsy();
-  expect(result.json).toMatchObject({ message: 'Draft updated. Removed 1 inline image.' });
-  expect(sequence()).toEqual([
-    `GET ${collection}`, `GET ${collection}`, `GET ${draft}`, `POST ${collection}`, `POST ${collection}`,
-    `PATCH ${draft}`, `PATCH ${draft}`, `DELETE ${collection}/old%2Fid`,
-  ]);
-  const body = requests[5].body!.body as { contentType: string; content: string };
+  expect(result.json).toMatchObject({ message: 'Draft updated' });
+  expect(sequence()).toEqual([draftCheck, `POST ${collection}`, `POST ${collection}`, `PATCH ${draft}`, `PATCH ${draft}`]);
+  const body = requests[3].body!.body as { contentType: string; content: string };
   expect(body.content.endsWith(kept)).toBe(true);
-  assertInline(requests[3].body as Record<string, string>, { ...body, content: body.content.slice(0, -kept.length) });
-  assertOrdinary(requests[4].body as Record<string, string>);
-  expect(requests[6].body).toEqual(requests[5].body);
+  assertInline(requests[1].body as Record<string, string>, { ...body, content: body.content.slice(0, -kept.length) });
+  assertOrdinary(requests[2].body as Record<string, string>);
+  expect(requests[4].body).toEqual(requests[3].body);
+});
+
+// Outlook can delete an inline file itself once the saved body stops showing it. A clean-up here would
+// need reads that can fail the edit, and could delete a picture that a later edit put back.
+it.each([
+  ['plain text', 'Just fixing a typo.', []],
+  ['HTML without the old picture', '<p>No picture now</p>', []],
+  ['a new picture in place of the old one', html + fakeReferences, [draftCheck, `POST ${collection}`]],
+])('saves a body of %s without looking up or deleting old pictures', async (_change, body, uploads) => {
+  const mcp = await connect();
+  const result = await mcp.callTool('update_draft', {
+    id: 'draft-1', body, ...(uploads.length && { attachments: [inline()] }),
+  });
+  expect(result.isError, result.text).toBeFalsy();
+  expect(result.json).toMatchObject({ message: 'Draft updated' });
+  expect(sequence()).toEqual([...uploads, `PATCH ${draft}`]);
+  const saved = requests.at(-1)!.body!.body as { contentType: string; content: string };
+  if (uploads.length) assertInline(requests[1].body as Record<string, string>, saved);
+  else expect(saved).toEqual({ contentType: body.includes('<') ? 'HTML' : 'Text', content: body });
+});
+
+it('saves a body edit while Outlook cannot list attachments', async () => {
+  const mcp = await connect();
+  respond = ({ method }) => method === 'GET' ? fail(502) : undefined;
+  const result = await mcp.callTool('update_draft', { id: 'draft-1=', body: 'Just fixing a typo.' });
+  expect(result.isError, result.text).toBeFalsy();
+  expect(sequence()).toEqual([`PATCH ${draft}%3D`]);
 });
 
 it.each([
-  '<table background="cid:old-chart@outlook.example"></table>',
-  '<p style="background: url(cid:old-chart%40outlook.example)">100%</p>',
-  '<!--[if mso]><v:imagedata src="cid:old-chart%40outlook.example"/><![endif]-->',
-  '<!-- old-chart@outlook.example -->',
-  '<table background="cid:OLD-Chart@outlook.example"></table>',
-  '<table background="cid:old-chart@\noutlook.example"></table>',
-  '<table background="cid:old-chart%4\n0outlook.example"></table>',
-  '<table background="cid:old-chart%4&#10;0outlook.example"></table>',
-  '<table background="cid:old-chart%4&NewLine;0outlook.example"></table>',
-  '<table background="c&Tab;id:old&#45;chart&commat;outlook&period;example"></table>',
-])('keeps an unseen inline PDF and an image still referenced by %s', async body => {
+  ['has been sent', () => HttpResponse.json({ id: 'draft-1', isDraft: false })],
+  ['cannot be checked', () => fail(404)],
+])('adds no file to a message that %s', async (_state, reply) => {
   const mcp = await connect();
-  const pdf = { ...retired, id: 'pdf', contentId: 'document@outlook.example', contentType: 'application/pdf' };
-  respond = ({ method, url }) => {
-    if (method === 'GET') {
-      if (url.pathname === draft) return currentBody(url, oldImage);
-      return HttpResponse.json({ value: [retired, pdf] });
-    }
-  };
-  const result = await mcp.callTool('update_draft', { id: 'draft-1', body });
-  expect(result.isError, result.text).toBeFalsy();
-  expect(result.json).toMatchObject({ message: 'Draft updated' });
-  expect(sequence()).toEqual([`GET ${collection}`, `GET ${draft}`, `PATCH ${draft}`]);
+  respond = ({ method }) => method === 'GET' ? reply() : undefined;
+  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: html, attachments: [inline()] });
+  expect(result.isError).toBe(true);
+  expect(sequence()).toEqual([draftCheck]);
+  expect(requests[0].url.searchParams.get('$select')).toBe('isDraft');
+  if (_state === 'has been sent') expect(result.text).toContain('This message is not a draft, so nothing was changed.');
 });
 
 it('returns structured auth_required after two 401s on the first attachment-only upload', async () => {
   const mcp = await connect();
-  respond = () => fail(401);
+  respond = ({ method }) => method === 'POST' ? fail(401) : undefined;
   const result = await mcp.callTool('update_draft', { id: 'draft-1', attachments: [{ path: ordinaryPath }] });
   expect(result.isError).toBe(true);
   expect(result.json).toMatchObject({
     status: 'auth_required', reason: 'token_expired', user_action: { id: 'microsoft.connect_account' },
   });
-  expect(sequence()).toEqual([`POST ${collection}`, `POST ${collection}`]);
+  expect(sequence()).toEqual([draftCheck, `POST ${collection}`, `POST ${collection}`]);
 });
 
 it.each([403, 413])('reports partial upload progress with safe guidance for HTTP %i', async status => {
   const mcp = await connect();
-  respond = () => requests.length === 2 ? fail(status) : undefined;
+  respond = () => requests.length === 3 ? fail(status) : undefined;
   const result = await mcp.callTool('update_draft', {
     id: 'draft-1', attachments: [{ path: ordinaryPath }, { path: ordinaryPath }],
   });
   expect(result.isError).toBe(true);
-  expect(sequence()).toEqual([`POST ${collection}`, `POST ${collection}`]);
+  expect(sequence()).toEqual([draftCheck, `POST ${collection}`, `POST ${collection}`]);
   expect(result.json).toMatchObject({ error: expect.stringContaining('1 of 2 new attachments were confirmed uploaded.') });
   if (status === 403) {
     expect(result.json).toMatchObject({
@@ -430,70 +508,61 @@ it.each([403, 413])('reports partial upload progress with safe guidance for HTTP
   }
 });
 
-it.each([
-  ['swapped', html],
-  ['removed', '<p>No picture now</p>'],
-])('succeeds when Outlook already deleted the picture that was %s', async (_change, body) => {
-  const mcp = await connect();
-  respond = ({ method, url }) => {
-    if (method === 'GET') {
-      if (url.pathname === draft) return currentBody(url, oldImage);
-      return HttpResponse.json({ value: [retired] });
-    }
-    if (method === 'DELETE') return fail(404);
-  };
-  const result = await mcp.callTool('update_draft', {
-    id: 'draft-1', body, ...(body === html && { attachments: [inline()] }),
-  });
-  expect(sequence().at(-1)).toBe(`DELETE ${collection}/old%2Fid`);
-  expect(result.isError, result.text).toBeFalsy();
-  expect(result.json).toMatchObject({ message: 'Draft updated. Removed 1 inline image.' });
-});
-
-it('removes the other old pictures when Outlook already deleted one', async () => {
-  const mcp = await connect();
-  const other = { ...retired, id: 'old-2', contentId: 'old-chart-2@outlook.example' };
-  respond = ({ method, url }) => {
-    if (method === 'GET') {
-      if (url.pathname === draft) return currentBody(url, `${oldImage}<img src="cid:old-chart-2%40outlook.example">`);
-      return HttpResponse.json({ value: [retired, other] });
-    }
-    if (method === 'DELETE' && url.pathname.endsWith('old%2Fid')) return fail(404);
-  };
-  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: '<p>No pictures now</p>' });
-  expect(result.isError, result.text).toBeFalsy();
-  expect(sequence().slice(-2)).toEqual([`DELETE ${collection}/old%2Fid`, `DELETE ${collection}/old-2`]);
-  expect(result.json).toMatchObject({ message: 'Draft updated. Removed 2 inline images.' });
-});
-
-it.each(['upload', 'patch', 'cleanup'])('reports draft progress after a failed %s', async stage => {
+it.each(['upload', 'patch', 'response'])('reports draft progress after a failed %s', async stage => {
   const mcp = await connect();
   let uploads = 0;
-  respond = ({ method, url }) => {
-    if (method === 'GET') {
-      if (url.pathname === draft) return currentBody(url, oldImage);
-      return HttpResponse.json({ value: [retired] });
-    }
+  respond = ({ method }) => {
     if (method === 'POST' && ++uploads === 2 && stage === 'upload') return fail(400);
     if (method === 'PATCH' && stage === 'patch') return fail(400);
-    if (method === 'DELETE' && stage === 'cleanup') return fail(400);
+    if (method === 'PATCH' && stage === 'response') return HttpResponse.json({ subject: 'No ID' });
   };
   const result = await mcp.callTool('update_draft', {
     id: 'draft-1', body: html, attachments: [inline(), { path: ordinaryPath }],
   });
   expect(result.isError).toBe(true);
   expect(result.text).toContain('Inspect the draft in Outlook before retrying');
-  const prefix = [`GET ${collection}`, `GET ${draft}`, `POST ${collection}`, `POST ${collection}`];
-  if (stage === 'upload') {
-    expect(sequence()).toEqual(prefix);
-    expect(result.text).toContain('1 of 2 new attachments were confirmed uploaded. The draft fields were left alone. No old attachments were removed.');
-  } else if (stage === 'patch') {
-    expect(sequence()).toEqual([...prefix, `PATCH ${draft}`]);
-    expect(result.text).toContain('2 of 2 new attachments were confirmed uploaded. The draft field update could not be confirmed. No old attachments were removed.');
-  } else {
-    expect(sequence()).toEqual([...prefix, `PATCH ${draft}`, `DELETE ${collection}/old%2Fid`]);
-    expect(result.text).toContain('The draft fields were updated. 0 of 1 old inline images were confirmed removed.');
-  }
+  expect(result.text).not.toMatch(/removed/i);
+  const posts = [draftCheck, `POST ${collection}`, `POST ${collection}`];
+  expect(sequence()).toEqual(stage === 'upload' ? posts : [...posts, `PATCH ${draft}`]);
+  expect(result.text).toContain({
+    upload: '1 of 2 new attachments were confirmed uploaded. The draft fields were left alone.',
+    patch: '2 of 2 new attachments were confirmed uploaded. The draft field update could not be confirmed.',
+    response: '2 of 2 new attachments were confirmed uploaded. The draft fields were updated.',
+  }[stage]);
+});
+
+it.each([
+  ['consent', 'The app needs consent for this.'],
+  ['a tenant rule', 'The tenant does not allow this.'],
+])('does not ask for a new sign-in when %s blocks the save after an upload', async (_cause, message) => {
+  const mcp = await connect();
+  respond = ({ method }) => method === 'PATCH'
+    ? HttpResponse.json({ error: { code: 'Forbidden', message } }, { status: 403 }) : undefined;
+  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: html, attachments: [inline()] });
+  expect(result.isError).toBe(true);
+  expect(result.json).toMatchObject({
+    error: expect.stringMatching(/^1 of 1 new attachments were confirmed uploaded\..*An administrator may need to grant the permission/s),
+    action_required: expect.stringMatching(/^Inspect the draft in Outlook before retrying\./),
+  });
+});
+
+it('asks for a new sign-in, with the upload progress, when the sign-in runs out after an upload', async () => {
+  const mcp = await connect();
+  vi.stubEnv('MICROSOFT_DISABLE_REFRESH', '1');
+  const tokenPath = join(cfg.configPath, 'credentials', `${cfg.sanitisedEmail}.token.json`);
+  respond = ({ method }) => {
+    if (method !== 'PATCH') return undefined;
+    const token = JSON.parse(readFileSync(tokenPath, 'utf8')) as Record<string, unknown>;
+    writeFileSync(tokenPath, JSON.stringify({ ...token, expires_at: 1 }));
+    return fail(401);
+  };
+  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: html, attachments: [inline()] });
+  expect(result.isError).toBe(true);
+  expect(sequence()).toEqual([draftCheck, `POST ${collection}`, `PATCH ${draft}`]);
+  expect(result.json).toMatchObject({
+    error: '1 of 1 new attachments were confirmed uploaded. The draft field update could not be confirmed. Microsoft needs a new sign-in.',
+    action_required: expect.stringMatching(/^Reconnect the Microsoft account first\. Inspect the draft in Outlook before retrying\./),
+  });
 });
 
 it('does not upload anything when a later local file fails validation', async () => {
@@ -503,7 +572,7 @@ it('does not upload anything when a later local file fails validation', async ()
   });
   expect(result.isError).toBe(true);
   expect(result.text).toContain('Attachment 2');
-  expect(sequence()).toEqual([`GET ${collection}`]);
+  expect(requests).toHaveLength(0);
 });
 
 it('follows a next link that names the mailbox by user ID', async () => {
@@ -518,31 +587,10 @@ it('follows a next link that names the mailbox by user ID', async () => {
   expect(sequence()).toEqual([`GET ${collection}`, `GET ${keyed}`]);
 });
 
-it('removes nothing when the previous body was plain text', async () => {
-  const mcp = await connect();
-  respond = ({ method, url }) => {
-    if (method !== 'GET') return undefined;
-    return url.pathname === draft ? currentBody(url, oldImage, 'text') : HttpResponse.json({ value: [retired] });
-  };
-  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: '<p>New body</p>' });
-  expect(result.isError, result.text).toBeFalsy();
-  expect(sequence()).toEqual([`GET ${collection}`, `GET ${draft}`, `PATCH ${draft}`]);
-});
-
-it('writes nothing when the previous body cannot be read', async () => {
-  const mcp = await connect();
-  respond = ({ url }) => url.pathname === draft ? fail(400) : HttpResponse.json({ value: [retired] });
-  const result = await mcp.callTool('update_draft', {
-    id: 'draft-1', body: html, attachments: [inline()],
-  });
-  expect(result.isError).toBe(true);
-  expect(sequence()).toEqual([`GET ${collection}`, `GET ${draft}`]);
-});
-
-it('rejects a next link to another host before writing', async () => {
+it('rejects a next link to another host', async () => {
   const mcp = await connect();
   respond = () => HttpResponse.json({ value: [], '@odata.nextLink': 'https://graph.example.com/v1.0/me/messages/draft-1/attachments' });
-  const result = await mcp.callTool('update_draft', { id: 'draft-1', body: 'New text' });
+  const result = await mcp.callTool('list_attachments', { id: 'draft-1' });
   expect(result.isError).toBe(true);
   expect(result.text).toContain('unexpected attachment page link');
   expect(sequence()).toEqual([`GET ${collection}`]);
@@ -561,8 +609,8 @@ it('keeps a metadata-only edit to one PATCH and supports the threaded draft flow
   expect(result.isError, result.text).toBeFalsy();
   expect((await mcp.callTool('send_draft', { id: 'draft-1' })).isError).toBeFalsy();
   expect(sequence()).toEqual([
-    `PATCH ${draft}`, 'POST /v1.0/me/messages/message-1/createReply', `GET ${collection}`,
-    `POST ${collection}`, `PATCH ${draft}`, `POST ${draft}/send`,
+    `PATCH ${draft}`, 'POST /v1.0/me/messages/message-1/createReply',
+    draftCheck, `POST ${collection}`, `PATCH ${draft}`, `POST ${draft}/send`,
   ]);
   assertInline(requests[3].body as Record<string, string>, requests[4].body!.body as { contentType: string; content: string });
 });

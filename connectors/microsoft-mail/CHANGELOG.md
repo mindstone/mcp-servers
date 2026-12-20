@@ -13,7 +13,6 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 ### Changed
 
 - `create_draft` and `update_draft` are marked as destructive so the host can apply its permissions for mailbox changes.
-- After saving a replacement body, `update_draft` removes inline images the old body displayed and the new body no longer references.
 - `list_attachments` follows Microsoft Graph pages to list all attachments.
 
 ## [0.4.5] - 2026-12-03

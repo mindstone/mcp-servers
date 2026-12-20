@@ -842,7 +842,7 @@ sign-in, Microsoft 365 tools become available.`,
     'update_draft',
     {
       description:
-        'Update an existing draft email. Ordinary attachments are added and existing ones are kept. When changing the body, keep the existing references for inline images you want to retain. The draft removes inline images the old body displayed and the new body no longer references; a file whose ID still appears anywhere in the new HTML is kept. Nothing is sent. For a threaded reply, use create_reply_draft first, then update_draft and send_draft when ready to send.' +
+        'Update an existing draft email. Ordinary attachments are added and existing ones are kept. When changing the body, keep the existing references for inline images you want to retain; Outlook can delete an inline image that the saved body no longer shows, or leave it attached. If it must not be sent, check with list_attachments; if it is still there, ask the user to remove it in Outlook before the draft is sent. Nothing is sent. For a threaded reply, use create_reply_draft first, then update_draft and send_draft when ready to send.' +
         ATTACHMENT_DESCRIPTION,
       inputSchema: z.object({
         id: z.string().optional().describe('Draft message ID (draftId from create_draft)'),

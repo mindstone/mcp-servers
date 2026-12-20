@@ -72,19 +72,6 @@ function imageReferences(html: string): { start: number; end: number; id: string
   return references;
 }
 
-export function unreferencedImageIds(oldBody: string, newBody: string, existingIds: ReadonlySet<string>): Set<string> {
-  // HTML and URLs can spell punctuation and line breaks many ways. Compare letters and digits
-  // only, so an unusual spelling keeps the file.
-  const letters = (text: string) => text.replace(/[^a-z\d]/gi, '').toLowerCase();
-  const plain = normalizeSource(newBody).replace(/&[a-z\d]+;|[^a-z\d%]/gi, '');
-  const decoded = plain.replace(/(?:%[\da-f]{2})+/gi, decodeCid);
-  const newBodies = [newBody, plain, decoded].map(letters);
-  // Search once per attachment, however often the old body repeats its picture.
-  const shown = new Set(imageReferences(oldBody).map(({ id }) => existingIds.has(id) ? id : decodeCid(id)));
-  return new Set([...existingIds].filter((id) =>
-    shown.has(id) && !newBodies.some((text) => text.includes(letters(id)))));
-}
-
 function imageType(bytes: Buffer): string | undefined {
   if (bytes.subarray(0, 8).equals(Buffer.from('89504e470d0a1a0a', 'hex'))) return 'image/png';
   if (bytes.subarray(0, 3).equals(Buffer.from('ffd8ff', 'hex'))) return 'image/jpeg';
@@ -156,12 +143,4 @@ export function prepareOutgoing(
     return attachment;
   });
   return { body: content, attachments };
-}
-
-function decodeCid(id: string): string {
-  try {
-    return decodeURIComponent(id);
-  } catch {
-    return id;
-  }
 }

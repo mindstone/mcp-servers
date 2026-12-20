@@ -9,7 +9,7 @@ import { wrapUntrusted, wrapUntrustedJsonValues } from './untrusted-content.js';
 import { graphIdSegment, graphQueryValue, odataStringLiteral } from './graph-request-target.js';
 import { withGraphRetry } from './client.js';
 import { abortableSignal, classifyGraphAuthFailure, extractCallerSignal, formatGenericGraphError, runWithSignal } from './utils.js';
-import { jsonBytes, prepareOutgoing, unreferencedImageIds, withAttachmentSizeError, type OutgoingAttachments } from './inline-images.js';
+import { jsonBytes, prepareOutgoing, withAttachmentSizeError, type OutgoingAttachments } from './inline-images.js';
 
 function messageSegment(id: string): string {
   return graphIdSegment(id, 'id', 'list_emails');
@@ -26,7 +26,6 @@ const GraphAttachmentSchema = z
     contentType: z.string().nullish(),
     size: z.number().nullish(),
     isInline: z.boolean().nullish(),
-    contentId: z.string().nullish(),
   })
   .passthrough();
 
@@ -41,7 +40,7 @@ async function attachmentMetadata(request: GraphRequest, endpoint: string) {
   const seen = new Set<string>();
   const graphUrl = new URL(`https://graph.microsoft.com/v1.0${endpoint}`);
   let pageUrl = new URL(graphUrl);
-  pageUrl.searchParams.set('$select', 'id,name,contentType,isInline,size,microsoft.graph.fileAttachment/contentId');
+  pageUrl.searchParams.set('$select', 'id,name,contentType,isInline,size');
   for (;;) {
     if (seen.has(pageUrl.href)) throw new Error('Microsoft Graph repeated an attachment page. Retry the attachment lookup.');
     seen.add(pageUrl.href);
@@ -69,10 +68,6 @@ const GraphMessageMutationSchema = z
     flag: z.object({ flagStatus: z.string().optional() }).passthrough().optional(),
   })
   .passthrough();
-
-const GraphMessageBodySchema = z.object({
-  body: z.object({ contentType: z.string(), content: z.string() }),
-});
 
 const GraphConversationIdSchema = z
   .object({ conversationId: z.string() })
@@ -941,11 +936,6 @@ export async function updateDraft(
     signal.throwIfAborted();
     return runWithSignal(withGraphRetry(fn, signal), signal);
   };
-  const filesWithContentId = args.body === undefined ? [] : (await attachmentMetadata(request, attachmentEndpoint))
-    .flatMap(({ id, isInline, contentId, '@odata.type': type }) =>
-      type === '#microsoft.graph.fileAttachment' && contentId ? [{ id, isInline, contentId }] : [],
-    );
-  const existingIds = new Set(filesWithContentId.map((file) => file.contentId));
   const toList = ensureArray(args.to);
   const ccList = ensureArray(args.cc);
 
@@ -967,22 +957,20 @@ export async function updateDraft(
 
   const outgoing = prepareOutgoing(args.body, args, jsonBytes(patch));
   if (patch.body) patch.body = { ...patch.body, content: outgoing.body };
-  const inlineFiles = filesWithContentId.filter((file) => file.isInline);
-  let superseded: string[] = [];
-  if (outgoing.body !== undefined && inlineFiles.length) {
-    const { body } = GraphMessageBodySchema.parse(await request((client, signal) =>
-      client.api(endpoint).select('body').options({ signal }).get(),
-    ));
-    if (body.contentType.toLowerCase() === 'html') {
-      const unreferenced = unreferencedImageIds(body.content, outgoing.body, existingIds);
-      superseded = inlineFiles
-        .filter((file) => unreferenced.has(file.contentId))
-        .map((file) => graphIdSegment(file.id, 'attachmentId', 'list_attachments'));
+
+  // Microsoft documents adding a file to any message, not only a draft, so check first.
+  if (outgoing.attachments.length) {
+    const response = await request((client, signal) => client.api(endpoint).select('isDraft').options({ signal }).get());
+    if (!z.object({ isDraft: z.boolean() }).parse(response).isDraft) {
+      return {
+        success: false as const,
+        error: 'This message is not a draft, so nothing was changed.',
+        action_required: 'Use the draftId from create_draft or create_reply_draft. If that draft was already sent, create a new one.',
+      };
     }
   }
 
   let uploaded = 0;
-  let removed = 0;
   let patched = false;
   let updated: z.infer<typeof GraphMessageMutationSchema> = { id: args.id };
   try {
@@ -996,29 +984,22 @@ export async function updateDraft(
         patched = true;
         updated = GraphMessageMutationSchema.parse(response);
       }
-      for (const id of superseded) {
-        try {
-          await request((client, signal) => client.api(`${attachmentEndpoint}/${id}`).options({ signal }).delete());
-        } catch (error) {
-          // Outlook may already have deleted an inline file that the saved body no longer names.
-          if ((error as { statusCode?: number })?.statusCode !== 404) throw error;
-        }
-        removed++;
-      }
     });
   } catch (error) {
-    if (!uploaded && !patched && classifyGraphAuthFailure(error)) throw error;
-    if (!outgoing.attachments.length && !superseded.length) throw error;
+    const signIn = classifyGraphAuthFailure(error);
+    if (!uploaded && !patched && signIn) throw error;
+    if (!outgoing.attachments.length) throw error;
     const bodyUpdate = patched ? 'The draft fields were updated.'
       : uploaded < outgoing.attachments.length ? 'The draft fields were left alone.'
       : 'The draft field update could not be confirmed.';
-    const cleanup = !patched || error instanceof z.ZodError
-      ? 'No old attachments were removed.'
-      : `${removed} of ${superseded.length} old inline images were confirmed removed.`;
+    // Signing in again does not lift a missing permission or a tenant block.
+    const reconnect = signIn !== null && signIn !== 'consent_required' && signIn !== 'tenant_blocked';
+    const detail = reconnect ? 'Microsoft needs a new sign-in.' : formatGenericGraphError(error);
     return {
       success: false as const,
-      error: `${uploaded} of ${outgoing.attachments.length} new attachments were confirmed uploaded. ${bodyUpdate} ${cleanup} ${formatGenericGraphError(error)}`,
-      action_required: 'Inspect the draft in Outlook before retrying. Keep any attachments already present and retry only the changes still needed.',
+      error: `${uploaded} of ${outgoing.attachments.length} new attachments were confirmed uploaded. ${bodyUpdate} ${detail}`,
+      action_required: (reconnect ? 'Reconnect the Microsoft account first. ' : '') +
+        'Inspect the draft in Outlook before retrying. Keep any attachments already present and retry only the changes still needed.',
     };
   }
 
@@ -1026,7 +1007,7 @@ export async function updateDraft(
     success: true as const,
     draftId: updated.id,
     subject: wrapUntrusted(updated.subject, 'microsoft-mail:update_draft:subject'),
-    message: removed === 0 ? 'Draft updated' : `Draft updated. Removed ${removed} inline ${removed === 1 ? 'image' : 'images'}.`,
+    message: 'Draft updated',
   };
 }
 
