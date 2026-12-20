@@ -392,7 +392,7 @@ const MAX_WRITTEN_CELLS_LISTED = 60;
 const MAX_WARNINGS_LISTED = 20;
 /**
  * Longest cell text or warning listed. With the caps above, a write result
- * stays far inside Rebel's tool-result limit, so its closing lines survive.
+ * stays far inside the host's tool-result limit, so its closing lines survive.
  */
 const MAX_LINE_CHARS = 200;
 
