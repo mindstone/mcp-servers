@@ -233,6 +233,10 @@ so the host's permission settings decide when to ask first.
 - `email_delete` — Delete emails (moves to Trash when one exists, otherwise expunges permanently; aborts with an error if the Trash move fails; destructive)
 - `email_set_flags` — Set or remove flags (read, starred) on messages (flag keywords are returned enveloped and must match a charset allowlist on input; destructive)
 
+### Place an image in an email or draft
+
+Give a PNG, JPEG, GIF, or WebP attachment a `content_id` such as `"chart"`. Put `<img src="cid:chart" alt="Quarterly sales">` where the image belongs in `html`. An update replaces the whole draft, so include any inline images you want to keep.
+
 ### Drafts
 - `email_save_draft` — Save a draft email (supports attachments; mutates the remote account — destructive)
 - `email_list_drafts` — List drafts in the Drafts mailbox (at most 50 per call; `hasMore: true` signals more drafts)

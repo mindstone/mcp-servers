@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Place inline images inside HTML email bodies when sending or saving drafts.
+
 ### Changed
 
 - Tools now register through McpServer with Zod input checks, preserving their published definitions, accepted arguments and existing error messages.

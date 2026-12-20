@@ -6,6 +6,7 @@ const attachmentFields = {
   mimeType: string.optional(),
   size: number.optional(),
   id: string.optional(),
+  content_id: string.optional(),
 };
 
 export const attachments = z.array(z.union([

@@ -17,7 +17,8 @@ import { ATTACHMENT_FOLDERS } from '../modules/attachments/types.js';
 import { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, realpathSync, statSync } from 'fs';
 import path from 'path';
 import { McpToolResponse } from './types.js';
-import { assertSendEmailArgs } from './gmail-input.js';
+import { assertSendEmailArgs, attachments as attachmentsInput } from './gmail-input.js';
+import { validateInput } from './input-schemas.js';
 import { unwrapUntrusted, wrapUntrustedJsonValues } from '../utils/untrusted-content.js';
 import { wrapUntrustedContent, wrapUntrustedJsonControls } from '../utils/untrusted-controls.js';
 import logger from '../utils/logger.js';
@@ -349,11 +350,17 @@ export function resolveAttachmentFromPath(
   }
 }
 
+type OutgoingAttachmentInput = Omit<OutgoingGmailAttachment, 'contentId'> & { content_id?: string };
+
 function processOutgoingAttachments(
-  attachments?: OutgoingGmailAttachment[], context?: FileReadContext, prefix: (string | number)[] = ['attachments'],
+  attachments?: OutgoingAttachmentInput[], context?: FileReadContext, prefix: (string | number)[] = ['attachments'],
   verifiedAttachments?: ReadonlyMap<number, VerifiedAttachment>,
 ): OutgoingGmailAttachment[] | undefined {
+  if (attachments !== undefined) {
+    validateInput(attachmentsInput, 'Provide attachments with a path or base64 content and name. Use a string for content_id.', attachments);
+  }
   return attachments?.map((attachment, index) => {
+    const inline = attachment.content_id === undefined ? {} : { contentId: attachment.content_id };
     if (attachment.path && !attachment.content) {
       const expected = verifiedAttachments?.get(index);
       let resolved;
@@ -369,6 +376,7 @@ function processOutgoingAttachments(
         mimeType: attachment.mimeType || resolved.mimeType,
         size: attachment.size || resolved.size,
         content: resolved.content,
+        ...inline,
       } as OutgoingGmailAttachment;
     }
     if (!attachment.content) {
@@ -390,6 +398,7 @@ function processOutgoingAttachments(
       mimeType: attachment.mimeType || 'application/octet-stream',
       size: attachment.size || contentBytes.length,
       content: attachment.content,
+      ...inline,
     } as OutgoingGmailAttachment;
   });
 }
@@ -576,7 +585,7 @@ interface ManageDraftParams {
     bcc?: string[];
     is_html?: boolean;
     isHtml?: boolean;
-    attachments?: OutgoingGmailAttachment[];
+    attachments?: OutgoingAttachmentInput[];
     reply_to_message_id?: string;
     replyToMessageId?: string;
     thread_id?: string;
@@ -942,7 +951,7 @@ export async function handleSendWorkspaceEmail(params: Record<string, unknown>, 
   assertSendEmailArgs(params);
   await initializeServices();
   const { to, subject, body, cc, bcc } = params;
-  const attachments = params.attachments as OutgoingGmailAttachment[] | undefined;
+  const attachments = params.attachments as OutgoingAttachmentInput[] | undefined;
   const rawParams = params as unknown as Record<string, unknown>;
   const isHtml = readAliasedBoolean(rawParams, 'is_html', 'isHtml');
   const replyToMessageId = readAliasedString(rawParams, 'reply_to_message_id', 'replyToMessageId');

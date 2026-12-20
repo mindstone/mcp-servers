@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { hasScope } from '@mindstone/mcp-server-microsoft-shared';
 import { callGraph, getTokenProvider } from './client.js';
 import { handleComposeEmail } from './compose.js';
+import { fileReadContext } from './file-read-context.js';
 import {
   authRequiredJson,
   errorResponse,
@@ -44,6 +45,16 @@ const RecipientList = z.array(EmailAddress).max(MAX_RECIPIENT_COUNT);
 const RecipientField = z.union([RecipientList, EmailAddress]);
 
 const ImportanceEnum = z.enum(['low', 'normal', 'high']);
+const Attachments = z.array(z.object({
+  path: z.string().min(1).describe('Path to a local file'),
+  filename: z.string().optional().describe('Display name for the file'),
+  content_id: z.string().optional().describe('Unique inline image reference, 1–64 letters, digits, dots, underscores or hyphens'),
+})).optional().describe('Local files under 3 MB each. Omit content_id for ordinary attachments.');
+const ATTACHMENT_DESCRIPTION =
+  ' To place an image in the HTML body, give its attachment content_id: "chart" and put <img src="cid:chart" alt="Chart"> where it should appear.';
+const ATTACHMENT_READ_INPUTS = {
+  'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: true }] },
+};
 
 // Automatic-replies management lives under MailboxSettings, a separate Graph
 // permission family from Mail.* that many tenants gate behind admin consent
@@ -99,6 +110,7 @@ const SendEmailSchema = z
     cc: RecipientField.optional().describe('CC recipient(s)'),
     bcc: RecipientField.optional().describe('BCC recipient(s)'),
     importance: ImportanceEnum.optional().describe('Email importance'),
+    attachments: Attachments,
   })
   .passthrough();
 
@@ -313,8 +325,10 @@ sign-in, Microsoft 365 tools become available.`,
     'send_email',
     {
       description:
-        'Send a new email now, from the user\'s mailbox to everyone in "to", "cc" and "bcc"; a copy is saved to Sent Items. This tool cannot recall it after sending. To save it without sending, use create_draft; to let the user review and edit it first, use compose_email. "to", "cc", and "bcc" accept a string or an array of strings. Prefer arrays for multiple recipients (e.g. ["alice@example.com"]).',
+        'Send a new email now, from the user\'s mailbox to everyone in "to", "cc" and "bcc"; a copy is saved to Sent Items. This tool cannot recall it after sending. To save it without sending, use create_draft; to let the user review and edit it first, use compose_email. "to", "cc", and "bcc" accept a string or an array of strings. Prefer arrays for multiple recipients (e.g. ["alice@example.com"]).' +
+        ATTACHMENT_DESCRIPTION,
       inputSchema: SendEmailSchema,
+      _meta: ATTACHMENT_READ_INPUTS,
       annotations: {
         readOnlyHint: false,
         destructiveHint: true,
@@ -347,6 +361,7 @@ sign-in, Microsoft 365 tools become available.`,
           next_step: 'send_email',
         });
       }
+      const fileReads = args.attachments?.length ? fileReadContext(server.server.getClientCapabilities(), extra) : undefined;
       const result = await callGraph(extra, (c, signal) =>
         sendEmail(
           c,
@@ -357,6 +372,8 @@ sign-in, Microsoft 365 tools become available.`,
             cc: args.cc as string | string[] | undefined,
             bcc: args.bcc as string | string[] | undefined,
             importance: args.importance as 'low' | 'normal' | 'high' | undefined,
+            attachments: args.attachments,
+            fileReads,
           },
           signal,
         ),
@@ -618,7 +635,7 @@ sign-in, Microsoft 365 tools become available.`,
     'create_reply_draft',
     {
       description:
-        'Create a draft reply to an existing email, threaded in the same conversation. Nothing is sent: the draft is saved in Drafts, where the user can review it in Outlook, and only send_draft sends it.',
+        'Create a draft reply to an existing email, threaded in the same conversation. Nothing is sent: the draft is saved in Drafts, where the user can review it in Outlook, and only send_draft sends it. To add files or place an image in the reply, use update_draft with the returned draft ID, then send_draft when ready to send.',
       inputSchema: z.object({
         id: z.string().optional().describe('Original email message ID to reply to'),
         body: z
@@ -661,17 +678,20 @@ sign-in, Microsoft 365 tools become available.`,
     'create_draft',
     {
       description:
-        'Create a new standalone draft email. Nothing is sent: it is saved in Drafts, and only send_draft sends it. For replying to an existing thread, use create_reply_draft instead.',
+        'Create a new standalone draft email. Nothing is sent: it is saved in Drafts, and only send_draft sends it. For a threaded reply, use create_reply_draft, then update_draft to add files and send_draft when ready to send.' +
+        ATTACHMENT_DESCRIPTION,
       inputSchema: z.object({
         to: RecipientField.optional().describe('Recipient email address(es)'),
         subject: z.string().optional().describe('Email subject'),
         body: z.string().optional().describe('Email body (HTML supported)'),
         cc: RecipientField.optional().describe('CC recipient(s)'),
         bcc: RecipientField.optional().describe('BCC recipient(s)'),
+        attachments: Attachments,
       }).shape,
+      _meta: ATTACHMENT_READ_INPUTS,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
+        destructiveHint: true,
         openWorldHint: true,
       },
     },
@@ -684,6 +704,7 @@ sign-in, Microsoft 365 tools become available.`,
           next_step: 'create_draft',
         });
       }
+      const fileReads = args.attachments?.length ? fileReadContext(server.server.getClientCapabilities(), extra) : undefined;
       const result = await callGraph(extra, (c, signal) =>
         createDraft(
           c,
@@ -693,6 +714,8 @@ sign-in, Microsoft 365 tools become available.`,
             body: args.body!,
             cc: args.cc,
             bcc: args.bcc,
+            attachments: args.attachments,
+            fileReads,
           },
           signal,
         ),
@@ -819,7 +842,8 @@ sign-in, Microsoft 365 tools become available.`,
     'update_draft',
     {
       description:
-        'Update an existing draft email. Only the provided fields are changed (subject, body, to, cc, importance). Nothing is sent; use send_draft to send it afterwards.',
+        'Update an existing draft email. Ordinary attachments are added and existing ones are kept. When changing the body, keep the existing references for inline images you want to retain. The draft removes inline images the old body displayed and the new body no longer references. Nothing is sent. For a threaded reply, use create_reply_draft first, then update_draft and send_draft when ready to send.' +
+        ATTACHMENT_DESCRIPTION,
       inputSchema: z.object({
         id: z.string().optional().describe('Draft message ID (draftId from create_draft)'),
         to: RecipientField.optional().describe('Replace the recipient list'),
@@ -827,11 +851,12 @@ sign-in, Microsoft 365 tools become available.`,
         subject: z.string().optional().describe('New email subject'),
         body: z.string().optional().describe('New email body (HTML supported)'),
         importance: ImportanceEnum.optional().describe('Email importance'),
+        attachments: Attachments,
       }).shape,
+      _meta: ATTACHMENT_READ_INPUTS,
       annotations: {
         readOnlyHint: false,
-        destructiveHint: false,
-        idempotentHint: true,
+        destructiveHint: true,
         openWorldHint: true,
       },
     },
@@ -849,30 +874,21 @@ sign-in, Microsoft 365 tools become available.`,
         args.cc === undefined &&
         args.subject === undefined &&
         args.body === undefined &&
-        args.importance === undefined
+        args.importance === undefined &&
+        !args.attachments?.length
       ) {
         return errorResponse({
           error:
-            'Nothing to update. Provide at least one of "to", "cc", "subject", "body", or "importance". Example: { "id": "AAMkAGI2...", "body": "Updated content" }',
+            'Nothing to update. Provide at least one of "to", "cc", "subject", "body", "importance", or a file in "attachments". Example: { "id": "AAMkAGI2...", "body": "Updated content" }',
           action_required: 'Provide at least one field to update.',
           next_step: 'update_draft',
         });
       }
-      const result = await callGraph(extra, (c, signal) =>
-        updateDraft(
-          c,
-          {
-            id: args.id!,
-            to: args.to,
-            cc: args.cc,
-            subject: args.subject,
-            body: args.body,
-            importance: args.importance,
-          },
-          signal,
-        ),
-      );
-      return successJson(result);
+      const fileReads = args.attachments?.length ? fileReadContext(server.server.getClientCapabilities(), extra) : undefined;
+      const result = await updateDraft({ ...args, id: args.id, fileReads }, extra);
+      return result.success
+        ? successJson(result)
+        : errorResponse({ error: result.error, action_required: result.action_required });
     }),
   );
 

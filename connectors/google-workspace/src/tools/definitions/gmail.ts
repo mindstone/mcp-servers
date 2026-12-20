@@ -1,5 +1,75 @@
 import { ToolMetadata } from "../../modules/tools/registry.js";
 
+const inlineImageExample = 'To place an image in the body, give its attachment content_id: "chart", set is_html: true, and put <img src="cid:chart"> where it belongs.';
+const inlineContentId = {
+  type: 'string',
+  description: 'Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters.'
+};
+
+const draftFields = {
+  to: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'List of recipient email addresses'
+  },
+  subject: {
+    type: 'string',
+    description: 'Email subject'
+  },
+  body: {
+    type: 'string',
+    description: 'Email body content. Plain text by default, with real line breaks. If you need HTML formatting (bold, lists, links), you MUST also set is_html: true or HTML tags will show as raw text in Gmail.'
+  },
+  is_html: {
+    type: 'boolean',
+    description: 'Set true ONLY if body contains HTML tags (<p>, <ul>, <b>, etc.). Default: false (plain text). WARNING: If body contains HTML tags but is_html is false, tags will show as raw text in Gmail. Most drafts should use plain text.'
+  },
+  cc: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'List of CC recipient email addresses'
+  },
+  bcc: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'List of BCC recipient email addresses'
+  },
+  reply_to_message_id: {
+    type: 'string',
+    description: 'Message ID to reply to (for creating reply drafts)'
+  },
+  thread_id: {
+    type: 'string',
+    description: 'Thread ID for the email (optional for replies)'
+  },
+  in_reply_to: {
+    type: 'string',
+    description: 'Message ID being replied to (for email threading)'
+  },
+  references: {
+    type: 'array',
+    items: { type: 'string' },
+    description: 'Reference message IDs for email threading'
+  },
+  attachments: {
+    type: 'array',
+    items: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'Unique attachment ID (auto-generated from filename if using path)' },
+        name: { type: 'string', description: 'Filename (auto-detected from path if not provided)' },
+        mimeType: { type: 'string', description: 'MIME type (auto-detected from path if not provided)' },
+        size: { type: 'number', description: 'Size in bytes (auto-detected from path if not provided)' },
+        content_id: inlineContentId,
+        content: { type: 'string', description: 'Base64-encoded file content (not needed if path is provided)' },
+        path: { type: 'string', description: 'Local file path — alternative to content. Server reads and encodes the file automatically. All other fields are auto-detected from the file.' }
+      },
+      required: []
+    },
+    description: 'Attachments. Provide either "path" (preferred for local files) or "content" (base64). When using path, name/mimeType/size are auto-detected.'
+  }
+};
+
 // Gmail Tools
 export const gmailTools: ToolMetadata[] = [
   // --- Attachment tools ---
@@ -428,7 +498,7 @@ TIP: If you are drafting an email for the user to review before sending, prefer 
 
 CRITICAL - PLAIN TEXT vs HTML:
 - Default is PLAIN TEXT (is_html: false). Use for most emails.
-- ONLY use is_html: true when you need formatting like bold, links, or lists.
+- ONLY use is_html: true when you need formatting or inline images.
 - If is_html: true, body MUST be valid HTML (wrap in tags, use <br> for line breaks).
 - If is_html: false (default), body is plain text (line breaks work naturally).
 
@@ -483,9 +553,11 @@ When the original email has attachments, you MUST download and re-attach them:
 2. Use download_workspace_attachment for each attachment (source: "email", message_id, filename)
 3. Include them in the "attachments" array using the local file path returned by the download
 Example: { "to": ["bob@example.com"], "subject": "Fwd: Report", "body": "...", "attachments": [{ "path": "/path/to/downloaded/report.pdf" }] }, with the body written like the forward above.
-Attachments are NOT automatically carried over — you must explicitly download and re-attach them.`,
+Attachments are NOT automatically carried over — you must explicitly download and re-attach them.
+
+${inlineImageExample}`,
     aliases: ['send_email', 'send_mail', 'create_email'],
-    annotations: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+    annotations: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -541,6 +613,7 @@ Attachments are NOT automatically carried over — you must explicitly download 
               size: { type: 'number', description: 'Size in bytes (auto-detected from path if not provided)' },
               content: { type: 'string', description: 'Base64-encoded file content (not needed if path is provided)' },
               path: { type: 'string', description: 'Local file path. The server reads and encodes the file.' },
+              content_id: inlineContentId,
               expected_sha256: {
                 type: 'string',
                 minLength: 64,
@@ -897,8 +970,8 @@ Attachments are NOT automatically carried over — you must explicitly download 
     name: 'create_workspace_draft',
     _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: false, when: [{ relativeTo: 'parent', selector: ['content'], test: 'falsy' }] }] } },
     category: 'Gmail/Drafts',
-    description: `Create a new Gmail draft. Use this when the user asks to save to drafts, save/create a Gmail draft, or save an already-drafted email without sending or opening another review UI. Supports plain text and HTML bodies, CC/BCC, reply threading, and attachments.`,
-    annotations: { readOnlyHint: false, destructiveHint: false },
+    description: `Create a new Gmail draft. Use this when the user asks to save to drafts, save/create a Gmail draft, or save an already-drafted email without sending or opening another review UI. Supports plain text and HTML bodies, CC/BCC, reply threading, and attachments. ${inlineImageExample}`,
+    annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -906,66 +979,7 @@ Attachments are NOT automatically carried over — you must explicitly download 
           type: 'string',
           description: 'Email address of the Gmail account'
         },
-        to: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of recipient email addresses'
-        },
-        subject: {
-          type: 'string',
-          description: 'Email subject'
-        },
-        body: {
-          type: 'string',
-          description: 'Email body content. Plain text by default, with real line breaks. If you need HTML formatting (bold, lists, links), you MUST also set is_html: true or HTML tags will show as raw text in Gmail.'
-        },
-        is_html: {
-          type: 'boolean',
-          description: 'Set true ONLY if body contains HTML tags (<p>, <ul>, <b>, etc.). Default: false (plain text). WARNING: If body contains HTML tags but is_html is false, tags will show as raw text in Gmail. Most drafts should use plain text.'
-        },
-        cc: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of CC recipient email addresses'
-        },
-        bcc: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of BCC recipient email addresses'
-        },
-        reply_to_message_id: {
-          type: 'string',
-          description: 'Message ID to reply to (for creating reply drafts)'
-        },
-        thread_id: {
-          type: 'string',
-          description: 'Thread ID for the email (optional for replies)'
-        },
-        in_reply_to: {
-          type: 'string',
-          description: 'Message ID being replied to (for email threading)'
-        },
-        references: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Reference message IDs for email threading'
-        },
-        attachments: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string', description: 'Unique attachment ID (auto-generated from filename if using path)' },
-              name: { type: 'string', description: 'Filename (auto-detected from path if not provided)' },
-              mimeType: { type: 'string', description: 'MIME type (auto-detected from path if not provided)' },
-              size: { type: 'number', description: 'Size in bytes (auto-detected from path if not provided)' },
-              content: { type: 'string', description: 'Base64-encoded file content (not needed if path is provided)' },
-              path: { type: 'string', description: 'Local file path — alternative to content. Server reads and encodes the file automatically. All other fields are auto-detected from the file.' }
-            },
-            required: []
-          },
-          description: 'Attachments. Provide either "path" (preferred for local files) or "content" (base64). When using path, name/mimeType/size are auto-detected.'
-        }
+        ...draftFields
       },
       required: ['to', 'subject', 'body']
     }
@@ -974,8 +988,8 @@ Attachments are NOT automatically carried over — you must explicitly download 
     name: 'update_workspace_draft',
     _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: false, when: [{ relativeTo: 'parent', selector: ['content'], test: 'falsy' }] }] } },
     category: 'Gmail/Drafts',
-    description: `Update an existing Gmail draft. Replaces the draft content with the provided fields. Supports attachments and reply threading.`,
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    description: `Update an existing Gmail draft. Replaces the whole draft message. Resupply any inline images you want to keep. Supports attachments and reply threading. ${inlineImageExample}`,
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true },
     inputSchema: {
       type: 'object',
       properties: {
@@ -987,66 +1001,7 @@ Attachments are NOT automatically carried over — you must explicitly download 
           type: 'string',
           description: 'ID of the draft to update'
         },
-        to: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of recipient email addresses'
-        },
-        subject: {
-          type: 'string',
-          description: 'Email subject'
-        },
-        body: {
-          type: 'string',
-          description: 'Email body content. Plain text by default, with real line breaks. If you need HTML formatting (bold, lists, links), you MUST also set is_html: true or HTML tags will show as raw text in Gmail.'
-        },
-        is_html: {
-          type: 'boolean',
-          description: 'Set true ONLY if body contains HTML tags (<p>, <ul>, <b>, etc.). Default: false (plain text). WARNING: If body contains HTML tags but is_html is false, tags will show as raw text in Gmail. Most drafts should use plain text.'
-        },
-        cc: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of CC recipient email addresses'
-        },
-        bcc: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'List of BCC recipient email addresses'
-        },
-        reply_to_message_id: {
-          type: 'string',
-          description: 'Message ID to reply to (for creating reply drafts)'
-        },
-        thread_id: {
-          type: 'string',
-          description: 'Thread ID for the email (optional for replies)'
-        },
-        in_reply_to: {
-          type: 'string',
-          description: 'Message ID being replied to (for email threading)'
-        },
-        references: {
-          type: 'array',
-          items: { type: 'string' },
-          description: 'Reference message IDs for email threading'
-        },
-        attachments: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              id: { type: 'string', description: 'Unique attachment ID (auto-generated from filename if using path)' },
-              name: { type: 'string', description: 'Filename (auto-detected from path if not provided)' },
-              mimeType: { type: 'string', description: 'MIME type (auto-detected from path if not provided)' },
-              size: { type: 'number', description: 'Size in bytes (auto-detected from path if not provided)' },
-              content: { type: 'string', description: 'Base64-encoded file content (not needed if path is provided)' },
-              path: { type: 'string', description: 'Local file path — alternative to content. Server reads and encodes the file automatically. All other fields are auto-detected from the file.' }
-            },
-            required: []
-          },
-          description: 'Attachments. Provide either "path" (preferred for local files) or "content" (base64). When using path, name/mimeType/size are auto-detected.'
-        }
+        ...draftFields
       },
       required: ['draft_id', 'to', 'subject', 'body']
     }
@@ -1095,18 +1050,21 @@ Attachments are NOT automatically carried over — you must explicitly download 
     name: 'manage_workspace_draft',
     _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['data', 'attachments', '*', 'path'], base: 'connectorCwd', expandTilde: false, when: [{ relativeTo: 'parent', selector: ['content'], test: 'falsy' }, { relativeTo: 'root', selector: ['action'], test: 'equals', value: 'create' }] }, { selector: ['data', 'attachments', '*', 'path'], base: 'connectorCwd', expandTilde: false, when: [{ relativeTo: 'parent', selector: ['content'], test: 'falsy' }, { relativeTo: 'root', selector: ['action'], test: 'equals', value: 'update' }] }] } },
     category: 'Gmail/Drafts',
-    description: `Legacy consolidated draft tool. Prefer the individual draft tools for new calls.`,
+    description: `Legacy consolidated draft tool. Prefer the individual draft tools for new calls. Pass draft fields in data for create and update. Update replaces the whole message, so resupply any inline images you want to keep. ${inlineImageExample}`,
     aliases: ['manage_draft'],
     annotations: { readOnlyHint: false, destructiveHint: true },
     inputSchema: {
       type: 'object',
       properties: {
         email: { type: 'string', description: 'Email address of the Gmail account' },
-        action: { type: 'string', enum: ['create', 'list', 'get', 'update', 'delete', 'send'], description: 'Draft action to perform' },
-        draft_id: { type: 'string', description: 'Draft ID for get/update/delete/send' },
-        to: { type: 'array', items: { type: 'string' }, description: 'Recipients for create/update' },
-        subject: { type: 'string', description: 'Email subject for create/update' },
-        body: { type: 'string', description: 'Email body for create/update' }
+        action: { type: 'string', enum: ['create', 'read', 'update', 'delete', 'send'], description: 'Use read to list drafts or get one by draft_id.' },
+        draft_id: { type: 'string', description: 'Required for update, delete and send. Optional for read.' },
+        data: {
+          type: 'object',
+          description: 'Draft fields, required for create and update.',
+          properties: draftFields,
+          required: ['to', 'subject', 'body']
+        }
       },
       required: ['action']
     }

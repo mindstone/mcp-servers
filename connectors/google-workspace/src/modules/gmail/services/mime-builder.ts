@@ -1,4 +1,5 @@
 import { randomUUID } from 'node:crypto';
+import { inlineImageType, rewriteInlineImages } from './inline-images.js';
 
 function sanitizeHeaderValue(value: string): string {
   return value.replace(/[\r\n]/g, '');
@@ -36,11 +37,27 @@ export interface MimeMessageParams {
   isHtml?: boolean;
   inReplyTo?: string;
   references?: string[];
-  attachments?: Array<{
-    filename: string;
-    mimeType: string;
-    content: string; // base64-encoded
-  }>;
+  attachments?: MimeAttachment[];
+}
+
+export interface MimeAttachment {
+  filename: string;
+  mimeType: string;
+  content: string; // base64-encoded
+  contentId?: string; // caller's short reference
+}
+
+function attachmentPart(boundary: string, attachment: MimeAttachment, escapeBackslashes: boolean, cid?: string): string {
+  const filename = sanitizeFilename(escapeBackslashes ? attachment.filename.replace(/\\/g, '\\\\') : attachment.filename);
+  return [
+    `--${boundary}\r\n`,
+    `Content-Type: ${sanitizeHeaderValue(attachment.mimeType)}\r\n`,
+    'Content-Transfer-Encoding: base64\r\n',
+    cid ? `Content-ID: <${cid}>\r\n` : '',
+    `Content-Disposition: ${cid ? 'inline' : 'attachment'}; filename="${filename}"\r\n\r\n`,
+    wrapBase64(attachment.content),
+    '\r\n',
+  ].join('');
 }
 
 /**
@@ -67,13 +84,21 @@ export function buildMimeMessage(params: MimeMessageParams): string {
 
   const boundary = `boundary_${randomUUID()}`;
   const bodyContentType = isHtml ? 'text/html' : 'text/plain';
+  const inline = attachments.filter(a => a.contentId !== undefined);
+  const ordinary = attachments.filter(a => a.contentId === undefined);
+  const rewritten = rewriteInlineImages(body, isHtml, inline.map(a => a.contentId!));
+  const nestedRelated = inline.length > 0 && ordinary.length > 0;
+  const bodyBoundary = nestedRelated ? `boundary_${randomUUID()}` : boundary;
+  const relatedContentType = `Content-Type: multipart/related; type="text/html"; boundary="${bodyBoundary}"\r\n`;
 
   const sanitizedTo = to.map(sanitizeHeaderValue).join(', ');
   const sanitizedSubject = sanitizeHeaderValue(subject);
 
   const headerParts = [
     'MIME-Version: 1.0\r\n',
-    `Content-Type: multipart/mixed; boundary="${boundary}"\r\n`,
+    inline.length > 0 && !nestedRelated
+      ? relatedContentType
+      : `Content-Type: multipart/mixed; boundary="${boundary}"\r\n`,
     `To: ${sanitizedTo}\r\n`,
   ];
 
@@ -94,29 +119,34 @@ export function buildMimeMessage(params: MimeMessageParams): string {
   }
 
   // Base64-encode the body so non-ASCII (UTF-8) content is safely transported
-  const encodedBody = Buffer.from(body, 'utf-8').toString('base64');
+  const encodedBody = Buffer.from(rewritten.body, 'utf-8').toString('base64');
 
   const messageParts = [
     ...headerParts,
     '\r\n',
-    `--${boundary}\r\n`,
+    ...(nestedRelated ? [`--${boundary}\r\n`, relatedContentType, '\r\n'] : []),
+    `--${bodyBoundary}\r\n`,
     `Content-Type: ${bodyContentType}; charset="UTF-8"\r\n`,
     'Content-Transfer-Encoding: base64\r\n\r\n',
     wrapBase64(encodedBody),
     '\r\n',
   ];
 
-  for (const attachment of attachments) {
-    const safeFilename = sanitizeFilename(attachment.filename);
-    const safeMimeType = sanitizeHeaderValue(attachment.mimeType);
-    messageParts.push(
-      `--${boundary}\r\n`,
-      `Content-Type: ${safeMimeType}\r\n`,
-      'Content-Transfer-Encoding: base64\r\n',
-      `Content-Disposition: attachment; filename="${safeFilename}"\r\n\r\n`,
-      wrapBase64(attachment.content),
-      '\r\n',
-    );
+  for (const attachment of inline) {
+    const reference = attachment.contentId!;
+    const input = attachment.content.replace(/\s/g, '');
+    const bytes = Buffer.from(input, 'base64');
+    const content = bytes.toString('base64');
+    if (input !== content && input !== content.replace(/=+$/, '')) {
+      throw new Error(`Supply valid base64 in content for content_id "${reference}", or provide the image path.`);
+    }
+    const mimeType = inlineImageType(bytes, reference);
+    messageParts.push(attachmentPart(bodyBoundary, { ...attachment, mimeType, content }, true, rewritten.contentIds.get(reference)!));
+  }
+  if (nestedRelated) messageParts.push(`--${bodyBoundary}--\r\n`);
+
+  for (const attachment of ordinary) {
+    messageParts.push(attachmentPart(boundary, attachment, nestedRelated));
   }
 
   messageParts.push(`--${boundary}--`);

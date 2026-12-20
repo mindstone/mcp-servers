@@ -129,7 +129,7 @@ This server runs alongside a host application that owns the Microsoft 365 OAuth 
 | `MS_MCP_PACKAGE_ID` | Logical package ID surfaced in error responses. | `Microsoft365Mail` |
 | `MICROSOFT_REQUEST_TIMEOUT_MS` | Override the upstream Microsoft Graph request timeout (max `300000` ms). | `60000` |
 | `MICROSOFT_DISABLE_REFRESH` | Set to `1` to disable token refresh on this surface. Tools fail closed with the structured `auth_required` response so the host can drive reauth. Cloud surfaces set this to `1`. | unset |
-| `MCP_WORKSPACE_PATH` | Workspace root where `download_attachment` saves files. | OS temp directory |
+| `MCP_WORKSPACE_PATH` | Workspace root for downloads and standalone attachment reads. | OS temp directory |
 
 ## Host configuration examples
 
@@ -176,7 +176,7 @@ Until the host has written `${MS_CONFIG_DIR}/credentials/<account>.token.json` a
 | `authenticate_microsoft_account` | Emit the structured `auth_required` handoff so the host runs the Microsoft 365 OAuth flow. |
 | `list_emails` | List emails in a folder, ordered by most recent (see ordering note below). |
 | `get_email` | Read a single email by message ID. |
-| `list_attachments` | List attachment metadata (ID, name, type, size) for a message. |
+| `list_attachments` | List attachment metadata (ID, name, type, size) for a message across all pages. |
 | `download_attachment` | Save a file attachment into the workspace (or OS temp directory). |
 | `send_email` | Send a new email message (supports CC and BCC). |
 | `compose_email` | Open an editable draft in an interactive compose view; nothing is sent until the user clicks Send, and Save draft stores it in Drafts instead. |
@@ -190,11 +190,19 @@ Until the host has written `${MS_CONFIG_DIR}/credentials/<account>.token.json` a
 | `create_reply_draft` | Save a draft reply to an existing email. |
 | `create_draft` | Save a new standalone draft email (supports CC and BCC). |
 | `send_draft` | Send an existing draft. |
-| `update_draft` | Update a draft's subject, body, recipients, or importance. |
+| `update_draft` | Update a draft's subject, body, recipients, or importance, and add files. |
 | `mark_email_read` | Mark an email as read or unread. |
 | `set_email_flag` | Flag an email for follow-up, complete it, or clear the flag. |
 | `get_automatic_replies` | Read the out-of-office configuration (requires `MailboxSettings.Read`). |
 | `set_automatic_replies` | Turn out-of-office replies on/off or schedule them (requires `MailboxSettings.ReadWrite`). |
+
+### Files and inline images
+
+Pass `attachments: [{ "path": "/workspace/chart.png", "content_id": "chart" }]` to `send_email`, `create_draft`, or `update_draft` with an HTML body such as `<p>Results</p><img src="cid:chart" alt="Quarterly sales"><p>Next steps</p>`. Use PNG, JPEG, GIF, or WebP for inline images. Leave out `content_id` for ordinary attachments. Each file must be under 3 MB, and the encoded request must fit within 4 MiB.
+
+An attachment-only draft update adds ordinary files. You can add more files to a saved draft with further `update_draft` calls. When replacing the body, keep the existing references for images you want to retain. After saving the new body, the connector removes inline images that the old body displayed and the new body no longer references. To add an inline image to a threaded reply, use `create_reply_draft`, then `update_draft` with its draft ID and the HTML body. Use `send_draft` when the reply is ready to send.
+
+With host-authorized file reads, the host approves each path. Standalone reads are limited to `MCP_WORKSPACE_PATH`, or the OS temp directory if unset.
 
 ### Compose send status
 

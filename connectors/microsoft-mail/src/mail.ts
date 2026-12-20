@@ -7,6 +7,9 @@ import { z } from 'zod';
 import type { Client, EmailMessage, MailFolder } from '@mindstone/mcp-server-microsoft-shared';
 import { wrapUntrusted, wrapUntrustedJsonValues } from './untrusted-content.js';
 import { graphIdSegment, graphQueryValue, odataStringLiteral } from './graph-request-target.js';
+import { withGraphRetry } from './client.js';
+import { abortableSignal, classifyGraphAuthFailure, extractCallerSignal, formatGenericGraphError, runWithSignal } from './utils.js';
+import { jsonBytes, prepareOutgoing, unreferencedImageIds, withAttachmentSizeError, type OutgoingAttachments } from './inline-images.js';
 
 function messageSegment(id: string): string {
   return graphIdSegment(id, 'id', 'list_emails');
@@ -19,17 +22,42 @@ const GraphAttachmentSchema = z
   .object({
     '@odata.type': z.string().optional(),
     id: z.string(),
-    name: z.string().optional(),
-    contentType: z.string().optional(),
-    size: z.number().optional(),
-    isInline: z.boolean().optional(),
-    contentBytes: z.string().optional(),
+    name: z.string().nullish(),
+    contentType: z.string().nullish(),
+    size: z.number().nullish(),
+    isInline: z.boolean().nullish(),
+    contentId: z.string().nullish(),
   })
   .passthrough();
 
 const GraphAttachmentListSchema = z
-  .object({ value: z.array(GraphAttachmentSchema).default([]) })
+  .object({ value: z.array(GraphAttachmentSchema), '@odata.nextLink': z.string().optional() })
   .passthrough();
+
+type GraphRequest = <T>(fn: (client: Client, signal: AbortSignal) => Promise<T>) => Promise<T>;
+
+async function attachmentMetadata(request: GraphRequest, endpoint: string) {
+  const attachments: z.infer<typeof GraphAttachmentSchema>[] = [];
+  const seen = new Set<string>();
+  const graphUrl = new URL(`https://graph.microsoft.com/v1.0${endpoint}`);
+  let pageUrl = new URL(graphUrl);
+  pageUrl.searchParams.set('$select', 'id,name,contentType,isInline,size,microsoft.graph.fileAttachment/contentId');
+  for (;;) {
+    if (seen.has(pageUrl.href)) throw new Error('Microsoft Graph repeated an attachment page. Retry the attachment lookup.');
+    seen.add(pageUrl.href);
+    const page = GraphAttachmentListSchema.parse(await request((client, signal) =>
+      client.api(pageUrl.href).options({ signal }).get(),
+    ));
+    attachments.push(...page.value);
+    const next = page['@odata.nextLink'];
+    if (!next) return attachments;
+    // Graph may write the same collection as /users('…')/messages('…'), so only the origin is fixed.
+    pageUrl = new URL(next, graphUrl);
+    if (pageUrl.origin !== graphUrl.origin || pageUrl.username || pageUrl.password) {
+      throw new Error('Microsoft Graph returned an unexpected attachment page link. Retry the attachment lookup.');
+    }
+  }
+}
 
 const GraphMessageMutationSchema = z
   .object({
@@ -41,6 +69,10 @@ const GraphMessageMutationSchema = z
     flag: z.object({ flagStatus: z.string().optional() }).passthrough().optional(),
   })
   .passthrough();
+
+const GraphMessageBodySchema = z.object({
+  body: z.object({ contentType: z.string(), content: z.string() }),
+});
 
 const GraphConversationIdSchema = z
   .object({ conversationId: z.string() })
@@ -205,7 +237,7 @@ export async function getEmail(
   };
 }
 
-export interface SendEmailArgs {
+export interface SendEmailArgs extends OutgoingAttachments {
   to: string | string[];
   subject: string;
   body: string;
@@ -241,7 +273,11 @@ export async function sendEmail(
     importance: args.importance ?? 'normal',
   };
 
-  await client.api('/me/sendMail').options({ signal }).post({ message });
+  const outgoing = prepareOutgoing(args.body, args, jsonBytes({ message: { ...message, attachments: [] } }));
+  message.body.content = outgoing.body!;
+  await withAttachmentSizeError(() => client.api('/me/sendMail').options({ signal }).post({
+    message: outgoing.attachments.length ? { ...message, attachments: outgoing.attachments } : message,
+  }));
 
   return {
     success: true,
@@ -451,7 +487,7 @@ export async function createReplyDraft(
   };
 }
 
-export interface CreateDraftArgs {
+export interface CreateDraftArgs extends OutgoingAttachments {
   to?: string | string[];
   subject: string;
   body: string;
@@ -485,7 +521,11 @@ export async function createDraft(
     })),
   };
 
-  const response = await client.api('/me/messages').options({ signal }).post(draft);
+  const outgoing = prepareOutgoing(args.body, args, jsonBytes({ ...draft, attachments: [] }));
+  draft.body.content = outgoing.body!;
+  const response = await withAttachmentSizeError(() => client.api('/me/messages').options({ signal }).post(
+    outgoing.attachments.length ? { ...draft, attachments: outgoing.attachments } : draft,
+  ));
   const created = GraphMessageMutationSchema.parse(response);
 
   return {
@@ -504,18 +544,16 @@ export async function listAttachments(
   args: ListAttachmentsArgs,
   signal: AbortSignal,
 ): Promise<unknown> {
-  const response = await client
-    .api(`/me/messages/${messageSegment(args.id)}/attachments`)
-    .options({ signal })
-    .get();
-  const parsed = GraphAttachmentListSchema.parse(response);
-
-  const attachments = parsed.value.map((attachment) => ({
+  const metadata = await attachmentMetadata(
+    (fn) => fn(client, signal),
+    `/me/messages/${messageSegment(args.id)}/attachments`,
+  );
+  const attachments = metadata.map((attachment) => ({
     id: attachment.id,
     name: wrapUntrusted(attachment.name, 'microsoft-mail:list_attachments:name'),
     contentType: wrapUntrusted(attachment.contentType, 'microsoft-mail:list_attachments:contentType'),
-    size: attachment.size,
-    isInline: attachment.isInline,
+    size: attachment.size ?? undefined,
+    isInline: attachment.isInline ?? undefined,
     type: wrapUntrusted(
       attachment['@odata.type']?.replace('#microsoft.graph.', ''),
       'microsoft-mail:list_attachments:type',
@@ -883,7 +921,7 @@ export async function sendDraft(
   };
 }
 
-export interface UpdateDraftArgs {
+export interface UpdateDraftArgs extends OutgoingAttachments {
   id: string;
   to?: string | string[];
   cc?: string | string[];
@@ -893,10 +931,21 @@ export interface UpdateDraftArgs {
 }
 
 export async function updateDraft(
-  client: Client,
   args: UpdateDraftArgs,
-  signal: AbortSignal,
-): Promise<unknown> {
+  extra: unknown,
+) {
+  const endpoint = `/me/messages/${messageSegment(args.id)}`;
+  const attachmentEndpoint = `${endpoint}/attachments`;
+  const signal = abortableSignal(extractCallerSignal(extra));
+  const request: GraphRequest = (fn) => {
+    signal.throwIfAborted();
+    return runWithSignal(withGraphRetry(fn, signal), signal);
+  };
+  const filesWithContentId = args.body === undefined ? [] : (await attachmentMetadata(request, attachmentEndpoint))
+    .flatMap(({ id, isInline, contentId, '@odata.type': type }) =>
+      type === '#microsoft.graph.fileAttachment' && contentId ? [{ id, isInline, contentId }] : [],
+    );
+  const existingIds = new Set(filesWithContentId.map((file) => file.contentId));
   const toList = ensureArray(args.to);
   const ccList = ensureArray(args.cc);
 
@@ -916,17 +965,63 @@ export async function updateDraft(
   }
   if (args.importance !== undefined) patch.importance = args.importance;
 
-  const response = await client
-    .api(`/me/messages/${messageSegment(args.id)}`)
-    .options({ signal })
-    .patch(patch);
-  const updated = GraphMessageMutationSchema.parse(response);
+  const outgoing = prepareOutgoing(args.body, args, jsonBytes(patch), existingIds);
+  if (patch.body) patch.body = { ...patch.body, content: outgoing.body };
+  const inlineFiles = filesWithContentId.filter((file) => file.isInline);
+  let superseded: string[] = [];
+  if (outgoing.body !== undefined && inlineFiles.length) {
+    const { body } = GraphMessageBodySchema.parse(await request((client, signal) =>
+      client.api(endpoint).select('body').options({ signal }).get(),
+    ));
+    if (body.contentType.toLowerCase() === 'html') {
+      const unreferenced = unreferencedImageIds(body.content, outgoing.body, existingIds);
+      superseded = inlineFiles
+        .filter((file) => unreferenced.has(file.contentId))
+        .map((file) => graphIdSegment(file.id, 'attachmentId', 'list_attachments'));
+    }
+  }
+
+  let uploaded = 0;
+  let removed = 0;
+  let patched = false;
+  let updated: z.infer<typeof GraphMessageMutationSchema> = { id: args.id };
+  try {
+    await withAttachmentSizeError(async () => {
+      for (const file of outgoing.attachments) {
+        await request((client, signal) => client.api(attachmentEndpoint).options({ signal }).post(file));
+        uploaded++;
+      }
+      if (Object.keys(patch).length) {
+        const response = await request((client, signal) => client.api(endpoint).options({ signal }).patch(patch));
+        patched = true;
+        updated = GraphMessageMutationSchema.parse(response);
+      }
+      for (const id of superseded) {
+        await request((client, signal) => client.api(`${attachmentEndpoint}/${id}`).options({ signal }).delete());
+        removed++;
+      }
+    });
+  } catch (error) {
+    if (!uploaded && !patched && classifyGraphAuthFailure(error)) throw error;
+    if (!outgoing.attachments.length && !superseded.length) throw error;
+    const bodyUpdate = patched ? 'The draft fields were updated.'
+      : uploaded < outgoing.attachments.length ? 'The draft fields were left alone.'
+      : 'The draft field update could not be confirmed.';
+    const cleanup = !patched || error instanceof z.ZodError
+      ? 'No old attachments were removed.'
+      : `${removed} of ${superseded.length} old inline images were confirmed removed.`;
+    return {
+      success: false as const,
+      error: `${uploaded} of ${outgoing.attachments.length} new attachments were confirmed uploaded. ${bodyUpdate} ${cleanup} ${formatGenericGraphError(error)}`,
+      action_required: 'Inspect the draft in Outlook before retrying. Keep any attachments already present and retry only the changes still needed.',
+    };
+  }
 
   return {
-    success: true,
+    success: true as const,
     draftId: updated.id,
     subject: wrapUntrusted(updated.subject, 'microsoft-mail:update_draft:subject'),
-    message: 'Draft updated',
+    message: removed === 0 ? 'Draft updated' : `Draft updated. Removed ${removed} inline ${removed === 1 ? 'image' : 'images'}.`,
   };
 }
 

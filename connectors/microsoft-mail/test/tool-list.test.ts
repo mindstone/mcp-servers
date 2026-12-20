@@ -50,12 +50,11 @@ const EXPECTED_ANNOTATIONS: Record<string, Record<string, boolean>> = {
     openWorldHint: true,
   },
   create_reply_draft: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
-  create_draft: { readOnlyHint: false, destructiveHint: false, openWorldHint: true },
+  create_draft: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   send_draft: { readOnlyHint: false, destructiveHint: true, openWorldHint: true },
   update_draft: {
     readOnlyHint: false,
-    destructiveHint: false,
-    idempotentHint: true,
+    destructiveHint: true,
     openWorldHint: true,
   },
   mark_email_read: {
@@ -85,11 +84,12 @@ const DESTRUCTIVE_TOOLS = [
   'reply_to_email',
   'forward_email',
   'send_draft',
+  'create_draft',
+  'update_draft',
   'delete_email',
   'set_automatic_replies',
 ];
 
-// Sending reaches other people and cannot be undone, so these are destructive.
 const DESTRUCTIVE_TOOL_NAMES = [...DESTRUCTIVE_TOOLS].sort();
 
 describe('microsoft-mail tools/list', () => {
@@ -131,7 +131,7 @@ describe('microsoft-mail tools/list', () => {
     }
   });
 
-  it('marks exactly the sends, delete and automatic replies as destructive', async () => {
+  it('marks the expected mailbox mutations as destructive', async () => {
     const response = await client.client.listTools();
     const destructive = response.tools
       .filter((tool) => tool.annotations?.destructiveHint === true)

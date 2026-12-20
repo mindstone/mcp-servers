@@ -516,17 +516,7 @@ export class EmailService {
 
   async sendEmail({ email, to, subject, body, cc = [], bcc = [], isHtml = false, attachments = [], threadId, inReplyTo, references }: SendEmailParams): Promise<SendEmailResponse> {
     try {
-      const processedAttachments = attachments?.map(attachment => {
-        this.attachmentService.validateAttachment(attachment);
-        const prepared = this.attachmentService.prepareAttachment(attachment);
-        return {
-          id: attachment.id,
-          name: prepared.filename,
-          mimeType: prepared.mimeType,
-          size: attachment.size,
-          content: prepared.content
-        } as OutgoingGmailAttachment;
-      }) || [];
+      const processedAttachments = attachments.map(attachment => this.attachmentService.prepareAttachment(attachment));
 
       const encodedMessage = buildMimeMessage({
         to,
@@ -537,11 +527,7 @@ export class EmailService {
         isHtml,
         inReplyTo,
         references,
-        attachments: processedAttachments.map(a => ({
-          filename: a.name,
-          mimeType: a.mimeType,
-          content: a.content,
-        })),
+        attachments: processedAttachments,
       });
 
       const client = this.ensureClient();
@@ -560,7 +546,13 @@ export class EmailService {
       };
 
       if (processedAttachments.length > 0) {
-        response.attachments = processedAttachments;
+        response.attachments = processedAttachments.map((prepared, index): OutgoingGmailAttachment => ({
+          id: attachments[index].id,
+          name: prepared.filename,
+          mimeType: prepared.mimeType,
+          size: attachments[index].size,
+          content: prepared.content,
+        }));
       }
 
       return response;

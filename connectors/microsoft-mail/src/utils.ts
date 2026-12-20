@@ -174,6 +174,11 @@ function detectTokenProviderAuthReason(err: unknown): AuthRequiredReason | null 
   return null;
 }
 
+export function classifyGraphAuthFailure(err: unknown): AuthRequiredReason | 'refresh_disabled' | null {
+  if (isRefreshDisabledError(err)) return 'refresh_disabled';
+  return detectAuthRequiredReason(err) ?? detectTokenProviderAuthReason(err);
+}
+
 /**
  * Graph rejects a $filter it cannot service efficiently (including $filter
  * combined with $orderby) with HTTP 400 InefficientFilter. Retry and re-auth
@@ -225,7 +230,10 @@ function extractUpstreamErrorMessage(err: Error): string {
  * their attacker-controlled fields) pass through untouched so their
  * envelopes stay singular.
  */
-function formatGenericGraphError(err: unknown): string {
+export function formatGenericGraphError(err: unknown): string {
+  if (err instanceof ZodError) {
+    return 'Microsoft Graph returned a response that failed schema validation, so it was not processed.';
+  }
   if (err instanceof Error) {
     const graphErr = err as Error & { statusCode?: number; code?: string; body?: string };
     if (graphErr.statusCode === 403) {
@@ -267,13 +275,13 @@ export function buildErrorResponse(err: unknown): CallToolResult {
       next_step: err.nextStep,
     });
   }
-  if (isRefreshDisabledError(err)) {
+  const reason = classifyGraphAuthFailure(err);
+  if (reason === 'refresh_disabled') {
     return {
       content: [{ type: 'text', text: authRequiredJson() }],
       isError: true,
     };
   }
-  const reason = detectAuthRequiredReason(err) ?? detectTokenProviderAuthReason(err);
   if (reason) {
     return {
       content: [
@@ -309,8 +317,7 @@ export function buildErrorResponse(err: unknown): CallToolResult {
       paths: err.issues.map((issue) => issue.path.join('.')),
     });
     return errorResponse({
-      error:
-        'Microsoft Graph returned a response that failed schema validation, so it was not processed.',
+      error: formatGenericGraphError(err),
       action_required:
         'Retry the call. If it keeps failing, the upstream response shape has changed and the connector needs an update.',
       next_step: 'Retry the same tool call',

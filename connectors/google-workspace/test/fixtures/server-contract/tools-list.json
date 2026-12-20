@@ -507,7 +507,7 @@
     },
     {
       "name": "send_workspace_email",
-      "description": "Send an email from a Gmail account: a new email, or a reply in an existing thread (pass reply_to_message_id).\n\nTIP: If you are drafting an email for the user to review before sending, prefer compose_workspace_email — it opens an inline editable form so the user can edit and send themselves.\n\nCRITICAL - PLAIN TEXT vs HTML:\n- Default is PLAIN TEXT (is_html: false). Use for most emails.\n- ONLY use is_html: true when you need formatting like bold, links, or lists.\n- If is_html: true, body MUST be valid HTML (wrap in tags, use <br> for line breaks).\n- If is_html: false (default), body is plain text (line breaks work naturally).\n\nPLAIN TEXT (default - use this most of the time):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Quick question\", \"body\": \"...\" }\nwhere body is the text itself, with real line breaks:\nHi Alice,\n\nCan we meet tomorrow at 3pm?\n\nThanks,\nBob\n\nHTML (only when formatting is needed):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Meeting Summary\", \"body\": \"<p>Hi Alice,</p><p>Key points from our meeting:</p><ul><li>Budget approved</li><li>Launch date: March 1st</li></ul><p>Thanks,<br>Bob</p>\", \"is_html\": true }\n\nCOMMON MISTAKES TO AVOID:\n- Don't include HTML tags without setting is_html: true (they'll show as raw text)\n- Don't set is_html: true for plain messages (unnecessary complexity)\n- Don't forget <br> or <p> tags for line breaks in HTML mode\n\nREPLY TO EXISTING EMAIL:\n{ \"to\": [\"original-sender@example.com\"], \"subject\": \"Re: Meeting Tomorrow\", \"body\": \"...\", \"reply_to_message_id\": \"18c5a2b3d4e5f6g7\" }\nwhere body is:\nSounds good!\n\nOn Mon, Jan 6, 2026 at 10:00 AM, Alice <alice@example.com> wrote:\n> Hey, are we still on for tomorrow's meeting?\n> Let me know if the time works.\n\nIMPORTANT: For replies, use reply_to_message_id with the Gmail message ID. This auto-sets threading headers.\nThe threading headers do not add earlier messages to the body, so quote the message you are answering below your reply: many recipients read outside a threaded view. Use get_workspace_email_thread to fetch it, then quote it conventionally (plain text: \"> \" prefix with an \"On DATE, SENDER wrote:\" line; HTML: <blockquote> tags). Quoting is good practice, never a reason to hold back an approved reply: if you can't quote, send the reply anyway, and pass on any threading warning the tool returns.\n\nFORWARD AN EMAIL:\n{ \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Meeting Tomorrow\", \"body\": \"...\" }\nwhere body is:\nFYI see below.\n\n---------- Forwarded message ----------\nFrom: Alice <alice@example.com>\nDate: Mon, Jan 6, 2026\nSubject: Meeting Tomorrow\nTo: You <you@example.com>\n\nHey, are we still on for tomorrow's meeting?\n\nFor forwards, include the full original message with a forwarded message header block.\n\nIMPORTANT - FORWARDING WITH ATTACHMENTS:\nWhen the original email has attachments, you MUST download and re-attach them:\n1. Use get_workspace_email_thread to see which attachments exist (filenames listed per message)\n2. Use download_workspace_attachment for each attachment (source: \"email\", message_id, filename)\n3. Include them in the \"attachments\" array using the local file path returned by the download\nExample: { \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Report\", \"body\": \"...\", \"attachments\": [{ \"path\": \"/path/to/downloaded/report.pdf\" }] }, with the body written like the forward above.\nAttachments are NOT automatically carried over — you must explicitly download and re-attach them.",
+      "description": "Send an email from a Gmail account: a new email, or a reply in an existing thread (pass reply_to_message_id).\n\nTIP: If you are drafting an email for the user to review before sending, prefer compose_workspace_email — it opens an inline editable form so the user can edit and send themselves.\n\nCRITICAL - PLAIN TEXT vs HTML:\n- Default is PLAIN TEXT (is_html: false). Use for most emails.\n- ONLY use is_html: true when you need formatting or inline images.\n- If is_html: true, body MUST be valid HTML (wrap in tags, use <br> for line breaks).\n- If is_html: false (default), body is plain text (line breaks work naturally).\n\nPLAIN TEXT (default - use this most of the time):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Quick question\", \"body\": \"...\" }\nwhere body is the text itself, with real line breaks:\nHi Alice,\n\nCan we meet tomorrow at 3pm?\n\nThanks,\nBob\n\nHTML (only when formatting is needed):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Meeting Summary\", \"body\": \"<p>Hi Alice,</p><p>Key points from our meeting:</p><ul><li>Budget approved</li><li>Launch date: March 1st</li></ul><p>Thanks,<br>Bob</p>\", \"is_html\": true }\n\nCOMMON MISTAKES TO AVOID:\n- Don't include HTML tags without setting is_html: true (they'll show as raw text)\n- Don't set is_html: true for plain messages (unnecessary complexity)\n- Don't forget <br> or <p> tags for line breaks in HTML mode\n\nREPLY TO EXISTING EMAIL:\n{ \"to\": [\"original-sender@example.com\"], \"subject\": \"Re: Meeting Tomorrow\", \"body\": \"...\", \"reply_to_message_id\": \"18c5a2b3d4e5f6g7\" }\nwhere body is:\nSounds good!\n\nOn Mon, Jan 6, 2026 at 10:00 AM, Alice <alice@example.com> wrote:\n> Hey, are we still on for tomorrow's meeting?\n> Let me know if the time works.\n\nIMPORTANT: For replies, use reply_to_message_id with the Gmail message ID. This auto-sets threading headers.\nThe threading headers do not add earlier messages to the body, so quote the message you are answering below your reply: many recipients read outside a threaded view. Use get_workspace_email_thread to fetch it, then quote it conventionally (plain text: \"> \" prefix with an \"On DATE, SENDER wrote:\" line; HTML: <blockquote> tags). Quoting is good practice, never a reason to hold back an approved reply: if you can't quote, send the reply anyway, and pass on any threading warning the tool returns.\n\nFORWARD AN EMAIL:\n{ \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Meeting Tomorrow\", \"body\": \"...\" }\nwhere body is:\nFYI see below.\n\n---------- Forwarded message ----------\nFrom: Alice <alice@example.com>\nDate: Mon, Jan 6, 2026\nSubject: Meeting Tomorrow\nTo: You <you@example.com>\n\nHey, are we still on for tomorrow's meeting?\n\nFor forwards, include the full original message with a forwarded message header block.\n\nIMPORTANT - FORWARDING WITH ATTACHMENTS:\nWhen the original email has attachments, you MUST download and re-attach them:\n1. Use get_workspace_email_thread to see which attachments exist (filenames listed per message)\n2. Use download_workspace_attachment for each attachment (source: \"email\", message_id, filename)\n3. Include them in the \"attachments\" array using the local file path returned by the download\nExample: { \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Report\", \"body\": \"...\", \"attachments\": [{ \"path\": \"/path/to/downloaded/report.pdf\" }] }, with the body written like the forward above.\nAttachments are NOT automatically carried over — you must explicitly download and re-attach them.\n\nTo place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -586,6 +586,10 @@
                 "path": {
                   "type": "string",
                   "description": "Local file path. The server reads and encodes the file."
+                },
+                "content_id": {
+                  "type": "string",
+                  "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
                 },
                 "expected_sha256": {
                   "type": "string",
@@ -933,7 +937,7 @@
     },
     {
       "name": "create_workspace_draft",
-      "description": "Create a new Gmail draft. Use this when the user asks to save to drafts, save/create a Gmail draft, or save an already-drafted email without sending or opening another review UI. Supports plain text and HTML bodies, CC/BCC, reply threading, and attachments.",
+      "description": "Create a new Gmail draft. Use this when the user asks to save to drafts, save/create a Gmail draft, or save an already-drafted email without sending or opening another review UI. Supports plain text and HTML bodies, CC/BCC, reply threading, and attachments. To place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1014,6 +1018,10 @@
                   "type": "number",
                   "description": "Size in bytes (auto-detected from path if not provided)"
                 },
+                "content_id": {
+                  "type": "string",
+                  "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
+                },
                 "content": {
                   "type": "string",
                   "description": "Base64-encoded file content (not needed if path is provided)"
@@ -1067,7 +1075,7 @@
     },
     {
       "name": "update_workspace_draft",
-      "description": "Update an existing Gmail draft. Replaces the draft content with the provided fields. Supports attachments and reply threading.",
+      "description": "Update an existing Gmail draft. Replaces the whole draft message. Resupply any inline images you want to keep. Supports attachments and reply threading. To place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1151,6 +1159,10 @@
                 "size": {
                   "type": "number",
                   "description": "Size in bytes (auto-detected from path if not provided)"
+                },
+                "content_id": {
+                  "type": "string",
+                  "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
                 },
                 "content": {
                   "type": "string",
@@ -1257,7 +1269,7 @@
     },
     {
       "name": "manage_workspace_draft",
-      "description": "Legacy consolidated draft tool. Prefer the individual draft tools for new calls.",
+      "description": "Legacy consolidated draft tool. Prefer the individual draft tools for new calls. Pass draft fields in data for create and update. Update replaces the whole message, so resupply any inline images you want to keep. To place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1269,32 +1281,117 @@
             "type": "string",
             "enum": [
               "create",
-              "list",
-              "get",
+              "read",
               "update",
               "delete",
               "send"
             ],
-            "description": "Draft action to perform"
+            "description": "Use read to list drafts or get one by draft_id."
           },
           "draft_id": {
             "type": "string",
-            "description": "Draft ID for get/update/delete/send"
+            "description": "Required for update, delete and send. Optional for read."
           },
-          "to": {
-            "type": "array",
-            "items": {
-              "type": "string"
+          "data": {
+            "type": "object",
+            "description": "Draft fields, required for create and update.",
+            "properties": {
+              "to": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "List of recipient email addresses"
+              },
+              "subject": {
+                "type": "string",
+                "description": "Email subject"
+              },
+              "body": {
+                "type": "string",
+                "description": "Email body content. Plain text by default, with real line breaks. If you need HTML formatting (bold, lists, links), you MUST also set is_html: true or HTML tags will show as raw text in Gmail."
+              },
+              "is_html": {
+                "type": "boolean",
+                "description": "Set true ONLY if body contains HTML tags (<p>, <ul>, <b>, etc.). Default: false (plain text). WARNING: If body contains HTML tags but is_html is false, tags will show as raw text in Gmail. Most drafts should use plain text."
+              },
+              "cc": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "List of CC recipient email addresses"
+              },
+              "bcc": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "List of BCC recipient email addresses"
+              },
+              "reply_to_message_id": {
+                "type": "string",
+                "description": "Message ID to reply to (for creating reply drafts)"
+              },
+              "thread_id": {
+                "type": "string",
+                "description": "Thread ID for the email (optional for replies)"
+              },
+              "in_reply_to": {
+                "type": "string",
+                "description": "Message ID being replied to (for email threading)"
+              },
+              "references": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                },
+                "description": "Reference message IDs for email threading"
+              },
+              "attachments": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "id": {
+                      "type": "string",
+                      "description": "Unique attachment ID (auto-generated from filename if using path)"
+                    },
+                    "name": {
+                      "type": "string",
+                      "description": "Filename (auto-detected from path if not provided)"
+                    },
+                    "mimeType": {
+                      "type": "string",
+                      "description": "MIME type (auto-detected from path if not provided)"
+                    },
+                    "size": {
+                      "type": "number",
+                      "description": "Size in bytes (auto-detected from path if not provided)"
+                    },
+                    "content_id": {
+                      "type": "string",
+                      "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
+                    },
+                    "content": {
+                      "type": "string",
+                      "description": "Base64-encoded file content (not needed if path is provided)"
+                    },
+                    "path": {
+                      "type": "string",
+                      "description": "Local file path — alternative to content. Server reads and encodes the file automatically. All other fields are auto-detected from the file."
+                    }
+                  },
+                  "required": []
+                },
+                "description": "Attachments. Provide either \"path\" (preferred for local files) or \"content\" (base64). When using path, name/mimeType/size are auto-detected."
+              }
             },
-            "description": "Recipients for create/update"
-          },
-          "subject": {
-            "type": "string",
-            "description": "Email subject for create/update"
-          },
-          "body": {
-            "type": "string",
-            "description": "Email body for create/update"
+            "required": [
+              "to",
+              "subject",
+              "body"
+            ]
           }
         },
         "required": [
@@ -6374,7 +6471,7 @@
         },
         {
           "name": "send_workspace_email",
-          "description": "Send an email from a Gmail account: a new email, or a reply in an existing thread (pass reply_to_message_id).\n\nTIP: If you are drafting an email for the user to review before sending, prefer compose_workspace_email — it opens an inline editable form so the user can edit and send themselves.\n\nCRITICAL - PLAIN TEXT vs HTML:\n- Default is PLAIN TEXT (is_html: false). Use for most emails.\n- ONLY use is_html: true when you need formatting like bold, links, or lists.\n- If is_html: true, body MUST be valid HTML (wrap in tags, use <br> for line breaks).\n- If is_html: false (default), body is plain text (line breaks work naturally).\n\nPLAIN TEXT (default - use this most of the time):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Quick question\", \"body\": \"...\" }\nwhere body is the text itself, with real line breaks:\nHi Alice,\n\nCan we meet tomorrow at 3pm?\n\nThanks,\nBob\n\nHTML (only when formatting is needed):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Meeting Summary\", \"body\": \"<p>Hi Alice,</p><p>Key points from our meeting:</p><ul><li>Budget approved</li><li>Launch date: March 1st</li></ul><p>Thanks,<br>Bob</p>\", \"is_html\": true }\n\nCOMMON MISTAKES TO AVOID:\n- Don't include HTML tags without setting is_html: true (they'll show as raw text)\n- Don't set is_html: true for plain messages (unnecessary complexity)\n- Don't forget <br> or <p> tags for line breaks in HTML mode\n\nREPLY TO EXISTING EMAIL:\n{ \"to\": [\"original-sender@example.com\"], \"subject\": \"Re: Meeting Tomorrow\", \"body\": \"...\", \"reply_to_message_id\": \"18c5a2b3d4e5f6g7\" }\nwhere body is:\nSounds good!\n\nOn Mon, Jan 6, 2026 at 10:00 AM, Alice <alice@example.com> wrote:\n> Hey, are we still on for tomorrow's meeting?\n> Let me know if the time works.\n\nIMPORTANT: For replies, use reply_to_message_id with the Gmail message ID. This auto-sets threading headers.\nThe threading headers do not add earlier messages to the body, so quote the message you are answering below your reply: many recipients read outside a threaded view. Use get_workspace_email_thread to fetch it, then quote it conventionally (plain text: \"> \" prefix with an \"On DATE, SENDER wrote:\" line; HTML: <blockquote> tags). Quoting is good practice, never a reason to hold back an approved reply: if you can't quote, send the reply anyway, and pass on any threading warning the tool returns.\n\nFORWARD AN EMAIL:\n{ \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Meeting Tomorrow\", \"body\": \"...\" }\nwhere body is:\nFYI see below.\n\n---------- Forwarded message ----------\nFrom: Alice <alice@example.com>\nDate: Mon, Jan 6, 2026\nSubject: Meeting Tomorrow\nTo: You <you@example.com>\n\nHey, are we still on for tomorrow's meeting?\n\nFor forwards, include the full original message with a forwarded message header block.\n\nIMPORTANT - FORWARDING WITH ATTACHMENTS:\nWhen the original email has attachments, you MUST download and re-attach them:\n1. Use get_workspace_email_thread to see which attachments exist (filenames listed per message)\n2. Use download_workspace_attachment for each attachment (source: \"email\", message_id, filename)\n3. Include them in the \"attachments\" array using the local file path returned by the download\nExample: { \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Report\", \"body\": \"...\", \"attachments\": [{ \"path\": \"/path/to/downloaded/report.pdf\" }] }, with the body written like the forward above.\nAttachments are NOT automatically carried over — you must explicitly download and re-attach them.",
+          "description": "Send an email from a Gmail account: a new email, or a reply in an existing thread (pass reply_to_message_id).\n\nTIP: If you are drafting an email for the user to review before sending, prefer compose_workspace_email — it opens an inline editable form so the user can edit and send themselves.\n\nCRITICAL - PLAIN TEXT vs HTML:\n- Default is PLAIN TEXT (is_html: false). Use for most emails.\n- ONLY use is_html: true when you need formatting or inline images.\n- If is_html: true, body MUST be valid HTML (wrap in tags, use <br> for line breaks).\n- If is_html: false (default), body is plain text (line breaks work naturally).\n\nPLAIN TEXT (default - use this most of the time):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Quick question\", \"body\": \"...\" }\nwhere body is the text itself, with real line breaks:\nHi Alice,\n\nCan we meet tomorrow at 3pm?\n\nThanks,\nBob\n\nHTML (only when formatting is needed):\n{ \"to\": [\"alice@example.com\"], \"subject\": \"Meeting Summary\", \"body\": \"<p>Hi Alice,</p><p>Key points from our meeting:</p><ul><li>Budget approved</li><li>Launch date: March 1st</li></ul><p>Thanks,<br>Bob</p>\", \"is_html\": true }\n\nCOMMON MISTAKES TO AVOID:\n- Don't include HTML tags without setting is_html: true (they'll show as raw text)\n- Don't set is_html: true for plain messages (unnecessary complexity)\n- Don't forget <br> or <p> tags for line breaks in HTML mode\n\nREPLY TO EXISTING EMAIL:\n{ \"to\": [\"original-sender@example.com\"], \"subject\": \"Re: Meeting Tomorrow\", \"body\": \"...\", \"reply_to_message_id\": \"18c5a2b3d4e5f6g7\" }\nwhere body is:\nSounds good!\n\nOn Mon, Jan 6, 2026 at 10:00 AM, Alice <alice@example.com> wrote:\n> Hey, are we still on for tomorrow's meeting?\n> Let me know if the time works.\n\nIMPORTANT: For replies, use reply_to_message_id with the Gmail message ID. This auto-sets threading headers.\nThe threading headers do not add earlier messages to the body, so quote the message you are answering below your reply: many recipients read outside a threaded view. Use get_workspace_email_thread to fetch it, then quote it conventionally (plain text: \"> \" prefix with an \"On DATE, SENDER wrote:\" line; HTML: <blockquote> tags). Quoting is good practice, never a reason to hold back an approved reply: if you can't quote, send the reply anyway, and pass on any threading warning the tool returns.\n\nFORWARD AN EMAIL:\n{ \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Meeting Tomorrow\", \"body\": \"...\" }\nwhere body is:\nFYI see below.\n\n---------- Forwarded message ----------\nFrom: Alice <alice@example.com>\nDate: Mon, Jan 6, 2026\nSubject: Meeting Tomorrow\nTo: You <you@example.com>\n\nHey, are we still on for tomorrow's meeting?\n\nFor forwards, include the full original message with a forwarded message header block.\n\nIMPORTANT - FORWARDING WITH ATTACHMENTS:\nWhen the original email has attachments, you MUST download and re-attach them:\n1. Use get_workspace_email_thread to see which attachments exist (filenames listed per message)\n2. Use download_workspace_attachment for each attachment (source: \"email\", message_id, filename)\n3. Include them in the \"attachments\" array using the local file path returned by the download\nExample: { \"to\": [\"bob@example.com\"], \"subject\": \"Fwd: Report\", \"body\": \"...\", \"attachments\": [{ \"path\": \"/path/to/downloaded/report.pdf\" }] }, with the body written like the forward above.\nAttachments are NOT automatically carried over — you must explicitly download and re-attach them.\n\nTo place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -6453,6 +6550,10 @@
                     "path": {
                       "type": "string",
                       "description": "Local file path. The server reads and encodes the file."
+                    },
+                    "content_id": {
+                      "type": "string",
+                      "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
                     },
                     "expected_sha256": {
                       "type": "string",
@@ -6804,7 +6905,7 @@
         },
         {
           "name": "create_workspace_draft",
-          "description": "Create a new Gmail draft. Use this when the user asks to save to drafts, save/create a Gmail draft, or save an already-drafted email without sending or opening another review UI. Supports plain text and HTML bodies, CC/BCC, reply threading, and attachments.",
+          "description": "Create a new Gmail draft. Use this when the user asks to save to drafts, save/create a Gmail draft, or save an already-drafted email without sending or opening another review UI. Supports plain text and HTML bodies, CC/BCC, reply threading, and attachments. To place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -6885,6 +6986,10 @@
                       "type": "number",
                       "description": "Size in bytes (auto-detected from path if not provided)"
                     },
+                    "content_id": {
+                      "type": "string",
+                      "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
+                    },
                     "content": {
                       "type": "string",
                       "description": "Base64-encoded file content (not needed if path is provided)"
@@ -6938,7 +7043,7 @@
         },
         {
           "name": "update_workspace_draft",
-          "description": "Update an existing Gmail draft. Replaces the draft content with the provided fields. Supports attachments and reply threading.",
+          "description": "Update an existing Gmail draft. Replaces the whole draft message. Resupply any inline images you want to keep. Supports attachments and reply threading. To place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -7022,6 +7127,10 @@
                     "size": {
                       "type": "number",
                       "description": "Size in bytes (auto-detected from path if not provided)"
+                    },
+                    "content_id": {
+                      "type": "string",
+                      "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
                     },
                     "content": {
                       "type": "string",
@@ -7128,7 +7237,7 @@
         },
         {
           "name": "manage_workspace_draft",
-          "description": "Legacy consolidated draft tool. Prefer the individual draft tools for new calls.",
+          "description": "Legacy consolidated draft tool. Prefer the individual draft tools for new calls. Pass draft fields in data for create and update. Update replaces the whole message, so resupply any inline images you want to keep. To place an image in the body, give its attachment content_id: \"chart\", set is_html: true, and put <img src=\"cid:chart\"> where it belongs.",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -7140,32 +7249,117 @@
                 "type": "string",
                 "enum": [
                   "create",
-                  "list",
-                  "get",
+                  "read",
                   "update",
                   "delete",
                   "send"
                 ],
-                "description": "Draft action to perform"
+                "description": "Use read to list drafts or get one by draft_id."
               },
               "draft_id": {
                 "type": "string",
-                "description": "Draft ID for get/update/delete/send"
+                "description": "Required for update, delete and send. Optional for read."
               },
-              "to": {
-                "type": "array",
-                "items": {
-                  "type": "string"
+              "data": {
+                "type": "object",
+                "description": "Draft fields, required for create and update.",
+                "properties": {
+                  "to": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "List of recipient email addresses"
+                  },
+                  "subject": {
+                    "type": "string",
+                    "description": "Email subject"
+                  },
+                  "body": {
+                    "type": "string",
+                    "description": "Email body content. Plain text by default, with real line breaks. If you need HTML formatting (bold, lists, links), you MUST also set is_html: true or HTML tags will show as raw text in Gmail."
+                  },
+                  "is_html": {
+                    "type": "boolean",
+                    "description": "Set true ONLY if body contains HTML tags (<p>, <ul>, <b>, etc.). Default: false (plain text). WARNING: If body contains HTML tags but is_html is false, tags will show as raw text in Gmail. Most drafts should use plain text."
+                  },
+                  "cc": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "List of CC recipient email addresses"
+                  },
+                  "bcc": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "List of BCC recipient email addresses"
+                  },
+                  "reply_to_message_id": {
+                    "type": "string",
+                    "description": "Message ID to reply to (for creating reply drafts)"
+                  },
+                  "thread_id": {
+                    "type": "string",
+                    "description": "Thread ID for the email (optional for replies)"
+                  },
+                  "in_reply_to": {
+                    "type": "string",
+                    "description": "Message ID being replied to (for email threading)"
+                  },
+                  "references": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    },
+                    "description": "Reference message IDs for email threading"
+                  },
+                  "attachments": {
+                    "type": "array",
+                    "items": {
+                      "type": "object",
+                      "properties": {
+                        "id": {
+                          "type": "string",
+                          "description": "Unique attachment ID (auto-generated from filename if using path)"
+                        },
+                        "name": {
+                          "type": "string",
+                          "description": "Filename (auto-detected from path if not provided)"
+                        },
+                        "mimeType": {
+                          "type": "string",
+                          "description": "MIME type (auto-detected from path if not provided)"
+                        },
+                        "size": {
+                          "type": "number",
+                          "description": "Size in bytes (auto-detected from path if not provided)"
+                        },
+                        "content_id": {
+                          "type": "string",
+                          "description": "Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters."
+                        },
+                        "content": {
+                          "type": "string",
+                          "description": "Base64-encoded file content (not needed if path is provided)"
+                        },
+                        "path": {
+                          "type": "string",
+                          "description": "Local file path — alternative to content. Server reads and encodes the file automatically. All other fields are auto-detected from the file."
+                        }
+                      },
+                      "required": []
+                    },
+                    "description": "Attachments. Provide either \"path\" (preferred for local files) or \"content\" (base64). When using path, name/mimeType/size are auto-detected."
+                  }
                 },
-                "description": "Recipients for create/update"
-              },
-              "subject": {
-                "type": "string",
-                "description": "Email subject for create/update"
-              },
-              "body": {
-                "type": "string",
-                "description": "Email body for create/update"
+                "required": [
+                  "to",
+                  "subject",
+                  "body"
+                ]
               }
             },
             "required": [

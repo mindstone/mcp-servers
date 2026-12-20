@@ -132,7 +132,8 @@ export function registerDraftTools(server: McpServer): void {
         'Replace a draft\'s content: appends the updated message to the Drafts mailbox first, ' +
         'then removes the old draft only after the new one is saved. Provide the full new ' +
         'content — fields not supplied are dropped from the replacement. This mutates the ' +
-        'remote account.',
+        'remote account. Resupply any inline images you want to keep. Give an image attachment ' +
+        'content_id: "chart" and put <img src="cid:chart"> in html.',
       _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: true }] } },
       inputSchema: z.object({
         uid: z.number().int().positive().describe('UID of the draft to replace (from email_list_drafts)'),

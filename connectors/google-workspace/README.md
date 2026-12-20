@@ -102,7 +102,7 @@ node dist/index.js
 
 **Values you pass back stay exact.** Results mark text that comes from outside (email bodies, file names, event titles) as untrusted content, by wrapping it in an `<untrusted-content>` tag. Values meant to be passed back into another call are returned exactly as Google sent them: page tokens (which fetch the next page of results) and the IDs of messages, threads, files, events, calendars, Chat spaces and Meet records. You can pass them straight into the next call.
 
-Gmail label names, colors and filter criteria are wrapped too. You can copy these values into the corresponding label or filter edits, and label names into the include or exclude lists in email search. Gmail label and filter IDs and their structured controls remain directly usable. Sheets write results wrap warning details, the range Google reports clearing, and the written cells as Google stored them (up to 60). When Google does not send back every written cell, the result says so outside the wrapped text and asks for the missing cells to be read back in narrow ranges.
+Gmail label names, colors and filter criteria are wrapped too. You can copy these values into the corresponding label or filter edits, and label names into the include or exclude lists in email search. Gmail label and filter IDs and their structured controls remain directly usable. Sheets write results wrap warning details, the range Google reports clearing, and the written cells as Google stored them (up to 60). When the preview leaves out written cells, the result asks for the missing cells to be read back in narrow ranges.
 
 This server is designed to run alongside a host application that performs the Google OAuth flow on its own. The host writes credentials to disk; this server reads them.
 
@@ -259,6 +259,10 @@ requested one before confirming delivery.
 
 Omitting `expected_thread_id` keeps ordinary send behavior, including the
 `reply_threading_degraded` warning when a reply goes out as a new email.
+
+### Place an image in a Gmail message or draft
+
+Set `is_html: true`, add `content_id: "chart"` to a PNG, JPEG, GIF, or WebP attachment, and put `<img src="cid:chart" alt="Quarterly sales">` where the image belongs in `body`. With `manage_workspace_draft`, put these fields inside `data`. An update replaces the whole draft, so include any inline images you want to keep.
 
 ### Verify an outgoing attachment
 

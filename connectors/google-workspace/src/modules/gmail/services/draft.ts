@@ -63,10 +63,7 @@ export class DraftService {
     try {
       const client = this.ensureClient();
 
-      const processedAttachments = data.attachments?.map(attachment => {
-        this.attachmentService.validateAttachment(attachment);
-        return this.attachmentService.prepareAttachment(attachment);
-      }) || [];
+      const processedAttachments = data.attachments?.map(attachment => this.attachmentService.prepareAttachment(attachment));
 
       const encodedMessage = buildMimeMessage({
         to: data.to,
@@ -77,11 +74,7 @@ export class DraftService {
         isHtml: data.isHtml,
         inReplyTo: data.inReplyTo,
         references: data.references,
-        attachments: processedAttachments.map(a => ({
-          filename: a.filename,
-          mimeType: a.mimeType,
-          content: a.content,
-        })),
+        attachments: processedAttachments,
       });
 
       const { data: draft } = await client.users.drafts.create({
@@ -229,10 +222,7 @@ export class DraftService {
       }
 
       // Validate and prepare attachments
-      const processedAttachments = data.attachments?.map(attachment => {
-        this.attachmentService.validateAttachment(attachment);
-        return this.attachmentService.prepareAttachment(attachment);
-      }) || [];
+      const processedAttachments = data.attachments?.map(attachment => this.attachmentService.prepareAttachment(attachment));
 
       const encodedMessage = buildMimeMessage({
         to: data.to,
@@ -243,11 +233,7 @@ export class DraftService {
         isHtml: data.isHtml,
         inReplyTo: data.inReplyTo,
         references: data.references,
-        attachments: processedAttachments.map(a => ({
-          filename: a.filename,
-          mimeType: a.mimeType,
-          content: a.content,
-        })),
+        attachments: processedAttachments,
       });
 
       const { data: draft } = await client.users.drafts.update({

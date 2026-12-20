@@ -8,6 +8,7 @@ import {
   GmailError 
 } from '../types.js';
 import { AttachmentIndexService } from '../../attachments/index-service.js';
+import type { MimeAttachment } from './mime-builder.js';
 
 type MessagePart = gmail_v1.Schema$MessagePart;
 
@@ -203,17 +204,14 @@ export class GmailAttachmentService {
   /**
    * Prepare attachment for sending
    */
-  prepareAttachment(attachment: OutgoingGmailAttachment): {
-    filename: string;
-    mimeType: string;
-    content: string;
-  } {
+  prepareAttachment(attachment: OutgoingGmailAttachment): MimeAttachment {
     this.validateAttachment(attachment);
     
     return {
       filename: attachment.name,
       mimeType: attachment.mimeType,
       content: attachment.content,
+      contentId: attachment.contentId,
     };
   }
 }

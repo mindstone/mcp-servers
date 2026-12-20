@@ -14,6 +14,7 @@ import { withErrorHandling } from '../utils.js';
 import { getConnection } from '../imap-client.js';
 import { getTransport } from '../smtp-client.js';
 import { readWorkspaceAttachment, sanitizeAttachmentFilename } from '../path-safety.js';
+import { inlineImageType, rewriteInlineImages } from './inline-images.js';
 import {
   ensureInitialized,
   generateMessageId,
@@ -27,6 +28,7 @@ import {
  */
 const MAX_OUTBOUND_ATTACHMENTS = 10;
 const MAX_OUTBOUND_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+const INLINE_IMAGE_DESCRIPTION = ' To place an image in the body, give its attachment content_id: "chart" and put <img src="cid:chart"> in html.';
 
 const outboundAttachmentSchema = z.object({
   path: z
@@ -41,6 +43,7 @@ const outboundAttachmentSchema = z.object({
     .string()
     .optional()
     .describe('Optional display filename for the attachment (basename only)'),
+  content_id: z.string().optional().describe('Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters.'),
 });
 
 export const attachmentsSchema = z
@@ -60,6 +63,8 @@ export type OutboundAttachment = z.infer<typeof outboundAttachmentSchema>;
 export interface ResolvedOutboundAttachment {
   content: Buffer;
   filename: string;
+  cid?: string;
+  contentType?: string;
 }
 
 /**
@@ -72,6 +77,7 @@ export interface ResolvedOutboundAttachment {
  */
 function resolveOutboundAttachments(
   attachments: OutboundAttachment[] | undefined,
+  contentIds: ReadonlyMap<string, string>,
   context?: FileReadContext,
 ): ResolvedOutboundAttachment[] | undefined {
   if (!attachments || attachments.length === 0) {
@@ -98,9 +104,23 @@ function resolveOutboundAttachments(
       filename: attachment.filename
         ? sanitizeAttachmentFilename(attachment.filename)
         : path.basename(read.canonicalPath),
+      ...(attachment.content_id === undefined ? {} : {
+        cid: contentIds.get(attachment.content_id),
+        contentType: inlineImageType(read.content, attachment.content_id),
+      }),
     });
   }
   return resolved;
+}
+
+function prepareOutboundBody(
+  { text, html, attachments }: Pick<DraftFields, 'text' | 'html' | 'attachments'>,
+  context?: FileReadContext,
+) {
+  const references = (attachments ?? []).flatMap(a => a.content_id === undefined ? [] : [a.content_id]);
+  const rewritten = rewriteInlineImages(html || text || '', Boolean(html), references);
+  const resolved = resolveOutboundAttachments(attachments, rewritten.contentIds, context);
+  return { text, html: html ? rewritten.body : html, ...(resolved ? { attachments: resolved } : {}) };
 }
 
 /**
@@ -125,7 +145,8 @@ export async function appendDraftMessage(
   fields: DraftFields,
   context?: FileReadContext,
 ): Promise<{ messageId: string; mailbox: string; uid?: number }> {
-  const { to, subject, text, html, reply_to_message_id } = fields;
+  const { to, subject, reply_to_message_id } = fields;
+  const body = prepareOutboundBody(fields, context);
 
   const messageId = generateMessageId(fromEmail);
   const draftTransport = nodemailer.createTransport({
@@ -137,17 +158,13 @@ export async function appendDraftMessage(
     from: fromEmail,
     to,
     subject,
-    text,
-    html,
+    ...body,
     messageId,
     ...(reply_to_message_id
       ? {
           inReplyTo: reply_to_message_id,
           references: reply_to_message_id,
         }
-      : {}),
-    ...(fields.attachments
-      ? { attachments: resolveOutboundAttachments(fields.attachments, context) }
       : {}),
   });
   draftTransport.close();
@@ -190,7 +207,7 @@ export function registerSendTools(server: McpServer): void {
         'Send an email. For replies, provide reply_to_message_id from the original message. ' +
         'Attachments (max 10, 25 MB total) use the path permission decision of a connected host ' +
         'that authorizes file reads. Standalone clients require attachment files inside the ' +
-        'workspace sandbox (MCP_WORKSPACE_PATH, or the system temp directory when unset).',
+        'workspace sandbox (MCP_WORKSPACE_PATH, or the system temp directory when unset).' + INLINE_IMAGE_DESCRIPTION,
       _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: true }] } },
       inputSchema: z.object({
         to: z
@@ -219,10 +236,10 @@ export function registerSendTools(server: McpServer): void {
       const reads = fileReadContext(server.server.getClientCapabilities(), extra);
       const config = ensureInitialized();
 
-      const { to, subject, text, html, cc, bcc, reply_to_message_id } = args;
+      const { to, subject, cc, bcc, reply_to_message_id } = args;
 
       // Resolve and validate attachment paths before any network I/O.
-      const resolvedAttachments = resolveOutboundAttachments(args.attachments, reads);
+      const body = prepareOutboundBody(args, reads);
 
       const messageId = generateMessageId(config.email);
 
@@ -233,8 +250,7 @@ export function registerSendTools(server: McpServer): void {
         cc,
         bcc,
         subject,
-        text,
-        html,
+        ...body,
         messageId,
         ...(reply_to_message_id
           ? {
@@ -242,7 +258,6 @@ export function registerSendTools(server: McpServer): void {
               references: reply_to_message_id,
             }
           : {}),
-        ...(resolvedAttachments ? { attachments: resolvedAttachments } : {}),
       });
 
       return JSON.stringify({ ok: true, messageId });
@@ -259,7 +274,7 @@ export function registerSendTools(server: McpServer): void {
         'connected to a host that authorizes file reads, its path permission decision applies ' +
         'to attachments. ' +
         'Standalone clients require attachment files inside the workspace sandbox ' +
-        '(MCP_WORKSPACE_PATH, or the system temp directory when unset).',
+        '(MCP_WORKSPACE_PATH, or the system temp directory when unset).' + INLINE_IMAGE_DESCRIPTION,
       _meta: { 'files/readInputs': { version: 1, inputs: [{ selector: ['attachments', '*', 'path'], base: 'connectorCwd', expandTilde: true }] } },
       inputSchema: z.object({
         to: z

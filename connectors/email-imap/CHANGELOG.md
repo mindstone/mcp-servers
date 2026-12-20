@@ -16,6 +16,10 @@ to end the label early.
 
 ## [Unreleased]
 
+### Added
+
+- Place inline images inside HTML email bodies when sending or saving drafts.
+
 ## [0.4.1] - 2026-12-03
 
 ### Changed

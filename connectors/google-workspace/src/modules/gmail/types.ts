@@ -13,6 +13,7 @@ export interface IncomingGmailAttachment extends BaseGmailAttachment {
 export interface OutgoingGmailAttachment extends BaseGmailAttachment {
   content: string;     // Base64 content (required unless path is provided)
   path?: string;       // Local file path (alternative to inline content)
+  contentId?: string;  // Short reference in the HTML body
 }
 
 export type GmailAttachment = IncomingGmailAttachment | OutgoingGmailAttachment;
