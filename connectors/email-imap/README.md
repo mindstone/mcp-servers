@@ -235,7 +235,7 @@ so the host's permission settings decide when to ask first.
 
 ### Place an image in an email or draft
 
-Give a PNG, JPEG, GIF, or WebP attachment a `content_id` such as `"chart"`. Put `<img src="cid:chart" alt="Quarterly sales">` where the image belongs in `html`. An update replaces the whole draft, so include any inline images you want to keep.
+Give a PNG, JPEG, GIF, or WebP attachment a `content_id` such as `"chart"`. Put `<img src="cid:chart" alt="Quarterly sales">` where the image belongs in `html`. An update replaces the whole draft, so include any inline images you want to keep. A `cid:` reference that matches no `content_id` in the call is kept as written, so an email that quotes a picture can still be sent. That picture shows only if the message also holds its file.
 
 ### Drafts
 - `email_save_draft` — Save a draft email (supports attachments; mutates the remote account — destructive)

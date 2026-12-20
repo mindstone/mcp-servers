@@ -52,7 +52,8 @@ function imageReferences(html: string): { start: number; end: number; id: string
   const references = [];
   // Consume comments, raw-text elements, and whole tags so markup inside them
   // cannot masquerade as an image. Keep the value offsets to preserve the HTML.
-  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>[\s\S]*?(?:<\/\1\s*>|$)|<([a-z][^\s/<>"']*)(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
+  // The lookahead ends the tag name, so an unclosed name is not retried at every length.
+  const tags = /<!--[\s\S]*?(?:-->|$)|<(script|style|textarea|title|xmp|iframe|noembed|noframes|plaintext)(?=[\s/>])(?:[^"'<>]|"[^"]*"|'[^']*')*>[\s\S]*?(?:<\/\1\s*>|$)|<([a-z][^\s/<>"']*)(?=[\s/>"'])(?:[^"'<>]|"[^"]*"|'[^']*')*>/gi;
   for (const tag of html.matchAll(tags)) {
     if (tag[2]?.toLowerCase() !== 'img') continue;
     const attributes = /([^\s=/<>"']+)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s>]+)))?/g;
@@ -78,14 +79,10 @@ export function unreferencedImageIds(oldBody: string, newBody: string, existingI
   const plain = normalizeSource(newBody).replace(/&[a-z\d]+;|[^a-z\d%]/gi, '');
   const decoded = plain.replace(/(?:%[\da-f]{2})+/gi, decodeCid);
   const newBodies = [newBody, plain, decoded].map(letters);
-  const unreferenced = new Set<string>();
-  for (const { id } of imageReferences(oldBody)) {
-    const existing = existingIds.has(id) ? id : decodeCid(id);
-    if (existingIds.has(existing) && !newBodies.some((text) => text.includes(letters(existing)))) {
-      unreferenced.add(existing);
-    }
-  }
-  return unreferenced;
+  // Search once per attachment, however often the old body repeats its picture.
+  const shown = new Set(imageReferences(oldBody).map(({ id }) => existingIds.has(id) ? id : decodeCid(id)));
+  return new Set([...existingIds].filter((id) =>
+    shown.has(id) && !newBodies.some((text) => text.includes(letters(id)))));
 }
 
 function imageType(bytes: Buffer): string | undefined {
@@ -100,7 +97,6 @@ export function prepareOutgoing(
   body: string | undefined,
   args: OutgoingAttachments,
   requestBytes: number,
-  existingIds: ReadonlySet<string> = new Set(),
 ) {
   const files = args.attachments ?? [];
   const wireIds = new Map<string, string>();
@@ -120,22 +116,12 @@ export function prepareOutgoing(
   const rewritten = [];
   let last = 0;
   for (const ref of imageReferences(body ?? '')) {
-    if (wireIds.has(ref.id)) {
-      usedNewIds.add(ref.id);
-      rewritten.push(body!.slice(last, ref.start), `cid:${wireIds.get(ref.id)}`);
-      last = ref.end;
-      continue;
-    }
-    // Existing Outlook CIDs can contain `@` and can be URI-escaped in HTML.
-    const existing = existingIds.has(ref.id) ? ref.id : decodeCid(ref.id);
-    if (!existingIds.has(existing)) {
-      const source = `cid:${ref.id}`;
-      const displayedSrc = source.length > 64 ? `${source.slice(0, 63)}…` : source;
-      throw new Error(
-        `No inline image attachment matches ${JSON.stringify(displayedSrc)}. Add an attachment with a matching content_id. ` +
-        'You can change the image src to a short reference such as cid:chart and use chart as its content_id, or remove the image.',
-      );
-    }
+    const wireId = wireIds.get(ref.id);
+    // A draft or quoted email can show pictures this call did not attach. Leave those as written.
+    if (!wireId) continue;
+    usedNewIds.add(ref.id);
+    rewritten.push(body!.slice(last, ref.start), `cid:${wireId}`);
+    last = ref.end;
   }
   for (const id of wireIds.keys()) {
     if (!usedNewIds.has(id)) throw new Error(`Place <img src="cid:${id}"> in the HTML body or remove that attachment's content_id.`);

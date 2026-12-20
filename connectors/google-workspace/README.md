@@ -262,7 +262,7 @@ Omitting `expected_thread_id` keeps ordinary send behavior, including the
 
 ### Place an image in a Gmail message or draft
 
-Set `is_html: true`, add `content_id: "chart"` to a PNG, JPEG, GIF, or WebP attachment, and put `<img src="cid:chart" alt="Quarterly sales">` where the image belongs in `body`. With `manage_workspace_draft`, put these fields inside `data`. An update replaces the whole draft, so include any inline images you want to keep.
+Set `is_html: true`, add `content_id: "chart"` to a PNG, JPEG, GIF, or WebP attachment, and put `<img src="cid:chart" alt="Quarterly sales">` where the image belongs in `body`. With `manage_workspace_draft`, put these fields inside `data`. An update replaces the whole draft, so include any inline images you want to keep. A `cid:` reference that matches no `content_id` in the call is kept as written, so an email that quotes a picture can still be sent. That picture shows only if the message also holds its file.
 
 ### Verify an outgoing attachment
 

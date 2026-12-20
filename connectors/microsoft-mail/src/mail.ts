@@ -965,7 +965,7 @@ export async function updateDraft(
   }
   if (args.importance !== undefined) patch.importance = args.importance;
 
-  const outgoing = prepareOutgoing(args.body, args, jsonBytes(patch), existingIds);
+  const outgoing = prepareOutgoing(args.body, args, jsonBytes(patch));
   if (patch.body) patch.body = { ...patch.body, content: outgoing.body };
   const inlineFiles = filesWithContentId.filter((file) => file.isInline);
   let superseded: string[] = [];

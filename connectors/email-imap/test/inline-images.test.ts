@@ -135,16 +135,9 @@ it('appends real MIME on save and update, then removes the replaced draft', asyn
   expect(append.mock.invocationCallOrder[1]).toBeLessThan(deleteDraft.mock.invocationCallOrder[0]);
 });
 
-const nativeCidPrefix = 'cid:image001.png@' + 'a'.repeat(46);
-
 it.each([
   ['missing HTML', 'Put the inline image reference in the html field.'],
   ['unreferenced image', 'remove content_id'],
-  [
-    'missing attachment',
-    `No inline image attachment matches "${nativeCidPrefix}…". Add an attachment with a matching content_id. ` +
-    'You can change the image src to a short reference such as cid:chart and use chart as its content_id, or remove the image.',
-  ],
   ['duplicate ID', 'different content_id'],
   ['invalid ID', 'Use 1–64'],
   ['non-image file', 'Use a PNG'],
@@ -153,10 +146,6 @@ it.each([
   switch (failure) {
     case 'missing HTML': args.html = ''; break;
     case 'unreferenced image': args.html = '<p>cid:chart</p><!-- <img src="cid:chart"> -->'; break;
-    case 'missing attachment':
-      args.html = `<img src="${nativeCidPrefix}.example.com">`;
-      args.attachments = [];
-      break;
     case 'duplicate ID': args.attachments.push(attachments[1]); break;
     case 'invalid ID': args.attachments[1] = { ...attachments[1], content_id: 'chart\r\nX-Forged' }; break;
     case 'non-image file': args.attachments[1] = { path: attachments[0].path, content_id: 'chart' }; break;
@@ -200,4 +189,32 @@ it('preserves HTML body bytes with an HTTPS image and cid: in prose', async () =
   const mime = parseMime(sent[0].toString());
   expect(mime.headers).toContain('Content-Type: text/html');
   expect(mime.bytes).toEqual(Buffer.from(html));
+});
+
+it('sends and saves a quoted picture whose file did not come along, with the HTML unchanged', async () => {
+  const html = '<p>Thanks</p><blockquote><img src="cid:image001.png@example.com"><img src=cid:logo></blockquote>';
+  const draft = { to: fields.to, subject: fields.subject, html };
+  for (const [tool, input] of [
+    ['email_send', draft], ['email_save_draft', draft], ['email_update_draft', { ...draft, uid: 42 }],
+  ] as const) {
+    const result = await client.callTool(tool, input);
+    expect(result.isError, result.text).toBeFalsy();
+  }
+  const messages = [sent[0], ...append.mock.calls.map(([, message]) => message)];
+  expect(messages).toHaveLength(3);
+  for (const message of messages) expect(parseMime(message.toString()).bytes.toString().trimEnd()).toBe(html);
+});
+
+it('places a new picture and leaves the quoted one beside it alone', async () => {
+  const quoted = '<img src="cid:image001.png@example.com">';
+  const result = await client.callTool('email_send', {
+    ...fields, html: `<img src="cid:chart">${quoted}`, attachments: [attachments[1]],
+  });
+  expect(result.isError, result.text).toBeFalsy();
+  const message = sent[0].toString();
+  const cid = /^Content-ID: <(chart\.[a-f\d-]+@inline\.invalid)>/im.exec(message)?.[1];
+  expect(cid).toBeDefined();
+  const bodies = (part: ReturnType<typeof parseMime>): string[] =>
+    part.children.length ? part.children.flatMap(bodies) : [part.bytes.toString().trimEnd()];
+  expect(bodies(parseMime(message))).toContain(`<img src="cid:${cid}">${quoted}`);
 });

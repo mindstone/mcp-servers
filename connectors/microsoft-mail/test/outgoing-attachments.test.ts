@@ -232,7 +232,6 @@ it.each([
   ['<img src="cid:chart">', ['chart\n'], /1–64 letters/],
   ['<p>cid:chart</p>', ['chart'], /or remove that attachment/],
   [fakeReferences, ['chart'], /or remove that attachment/],
-  ['<img src=cid:unknown>', [], /No inline image attachment matches .*cid:unknown/],
   ['<img src=cid:chart>', ['chart'], /Use a PNG/],
 ] as const)('rejects invalid image inputs before sending (%s, %j)', async (body, ids, error) => {
   const mcp = await connect();
@@ -242,6 +241,26 @@ it.each([
   expect(result.isError).toBe(true);
   expect(result.text).toMatch(error);
   expect(requests).toHaveLength(0);
+});
+
+it.each(['send_email', 'create_draft', 'update_draft'])('%s leaves a quoted picture whose file did not come along as written', async tool => {
+  const mcp = await connect();
+  const quoted = '<blockquote><img src="cid:image001.png@example.com"><img src=cid:logo></blockquote>';
+  const args = tool === 'update_draft' ? { id: 'draft-1' } : sends();
+  const result = await mcp.callTool(tool, {
+    ...args, body: `<img src="cid:chart">${quoted}`, attachments: [{ path: imagePath, content_id: 'chart' }],
+  });
+  expect(result.isError, result.text).toBeFalsy();
+  const plain = await mcp.callTool(tool, { ...args, body: quoted });
+  expect(plain.isError, plain.text).toBeFalsy();
+  const bodies = requests.flatMap(({ body }) => {
+    const message = (body?.message ?? body) as { body?: { content: string } } | undefined;
+    return message?.body ? [message.body.content] : [];
+  });
+  expect(bodies).toEqual([
+    expect.stringMatching(/^<img src="cid:chart\.[a-f\d-]+@inline\.invalid"><blockquote>/), quoted,
+  ]);
+  expect(bodies[0].endsWith(quoted)).toBe(true);
 });
 
 it.each(['.chart', 'chart.', 'a..b'])('sends a valid message ID for content_id %s', async content_id => {
@@ -322,9 +341,10 @@ it('lists attachments and updates the body with the derived contentId select and
 it('retains existing file references, removes a replaced inline image and retries only the rejected PATCH', async () => {
   const mcp = await connect();
   let patches = 0;
+  const retain = '<img src="cid:native%40outlook.example"><img src="cid:ordinary">';
   respond = ({ method, url }) => {
     if (method === 'GET') {
-      if (url.pathname === draft) return currentBody(url, oldImage);
+      if (url.pathname === draft) return currentBody(url, oldImage + retain);
       expect(url.pathname).toBe(collection);
       if (url.searchParams.get('$skiptoken') === 'page+2=') return HttpResponse.json({ value: [retired] });
       expect(url.searchParams.get('$select')).toBe(select);
@@ -334,9 +354,9 @@ it('retains existing file references, removes a replaced inline image and retrie
     }
     if (method === 'PATCH' && patches++ === 0) return fail(401);
   };
-  const retain = '<img src="cid:native%40outlook.example"><img src="cid:ordinary">';
+  const kept = `${retain}<blockquote><img src="cid:image001.png@example.com"></blockquote>`;
   const result = await mcp.callTool('update_draft', {
-    id: 'draft-1', body: html + fakeReferences + retain,
+    id: 'draft-1', body: html + fakeReferences + kept,
     attachments: [inline(), { path: ordinaryPath }],
   });
   expect(result.isError, result.text).toBeFalsy();
@@ -346,8 +366,8 @@ it('retains existing file references, removes a replaced inline image and retrie
     `PATCH ${draft}`, `PATCH ${draft}`, `DELETE ${collection}/old%2Fid`,
   ]);
   const body = requests[5].body!.body as { contentType: string; content: string };
-  expect(body.content.endsWith(retain)).toBe(true);
-  assertInline(requests[3].body as Record<string, string>, { ...body, content: body.content.slice(0, -retain.length) });
+  expect(body.content.endsWith(kept)).toBe(true);
+  assertInline(requests[3].body as Record<string, string>, { ...body, content: body.content.slice(0, -kept.length) });
   assertOrdinary(requests[4].body as Record<string, string>);
   expect(requests[6].body).toEqual(requests[5].body);
 });

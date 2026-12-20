@@ -34,13 +34,8 @@ export function rewriteInlineImages(
       if (!value || !/^cid:/i.test(value)) break;
       const reference = value.slice(4);
       const contentId = contentIds.get(reference);
-      if (!contentId) {
-        const displayedSrc = value.length > 64 ? `${value.slice(0, 63)}…` : value;
-        throw new Error(
-          `No inline image attachment matches ${JSON.stringify(displayedSrc)}. Add an attachment with a matching content_id. ` +
-          'You can change the image src to a short reference such as cid:chart and use chart as its content_id, or remove the image.',
-        );
-      }
+      // A quoted email can show pictures whose files did not come along. Leave those as written.
+      if (!contentId) break;
       used.add(reference);
       const start = 4 + attr.index + attr[0].indexOf(value, attr[1].length);
       return tag.slice(0, start) + `cid:${contentId}` + tag.slice(start + value.length);

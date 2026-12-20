@@ -172,16 +172,9 @@ it.each(['create', 'update'] as const)('uses the discovered manage-draft shape a
   assertRelated(parseMime(Buffer.from(request.requestBody!.message!.raw!, 'base64url').toString()));
 });
 
-const nativeCidPrefix = 'cid:image001.png@' + 'a'.repeat(46);
-
 it.each([
   [{ is_html: false }, 'Set is_html to true'],
   [{ body: '<div title=\'<img src="cid:chart.v1">\'>text</div><!-- <img src="cid:chart.v1"> -->' }, 'remove content_id'],
-  [{ attachments: [] }, String.raw`No inline image attachment matches \"CID:chart.v1\".`],
-  [
-    { body: `<img src="${nativeCidPrefix}.example.com">` },
-    String.raw`No inline image attachment matches \"${nativeCidPrefix}…\". Add an attachment with a matching content_id. You can change the image src to a short reference such as cid:chart and use chart as its content_id, or remove the image.`,
-  ],
   [{ attachments: [image, image] }, 'different content_id'],
   [{ attachments: [{ ...image, content_id: 'chart\r\nX-Forged' }] }, 'Use 1–64'],
   [{ attachments: [{ ...image, mimeType: 'image/png', content: 'bm90IGFuIGltYWdl' }] }, 'Use a PNG'],
@@ -195,6 +188,33 @@ it.each([
   expect(result).toHaveProperty('isError', true);
   expect(result.content).toEqual(expect.arrayContaining([expect.objectContaining({ text: expect.stringContaining(message) })]));
   expect(update).not.toHaveBeenCalled();
+});
+
+it('sends and saves a quoted picture whose file did not come along, with the HTML unchanged', async () => {
+  const body = '<p>Thanks</p><blockquote><img src="cid:image001.png@example.com"><img src=cid:logo></blockquote>';
+  for (const [name, args] of [
+    ['send_workspace_email', {}], ['create_workspace_draft', {}], ['update_workspace_draft', { draft_id: 'd1' }],
+  ] as const) {
+    const result = await client.callTool({ name, arguments: { ...fields, body, ...args }, _meta: standalone });
+    expect(result, name).not.toHaveProperty('isError', true);
+  }
+  const raws = [
+    send.mock.calls[0][0].requestBody!.raw!,
+    create.mock.calls[0][0].requestBody!.message!.raw!,
+    update.mock.calls[0][0].requestBody!.message!.raw!,
+  ];
+  for (const raw of raws) {
+    expect(parseMime(Buffer.from(raw, 'base64url').toString()).children.map(part => part.bytes.toString())).toEqual([body]);
+  }
+});
+
+it('places a new picture and leaves the quoted one beside it alone', async () => {
+  const body = '<img src="cid:chart.v1"><blockquote><img src="cid:image001.png@example.com"></blockquote>';
+  const result = await client.callTool({
+    name: 'send_workspace_email', arguments: { ...fields, body, attachments: [image] }, _meta: standalone,
+  });
+  expect(result).not.toHaveProperty('isError', true);
+  assertRelated(parseMime(Buffer.from(send.mock.calls[0][0].requestBody!.raw!, 'base64url').toString()), body);
 });
 
 it('keeps the existing plain MIME bytes, including ordinary attachment headers and wrapping', () => {
