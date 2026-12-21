@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-21
+
+### Changed
+
+- Standard MCP server with schema-checked tools, safer Calendar guest edits, Gmail inline images, and per-account sign-in renewal
+
 ### Added
 
 - Place inline images inside HTML email bodies when sending or saving drafts.
