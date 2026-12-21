@@ -16,6 +16,12 @@ to end the label early.
 
 ## [Unreleased]
 
+## [0.4.2] - 2026-12-21
+
+### Changed
+
+- Drafts and sent emails can place a picture in the HTML body by giving an attachment a content_id.
+
 ### Added
 
 - Place inline images inside HTML email bodies when sending or saving drafts.
