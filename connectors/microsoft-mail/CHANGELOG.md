@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.6] - 2026-12-21
+
+### Changed
+
+- Drafts and sent emails can place a picture in the HTML body, file attachments on drafts, and clearer sign-in and missing-image errors.
+
 ### Added
 
 - Attach local files when drafting or sending email. Place a picture in the HTML body where it belongs using an inline image reference.
