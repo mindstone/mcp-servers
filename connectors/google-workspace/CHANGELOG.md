@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Changed
+
+- The description of `get_workspace_calendar_event` now lists the `deleted` field it returns for a deleted or cancelled event.
+
 ## [0.6.0] - 2026-12-21
 
 ### Changed

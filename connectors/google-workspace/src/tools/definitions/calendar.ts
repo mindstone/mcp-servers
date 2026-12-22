@@ -304,8 +304,9 @@ By default, retrieves events from YOUR primary calendar. To get an event from a 
 NOTE: You can only see events if the calendar owner granted you "reader" access or higher.
 If you only have "freeBusyReader" access (canViewEvents: false), use find_free_slots instead.
 
-Returns full event JSON: id, summary, description, location, start/end times, attendees, organizer, htmlLink, conferenceData, and colorId.
+Returns full event JSON: id, summary, description, location, start/end times, attendees, organizer, htmlLink, conferenceData, colorId, and deleted.
 Note: colorId (1-11) is only present if a specific color was set on the event; events using the calendar default color omit this field.
+Note: deleted is true if the event, or that occurrence of a repeating event, was deleted or cancelled; other events omit this field.
 
 Usage examples:
 
