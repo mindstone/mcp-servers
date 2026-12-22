@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- New Fly computers get the size asked for and stop when idle: the request now uses the field names Fly's API reads
+
 ## [0.3.1] - 2026-12-04
 
 ### Changed

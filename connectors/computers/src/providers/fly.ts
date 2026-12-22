@@ -126,11 +126,13 @@ export class FlyProvider implements Provider {
 
   async create(name: string): Promise<ComputerInfo> {
     const app = (await this.findApp(true))!;
+    const guest = { cpu_kind: 'shared', cpus: 2, memory_mb: 2048 };
     const volume = await this.api<{ id: string }>('POST', `/apps/${app}/volumes`, {
       name: `computer_${name.replace(/-/g, '_')}`.slice(0, 30),
       region: this.region,
       size_gb: 10,
       encrypted: true,
+      compute: guest,
     });
     const machine = await this.api<FlyMachine>('POST', `/apps/${app}/machines`, {
       name,
@@ -138,7 +140,7 @@ export class FlyProvider implements Provider {
       config: {
         image: IMAGE,
         init: { exec: ['/bin/bash', '-c', `[ -x ${BOOT} ] && exec ${BOOT}; exec sleep infinity`] },
-        guest: { cpu_kind: 'shared', cpus: 2, memory_mb: 2048 },
+        guest,
         mounts: [{ volume: volume.id, path: '/root' }],
         services: [{ protocol: 'tcp', internal_port: 8080, autostart: false, autostop: 'off', ports: [{ port: 443, handlers: ['tls', 'http'] }] }],
         restart: { policy: 'no' },

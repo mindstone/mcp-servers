@@ -71,6 +71,29 @@ describe('Fly.io reply limits', () => {
   });
 });
 
+describe('Fly.io provisioning', () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('sizes storage placement for the guest that will use it', async () => {
+    const fetch = vi.fn(async (url: string, _init: RequestInit) => {
+      if (url.endsWith('/volumes')) return Response.json({ id: 'vol-1' });
+      if (url.endsWith('/machines')) return Response.json({ id: 'm1', name: 'one', state: 'started' });
+      if (url.includes('/wait?')) return Response.json({});
+      if (url.endsWith('/exec')) return Response.json({ exit_code: 0, stdout: '', stderr: '' });
+      throw new Error(`Unexpected Fly URL: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetch);
+
+    expect(await new FlyProvider('token', 'personal', 'app-x', 'ams').create('one')).toMatchObject({ state: 'running' });
+
+    const [, storageInit] = fetch.mock.calls.find(([url]) => url.endsWith('/volumes'))!;
+    const [, machineInit] = fetch.mock.calls.find(([url]) => url.endsWith('/machines'))!;
+    const { guest } = JSON.parse(machineInit.body as string).config;
+    expect(guest).toEqual({ cpu_kind: 'shared', cpus: 2, memory_mb: 2048 });
+    expect(JSON.parse(storageInit.body as string).compute).toEqual(guest);
+  });
+});
+
 describe('Fly.io file transfers', () => {
   afterEach(() => vi.unstubAllGlobals());
 
