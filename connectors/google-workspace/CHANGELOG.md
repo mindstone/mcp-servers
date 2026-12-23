@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.1] - 2026-12-23
+
+### Changed
+
+- Gmail searches now say when an empty page has more results to come and follow the next page token, and email previews read as plain text.
+
 ### Changed
 
 - The description of `get_workspace_calendar_event` now lists the `deleted` field it returns for a deleted or cancelled event.
