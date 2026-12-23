@@ -11,6 +11,19 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Added
+
+- Record searches state, in tool metadata (`answers/complete`), where their rows are and how to read them to the last page, so a host can tell a complete answer from a partial one. Each answer carries `propertiesComplete`: `false` when a requested property is unknown or could not be checked, or when requested email bodies are or may be redacted.
+- `search_hubspot_tasks` and `search_hubspot_line_items` list the `query` argument they already accepted.
+
+### Fixed
+
+- Record searches refuse an argument they do not know or cannot use, such as `filterGroups`, a `limit` of 0 or an empty `after`, and name it. Before, an unknown one was dropped and a wider list came back. A `null` argument or an empty `query` counts as not given.
+- `search_hubspot_calls`, `search_hubspot_meetings` and `search_hubspot_emails` refuse a text `query`, which these three tools cannot search by, and say what to use instead. Before, the query was ignored and an unfiltered list came back.
+- Searches for calls, meetings and emails warn about unknown property names, as the other record searches do.
+- `search_hubspot_object` says when the email bodies it returns are or may be redacted, as `search_hubspot_emails` does.
+- A property just created or archived is known at once when a search checks property names. Before, it could take five minutes.
+
 ## [0.5.2] - 2026-12-09
 
 ### Changed

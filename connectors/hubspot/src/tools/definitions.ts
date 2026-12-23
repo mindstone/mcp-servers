@@ -27,6 +27,15 @@ const searchPaginationProperties = {
   }
 };
 
+/** For hosts that use an answer with nobody reading it: a search answers its filters and query or fails, says when a requested property may be missing, and is read to its last page. */
+const completeSearchAnswer = {
+  'answers/complete': {
+    version: 1,
+    answersQuestion: { field: '/propertiesComplete', is: true },
+    list: { rows: '/results', next: { field: '/paging/next/after', argument: 'after', lastPage: 'absent' } }
+  }
+};
+
 // Account Management Tools
 export const accountTools: ToolMetadata[] = [
   {
@@ -154,6 +163,7 @@ OPERATORS: EQ, NEQ, LT, LTE, GT, GTE, CONTAINS_TOKEN (partial match), IN (list)
 
 COMMON PROPERTIES to request: email, firstname, lastname, phone, company, jobtitle, lifecyclestage, hubspot_owner_id`,
     aliases: ['find_contacts', 'query_contacts'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -315,6 +325,7 @@ EXAMPLES:
 
 COMMON PROPERTIES to request: name, domain, industry, numberofemployees, annualrevenue, phone, city, country, hubspot_owner_id`,
     aliases: ['find_companies', 'query_companies'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -451,6 +462,7 @@ NOTE: dealstage values are IDs, not names. Use list_hubspot_pipelines to get val
 
 COMMON PROPERTIES: dealname, amount, dealstage, pipeline, closedate, hubspot_owner_id, hs_deal_stage_probability`,
     aliases: ['find_deals', 'query_deals'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -586,6 +598,7 @@ export const ticketTools: ToolMetadata[] = [
     category: 'Tickets',
     description: 'Search for tickets in HubSpot with filters',
     aliases: ['find_tickets', 'query_tickets'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -686,6 +699,7 @@ OPERATORS: EQ, NEQ, LT, LTE, GT, GTE, CONTAINS_TOKEN (partial match), IN (list)
 
 COMMON PROPERTIES to request: hs_lead_name, hs_lead_status, hs_pipeline, hs_pipeline_stage, hubspot_owner_id, createdate`,
     aliases: ['find_leads', 'query_leads'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -841,10 +855,12 @@ export const taskTools: ToolMetadata[] = [
     name: 'search_hubspot_tasks',
     category: 'Tasks',
     description: 'Search for tasks in HubSpot',
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
       properties: {
+        query: { type: 'string', description: 'Free-text search across the task subject and body' },
         filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
         limit: { type: 'number', description: 'Max results (default 10)' },
@@ -932,6 +948,7 @@ RETURNS: Array of notes with id and properties (hs_note_body, hs_timestamp, hubs
 Text search (query) matches against hs_note_body. Use filters for precise matching
 (e.g. filters=[{propertyName:"hs_lastmodifieddate", operator:"GT", value:"2026-01-01"}]).`,
     aliases: ['find_notes', 'query_notes'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -1542,6 +1559,7 @@ PROPERTIES to request:
 - hs_timestamp (Unix ms when call occurred)
 - hubspot_owner_id`,
     aliases: ['find_hubspot_calls', 'get_hubspot_calls'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -1576,6 +1594,7 @@ PROPERTIES to request:
 - hs_meeting_location
 - hubspot_owner_id`,
     aliases: ['find_hubspot_meetings', 'get_hubspot_meetings'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -1654,6 +1673,7 @@ EXAMPLE FILTERS:
 1. Recent: filters=[{propertyName:"hs_timestamp", operator:"GT", value:"1704067200000"}]
 2. By subject: filters=[{propertyName:"hs_email_subject", operator:"CONTAINS_TOKEN", value:"contract"}]`,
     aliases: ['find_hubspot_emails', 'get_hubspot_emails', 'search_sales_emails'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -1849,6 +1869,7 @@ SEARCH BY FILTER: Use "filters" for exact matches
 
 RETURNS: Array of products with id and properties`,
     aliases: ['find_products', 'search_products', 'list_products'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -1975,10 +1996,12 @@ COMMON PROPERTIES:
 
 RETURNS: Array of line items`,
     aliases: ['find_line_items', 'search_line_items'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
       properties: {
+        query: { type: 'string', description: 'Free-text search across the line item name' },
         filters: {
           type: 'array',
           description: 'Filter criteria',
@@ -2094,6 +2117,7 @@ The query parameter uses HubSpot's native full-text search across the object's d
 
 REQUIRES the crm.objects.custom.read OAuth scope for custom object types. On a 403 the account's plan or the connected app's scopes are the likely cause — reconnecting alone won't help unless the scope is enabled on the app.`,
     aliases: ['search_hubspot_custom_objects', 'search_custom_objects'],
+    _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',

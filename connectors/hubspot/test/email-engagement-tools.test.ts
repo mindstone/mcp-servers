@@ -173,14 +173,16 @@ describe('HubSpot MCP - email engagement tools', () => {
       if (configDir) rmSync(configDir, { recursive: true, force: true });
     });
 
-    it('attaches no redaction warning when the scope is granted', async () => {
+    it.each(['search_hubspot_emails', 'search_hubspot_object'])('%s attaches no redaction warning when the scope is granted', async (tool) => {
       const result = await client.callToolJson<{
         results: Array<{ id: string }>;
         notes?: string[];
-      }>('search_hubspot_emails', { limit: 5 });
+        propertiesComplete: boolean;
+      }>(tool, { limit: 5, ...(tool === 'search_hubspot_object' && { objectType: 'emails' }) });
 
       expect(result.results).toHaveLength(1);
       expect(result.notes).toBeUndefined();
+      expect(result.propertiesComplete).toBe(true);
     });
   });
 
@@ -205,13 +207,15 @@ describe('HubSpot MCP - email engagement tools', () => {
       if (configDir) rmSync(configDir, { recursive: true, force: true });
     });
 
-    it('attaches an unverified warning instead of degrading silently', async () => {
+    it.each(['search_hubspot_emails', 'search_hubspot_object'])('%s attaches an unverified warning instead of degrading silently', async (tool) => {
       const result = await client.callToolJson<{
         results: Array<{ id: string }>;
         notes?: string[];
-      }>('search_hubspot_emails', { limit: 5 });
+        propertiesComplete: boolean;
+      }>(tool, { limit: 5, ...(tool === 'search_hubspot_object' && { objectType: 'emails' }) });
 
       expect(result.results).toHaveLength(1);
+      expect(result.propertiesComplete).toBe(false);
       expect(result.notes).toBeDefined();
       expect(result.notes![0]).toContain('Could not verify');
       expect(result.notes![0]).toContain('sales-email-read');

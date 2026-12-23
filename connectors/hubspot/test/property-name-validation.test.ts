@@ -9,6 +9,8 @@ vi.mock('../src/api/hubspot-client.js', () => ({
     searchObjects: searchObjectsMock,
     getObject: getObjectMock,
     listProperties: listPropertiesMock,
+    createProperty: async () => ({ name: 'region' }),
+    deleteProperty: async () => undefined,
   })),
   // Re-export the error class shape used by crm-handlers' parseHubSpotError.
   HubSpotApiError: class HubSpotApiError extends Error {
@@ -26,6 +28,7 @@ import {
   handleSearchTickets,
   handleGetTicket,
 } from '../src/tools/crm-handlers.js';
+import { handleCreateProperty, handleDeleteProperty } from '../src/tools/property-handlers.js';
 import {
   clearPropertySchemaCache,
   type PropertySuggestion,
@@ -103,6 +106,20 @@ describe('CRM read property-name validation', () => {
 
       expect(result.results).toBeDefined();
       expect(result.propertyValidation).toBeUndefined();
+    });
+
+    it('knows at once that a property was created or archived, whatever name the object type went by', async () => {
+      const complete = async () => (await handleSearchTickets({ properties: ['region'] })).propertiesComplete;
+      mockTicketSchema();
+      expect(await complete()).toBe(false);
+
+      listPropertiesMock.mockResolvedValue({ results: [...TICKET_PROPERTIES, { name: 'region' }] });
+      await handleCreateProperty({ objectType: 'ticket', name: 'region', label: 'Region', type: 'string', fieldType: 'text', groupName: 'g' });
+      expect(await complete()).toBe(true);
+
+      mockTicketSchema();
+      await handleDeleteProperty({ objectType: 'ticket', propertyName: 'region' });
+      expect(await complete()).toBe(false);
     });
 
     it('does NOT warn when no properties are requested', async () => {
@@ -289,6 +306,7 @@ describe('CRM read property-name validation', () => {
 
       // Dropped entirely — nothing to validate, so no warning.
       expect(result.propertyValidation).toBeUndefined();
+      expect(result.propertiesComplete).toBe(false);
     });
 
     it('truncates returned unknownProperties past the report cap with a truncation note (F1c)', async () => {

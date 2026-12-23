@@ -2,6 +2,7 @@ import { getHubSpotClientAsync, PropertyOption } from '../api/hubspot-client.js'
 import { parseHubSpotError } from '../utils/error-parser.js';
 import { PROPERTY_SCHEMA_LITERAL_RULES, sanitizeHubSpotResponse } from '../sanitize.js';
 import logger from '../utils/logger.js';
+import { clearPropertySchemaCache } from './property-validation.js';
 
 interface GetPropertyArgs {
   objectType: string;
@@ -68,6 +69,7 @@ export async function handleCreateProperty(args: CreatePropertyArgs) {
       options: args.options,
     });
 
+    clearPropertySchemaCache();
     logger.info(`Created property ${result.name} on ${args.objectType}`);
     return sanitizeHubSpotResponse(result, 'hubspot:properties', PROPERTY_SCHEMA_LITERAL_RULES);
   } catch (error) {
@@ -99,6 +101,7 @@ export async function handleDeleteProperty(args: DeletePropertyArgs) {
   try {
     const client = await getHubSpotClientAsync();
     await client.deleteProperty(args.objectType, args.propertyName);
+    clearPropertySchemaCache();
     logger.info(`Archived property ${args.propertyName} on ${args.objectType}`);
 
     return {

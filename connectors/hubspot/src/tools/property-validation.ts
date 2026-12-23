@@ -44,6 +44,12 @@ export interface PropertyValidation {
   suggestions?: PropertySuggestion[];
 }
 
+const VALIDATION_UNAVAILABLE: PropertyValidation = {
+  warnings: [
+    'Could not validate the requested property names because the property schema lookup failed. The requested properties were still sent to HubSpot, but any unknown names will be silently omitted by HubSpot.',
+  ],
+};
+
 interface CacheEntry {
   /** Exact-cased known property names (membership test is case-SENSITIVE). */
   names: Set<string>;
@@ -65,7 +71,7 @@ const cache = new Map<string, CacheEntry>();
 /** In-flight fetches, so two concurrent first reads share one request (F4). */
 const inFlight = new Map<string, Promise<CacheEntry>>();
 
-/** Test-only: reset the in-memory schema cache (and any in-flight fetch). */
+/** Forget every cached schema (an object type has several names): a property was changed, or a test starts. */
 export function clearPropertySchemaCache(): void {
   cache.clear();
   inFlight.clear();
@@ -271,11 +277,7 @@ export async function validateRequestedProperties(
         { objectType, requestedCount: names.length, err: error },
         'Property-name validation unavailable: listProperties lookup failed',
       );
-      return {
-        warnings: [
-          'Could not validate the requested property names because the property schema lookup failed. The requested properties were still sent to HubSpot, but any unknown names will be silently omitted by HubSpot.',
-        ],
-      };
+      return VALIDATION_UNAVAILABLE;
     }
 
     // Case-SENSITIVE membership test (F2): HubSpot internal names are
@@ -332,7 +334,7 @@ export async function validateRequestedProperties(
       { objectType, err: error },
       'Property-name validation skipped due to an unexpected error',
     );
-    return undefined;
+    return VALIDATION_UNAVAILABLE;
   }
 }
 
@@ -351,4 +353,18 @@ export function attachPropertyValidation<T extends object>(
 ): WithPropertyValidation<T> {
   if (!validation) return result;
   return { ...result, propertyValidation: validation };
+}
+
+/**
+ * The same for a search, plus `propertiesComplete`: false when a requested property may be missing,
+ * so a host with nobody reading the warning can tell (`answers/complete` in the tool's metadata).
+ */
+export function attachSearchValidation<T extends object>(
+  result: T,
+  validation: PropertyValidation | undefined,
+  requested: string[] = [],
+): WithPropertyValidation<T> & { propertiesComplete: boolean } {
+  // Names past the caps are never checked, and no warning says so.
+  const allChecked = normalizeRequested(requested).length === requested.length;
+  return { ...attachPropertyValidation(result, validation), propertiesComplete: !validation && allChecked };
 }

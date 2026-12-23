@@ -17,9 +17,11 @@ import {
 } from './input-limits.js';
 import {
   attachPropertyValidation,
+  attachSearchValidation,
   validateRequestedProperties,
 } from './property-validation.js';
 import { attachSalesEmailScopeNote } from './sales-email-scope.js';
+import { readSearchArguments } from './search-arguments.js';
 
 interface SearchArgs {
   query?: string;
@@ -181,8 +183,20 @@ function parseHubSpotError(
   return sharedParsed;
 }
 
+/** A text query with no field to search fails, so an unfiltered list never passes for its answer. */
+function assertTextSearchable(objectType: string, query?: string): void {
+  if (!query?.trim() || SEARCHABLE_TEXT_FIELDS[objectType]?.length) return;
+  throw new Error(JSON.stringify({
+    error: `This tool cannot search ${objectType} by text, so nothing was searched.`,
+    errorCode: 'QUERY_NOT_SUPPORTED',
+    suggestion: `Call again without query and use filters on a specific property (for example with the CONTAINS_TOKEN operator), or call search_hubspot_object with objectType "${objectType}", which takes a query.`
+  }));
+}
+
 // Generic search handler with improved query support
-async function searchObjects(objectType: string, args: SearchArgs) {
+async function searchObjects(objectType: string, input: SearchArgs) {
+  const args = readSearchArguments(input);
+  assertTextSearchable(objectType, args.query);
   try {
     // Structural requirement: acquire the HubSpot client inside try/catch so
     // refresh-path auth errors are mapped via parseHubSpotError() and surface
@@ -201,26 +215,22 @@ async function searchObjects(objectType: string, args: SearchArgs) {
 
     // Handle text query by searching appropriate fields for the object type
     if (args.query && args.query.trim()) {
-      const searchFields = SEARCHABLE_TEXT_FIELDS[objectType] || [];
-      if (searchFields.length > 0) {
-        // Create OR filter group - search any of the text fields
-        // HubSpot search uses filter groups with AND within group, OR between groups
-        const queryFilters = searchFields.map(field => ({
-          filters: [{ propertyName: field, operator: 'CONTAINS_TOKEN', value: args.query! }]
-        }));
+      const searchFields = SEARCHABLE_TEXT_FIELDS[objectType];
+      // Create OR filter group - search any of the text fields
+      // HubSpot search uses filter groups with AND within group, OR between groups
+      const queryFilters = searchFields.map(field => ({
+        filters: [{ propertyName: field, operator: 'CONTAINS_TOKEN', value: args.query! }]
+      }));
 
-        // If we have existing filters, combine with AND logic
-        if (searchRequest.filterGroups && searchRequest.filterGroups.length > 0) {
-          // Existing filters get combined with each query filter group
-          const existingFilters = searchRequest.filterGroups[0].filters;
-          searchRequest.filterGroups = queryFilters.map(qf => ({
-            filters: [...existingFilters, ...qf.filters]
-          }));
-        } else {
-          searchRequest.filterGroups = queryFilters;
-        }
+      // If we have existing filters, combine with AND logic
+      if (searchRequest.filterGroups && searchRequest.filterGroups.length > 0) {
+        // Existing filters get combined with each query filter group
+        const existingFilters = searchRequest.filterGroups[0].filters;
+        searchRequest.filterGroups = queryFilters.map(qf => ({
+          filters: [...existingFilters, ...qf.filters]
+        }));
       } else {
-        logger.warn(`No searchable text fields defined for ${objectType}, ignoring query parameter`);
+        searchRequest.filterGroups = queryFilters;
       }
     }
 
@@ -232,7 +242,7 @@ async function searchObjects(objectType: string, args: SearchArgs) {
       validateRequestedProperties(objectType, args.properties),
     ]);
     logger.info(`Found ${result.results.length} ${objectType}`);
-    return attachPropertyValidation(sanitizeHubSpotResponse(result, `hubspot:crm/${objectType}`), validation);
+    return attachSearchValidation(sanitizeHubSpotResponse(result, `hubspot:crm/${objectType}`), validation, args.properties);
   } catch (error) {
     const parsed = parseHubSpotError(error, { objectType, operation: 'search', args });
     logger.error(`Search ${objectType} failed:`, parsed);
@@ -659,6 +669,7 @@ export async function handleGetPipeline(args: { objectType: string; pipelineId: 
 
 // Engagement handlers
 interface EngagementSearchArgs {
+  query?: string;
   filters?: Array<{ propertyName: string; operator: string; value: string }>;
   properties?: string[];
   limit?: number;
@@ -687,7 +698,9 @@ const ENGAGEMENT_ASSOCIATION_TYPES = {
   meeting_to_deal: 212
 };
 
-async function searchEngagement(engagementType: string, args: EngagementSearchArgs) {
+async function searchEngagement(engagementType: string, input: EngagementSearchArgs) {
+  const args = readSearchArguments(input, false);
+  assertTextSearchable(engagementType, args.query);
   const searchRequest: {
     limit: number;
     properties?: string[];
@@ -707,8 +720,11 @@ async function searchEngagement(engagementType: string, args: EngagementSearchAr
     // Structural requirement: keep getHubSpotClientAsync() inside this try/catch
     // so refresh failures map through parseHubSpotError() to auth_required.
     const client = await getHubSpotClientAsync();
-    const result = await client.searchEngagements(engagementType, searchRequest);
-    return sanitizeHubSpotResponse(result, `hubspot:engagements/${engagementType}`);
+    const [result, validation] = await Promise.all([
+      client.searchEngagements(engagementType, searchRequest),
+      validateRequestedProperties(engagementType, args.properties),
+    ]);
+    return attachSearchValidation(sanitizeHubSpotResponse(result, `hubspot:engagements/${engagementType}`), validation, args.properties);
   } catch (error) {
     const parsed = parseHubSpotError(error, { objectType: engagementType, operation: 'search', args });
     logger.error(`Search ${engagementType} failed:`, parsed);
@@ -807,7 +823,15 @@ export async function handleCreateCall(args: EngagementCreateArgs) {
 // silent degradation either way.
 
 export async function handleSearchEmails(args: EngagementSearchArgs) {
-  return attachSalesEmailScopeNote(await searchEngagement('emails', args), getHubSpotClientAsync);
+  return withEmailBodyCheck(await searchEngagement('emails', args), args.properties);
+}
+
+/** For every search that returns emails, whichever tool ran it. */
+async function withEmailBodyCheck<T extends { propertiesComplete: boolean }>(found: T, properties?: string[]) {
+  const result = await attachSalesEmailScopeNote(found, getHubSpotClientAsync);
+  // The note says bodies are, or may be, redacted: it matters unless only other properties were asked for.
+  const bodiesMatter = !properties?.length || properties.some((name) => /body|html|text/i.test(name));
+  return { ...result, propertiesComplete: result.propertiesComplete && !(result.notes && bodiesMatter) };
 }
 
 export async function handleGetEmail(args: { emailId: string; properties?: string[] }) {
@@ -1020,8 +1044,12 @@ interface CustomObjectSearchArgs {
   after?: string;
 }
 
-export async function handleSearchCustomObjects(args: CustomObjectSearchArgs) {
-  assertHubSpotObjectType(args.objectType, 'objectType');
+/** The names HubSpot takes for its email object. */
+const EMAIL_OBJECT_TYPE = /^(emails?|0-49)$/i;
+
+export async function handleSearchCustomObjects({ objectType, ...search }: CustomObjectSearchArgs) {
+  assertHubSpotObjectType(objectType, 'objectType');
+  const args = { ...readSearchArguments(search), objectType };
 
   try {
     const client = await getHubSpotClientAsync();
@@ -1042,7 +1070,8 @@ export async function handleSearchCustomObjects(args: CustomObjectSearchArgs) {
       validateRequestedProperties(args.objectType, args.properties),
     ]);
     logger.info(`Found ${result.results.length} ${args.objectType}`);
-    return attachPropertyValidation(sanitizeHubSpotResponse(result, `hubspot:crm/${args.objectType}`), validation);
+    const found = attachSearchValidation(sanitizeHubSpotResponse(result, `hubspot:crm/${args.objectType}`), validation, args.properties);
+    return EMAIL_OBJECT_TYPE.test(objectType) ? await withEmailBodyCheck(found, args.properties) : found;
   } catch (error) {
     const parsed = parseHubSpotError(error, { objectType: args.objectType, operation: 'search', args });
     logger.error(`Search ${args.objectType} failed:`, parsed);
