@@ -175,6 +175,19 @@ describe('search_workspace_emails handler', () => {
     expect(getEmailsMock.mock.calls[0][0].options.maxResults).toBe(3);
   });
 
+  it('follows the next page token from an empty page, wherever the caller puts it', async () => {
+    getEmailsMock.mockImplementation(async ({ options }) => options.pageToken === 'next'
+      ? { emails: [], resultSummary: { total: 0, returned: 0, hasMore: false } }
+      : { emails: [], nextPageToken: 'next', resultSummary: { total: 0, returned: 0, hasMore: true } });
+
+    expect(JSON.stringify(await handleSearchWorkspaceEmails({ query: 'x' }))).toContain('more results may follow');
+    for (const args of [{ page_token: 'next' }, { pageToken: 'next' }, { options: { page_token: 'next' } }, { options: { pageToken: 'next' } },
+      { page_token: 'next', options: { page_token: 'older' } }]) {
+      const page = await handleSearchWorkspaceEmails({ query: 'x', ...args } as Parameters<typeof handleSearchWorkspaceEmails>[0]);
+      expect(JSON.stringify(page), JSON.stringify(args)).toContain('No emails found');
+    }
+  });
+
   it('shows the thread_id of each hit under the name the thread tool takes', async () => {
     getEmailsMock.mockResolvedValue({
       emails: [{ id: 'msg-2', threadId: 'thread-9', from: 'a@example.com', to: 'b@example.com', subject: 'Hi', date: 'Mon, 1 Jan 2026' }],

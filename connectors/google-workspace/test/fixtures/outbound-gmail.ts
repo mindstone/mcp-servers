@@ -27,10 +27,11 @@ export function outboundGmailMessage(input: Parameters<typeof buildMimeMessage>[
 export function stubGmailSearch(...messages: gmail_v1.Schema$Message[]) {
   const lists: gmail_v1.Params$Resource$Users$Messages$List[] = [];
   const reads: gmail_v1.Params$Resource$Users$Messages$Get[] = [];
+  const page: { nextPageToken?: string } = {}; // A test sets the token Gmail sends with the page.
   const api = { users: { messages: {
     list: async (request: gmail_v1.Params$Resource$Users$Messages$List) => {
       lists.push(request);
-      return { data: { messages: messages.map(({ id }) => ({ id })) } };
+      return { data: { messages: messages.map(({ id }) => ({ id })), ...page } };
     },
     get: async (request: gmail_v1.Params$Resource$Users$Messages$Get) => {
       reads.push(request);
@@ -39,5 +40,5 @@ export function stubGmailSearch(...messages: gmail_v1.Schema$Message[]) {
       return { data };
     },
   } } } as unknown as gmail_v1.Gmail;
-  return { reader: new EmailService(new SearchService(), GmailAttachmentService.getInstance(), api), lists, reads };
+  return { reader: new EmailService(new SearchService(), GmailAttachmentService.getInstance(), api), lists, page, reads };
 }

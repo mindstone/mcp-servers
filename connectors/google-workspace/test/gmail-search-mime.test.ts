@@ -1,4 +1,5 @@
 import { expect, it } from 'vitest';
+import { formatEmailsAsText } from '../src/tools/gmail-handlers.js';
 import { outboundGmailMessage, stubGmailSearch } from './fixtures/outbound-gmail.js';
 
 const email = 'host@example.com';
@@ -32,6 +33,31 @@ it('prefers plain text across nested alternatives and omits the body when it was
   expect(result.emails[0].body).toBe(plain);
   const headersOnly = await reader.getEmails({ email, search: { content: query }, options: { includeBody: false } });
   expect(headersOnly.emails[0].body).toBe('');
+});
+
+it.each([
+  [true, true],
+  [false, false],
+  // Some callers send a yes/no option as text.
+  ['true' as unknown as boolean, true],
+  ['false' as unknown as boolean, false],
+])('looks everywhere only when includeSpam is yes (%j)', async (includeSpam, everywhere) => {
+  const { reader, lists } = stubGmailSearch();
+  await reader.getEmails({ email, search: { from: 'jane@example.com', includeSpam } });
+  expect(lists[0].q?.includes('in:anywhere')).toBe(everywhere);
+});
+
+it('says there is more when Gmail sends an empty page with a next page', async () => {
+  const { reader, page } = stubGmailSearch();
+  page.nextPageToken = 'next';
+  const result = await reader.getEmails({ email, search: { content: query } });
+  expect(result).toMatchObject({ emails: [], nextPageToken: 'next', resultSummary: { returned: 0, hasMore: true } });
+  expect(formatEmailsAsText(result)).toContain('page_token: "next"');
+  delete page.nextPageToken;
+  const last = await reader.getEmails({ email, search: { content: query } });
+  expect(last).not.toHaveProperty('nextPageToken');
+  expect(last.resultSummary.hasMore).toBe(false);
+  expect(formatEmailsAsText(last)).toBe('No emails found matching your search criteria.');
 });
 
 it('returns the snippet as plain text, not with the escapes Gmail sends', async () => {

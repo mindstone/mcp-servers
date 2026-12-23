@@ -13,6 +13,9 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Fixed
 
+- A Gmail search with `search.includeSpam` sent as the text `"false"` no longer adds spam and trash.
+- When Gmail returns an empty page with more results to come, a search now says so and gives the next page token, instead of reporting that nothing more exists.
+- A Gmail search now reads `options.page_token`, which the tool describes but ignored, so a caller using it moves on to the next page.
 - Gmail email previews read as plain text: an apostrophe or ampersand no longer arrives as `&#39;` or `&amp;`.
 
 ## [0.6.0] - 2026-12-21

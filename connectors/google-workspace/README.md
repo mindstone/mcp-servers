@@ -49,8 +49,8 @@ When we ported this in early 2026, Google had not published a first-party MCP se
 > "Find the email thread Alice sent yesterday about Q3 planning and reply with 'thanks, will read tonight'."
 
 Tools the host calls:
-1. `search_workspace_emails` — searches Gmail for `from:alice@... subject:"Q3 planning" newer_than:1d`.
-2. `reply_to_workspace_email` — replies on the returned thread ID with the supplied body.
+1. `search_workspace_emails` — searches Gmail for `from:alice@... subject:"Q3 planning" newer_than:1d`. Add `in:anywhere` to look in spam and trash too.
+2. `send_workspace_email` — replies to the returned message ID (`reply_to_message_id`) with the supplied body.
 
 Response (trimmed):
 

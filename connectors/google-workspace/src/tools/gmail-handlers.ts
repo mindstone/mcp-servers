@@ -484,6 +484,9 @@ export function formatEmailsAsText(result: { emails: Array<{ id: string; threadI
   const { emails, resultSummary } = result;
 
   if (emails.length === 0) {
+    if (result.nextPageToken) {
+      return wrapUntrustedContent(`No emails on this page, but more results may follow. Use page_token: "${result.nextPageToken}" to continue.`, 'google-workspace:gmail:search');
+    }
     return 'No emails found matching your search criteria.';
   }
 
@@ -694,7 +697,8 @@ export async function handleSearchWorkspaceEmails(params: SearchEmailsParams & R
   const rawParams = params as unknown as Record<string, unknown>;
   const hasAttachment = readAliasedBoolean(rawParams, 'has_attachment', 'hasAttachment');
   const isUnread = readAliasedBoolean(rawParams, 'is_unread', 'isUnread');
-  const pageToken = readAliasedString(rawParams, 'page_token', 'pageToken');
+  const pageToken = readAliasedString(rawParams, 'page_token', 'pageToken')
+    ?? readAliasedString({ ...params.options }, 'page_token', 'pageToken');
   const includeBody = readAliasedBoolean(rawParams, 'include_body', 'includeBody');
   const messageIds = readAliasedStringArray(rawParams, 'message_ids', 'messageIds');
 

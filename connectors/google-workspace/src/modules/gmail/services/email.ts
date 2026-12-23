@@ -373,10 +373,11 @@ export class EmailService {
       if (!messages.messages || messages.messages.length === 0) {
         return {
           emails: [],
+          ...(nextPageToken ? { nextPageToken } : {}), // Gmail can send an empty page with more to come.
           resultSummary: {
             total: 0,
             returned: 0,
-            hasMore: false,
+            hasMore: Boolean(nextPageToken),
             searchCriteria: search
           }
         };

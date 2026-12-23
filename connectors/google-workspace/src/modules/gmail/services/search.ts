@@ -72,7 +72,7 @@ export class SearchService {
     }
 
     // Handle spam/trash inclusion
-    if (criteria.includeSpam) {
+    if (String(criteria.includeSpam) === 'true') { // The text "false" is a no.
       queryParts.push('in:anywhere');
     }
 
