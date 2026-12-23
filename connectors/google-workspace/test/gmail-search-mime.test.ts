@@ -33,3 +33,11 @@ it('prefers plain text across nested alternatives and omits the body when it was
   const headersOnly = await reader.getEmails({ email, search: { content: query }, options: { includeBody: false } });
   expect(headersOnly.emails[0].body).toBe('');
 });
+
+it('returns the snippet as plain text, not with the escapes Gmail sends', async () => {
+  const message = outboundGmailMessage({ ...envelope, body: plain }, email, timestamp);
+  message.snippet = 'We&#39;re inviting you to Q&amp;A &quot;live&quot; &#x2014; &lt;b&gt; &unknown; &#0;';
+  const { reader } = stubGmailSearch(message);
+  const result = await reader.getEmails({ email, search: { content: query }, options: { includeBody: false } });
+  expect(result.emails[0].snippet).toBe('We\'re inviting you to Q&A "live" \u2014 <b> &unknown; &#0;');
+});

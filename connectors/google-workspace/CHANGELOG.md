@@ -11,6 +11,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 - The description of `get_workspace_calendar_event` now lists the `deleted` field it returns for a deleted or cancelled event.
 
+### Fixed
+
+- Gmail email previews read as plain text: an apostrophe or ampersand no longer arrives as `&#39;` or `&amp;`.
+
 ## [0.6.0] - 2026-12-21
 
 ### Changed

@@ -19,6 +19,7 @@ import { AttachmentResponseTransformer } from '../../attachments/response-transf
 import { AttachmentIndexService } from '../../attachments/index-service.js';
 import logger from '../../../utils/logger.js';
 import { describeApiError, isPassthroughGoogleError } from '../../../utils/apiError.js';
+import { plainGmailSnippet } from './snippet.js';
 
 type GmailMessage = gmail_v1.Schema$Message;
 
@@ -311,7 +312,7 @@ export class EmailService {
           to,
           cc: cc && cc.length > 0 ? cc : undefined,
           subject,
-          snippet: msg.snippet || undefined,
+          snippet: plainGmailSnippet(msg.snippet),
           body,
           attachments
         };
@@ -442,7 +443,7 @@ export class EmailService {
             id: email.id!,
             threadId: email.threadId!,
             labelIds: email.labelIds || undefined,
-            snippet: email.snippet || undefined,
+            snippet: plainGmailSnippet(email.snippet),
             subject,
             from,
             to,
