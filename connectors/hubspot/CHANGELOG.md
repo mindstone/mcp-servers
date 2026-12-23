@@ -37,6 +37,8 @@ are maintained manually as part of the PR review checklist.
 - Searches for calls, meetings and emails warn about unknown property names, as the other record searches do.
 - `search_hubspot_object` says when the email bodies it returns are or may be redacted, as `search_hubspot_emails` does.
 - After this connector creates or archives a property, its next search checks names against a fresh list. Before, that could take five minutes, as it still can for a change made elsewhere, such as in HubSpot itself.
+- When HubSpot rejects a value while a record is created or updated, the error lists only property names. Before, other text in HubSpot's answer, such as the rejected value, could be passed on as a name.
+- A refused search quotes an unknown argument whose name is not a plain word, with hidden characters escaped.
 
 ## [0.5.2] - 2026-12-09
 

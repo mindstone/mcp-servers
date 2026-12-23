@@ -84,7 +84,8 @@ function extractRequestIdFromDetails(details: Record<string, unknown> | undefine
   );
 }
 
-function extractInvalidProperties(details: Record<string, unknown> | undefined): string[] {
+/** The property names in a HubSpot error; anything not shaped like a name is left out, as it may be a rejected value. */
+export function extractInvalidProperties(details: Record<string, unknown> | undefined): string[] {
   const errors = Array.isArray(details?.errors) ? details.errors : [];
   const propertyNames = new Set<string>();
 

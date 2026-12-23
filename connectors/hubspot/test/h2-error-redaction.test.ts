@@ -129,6 +129,36 @@ describe('H2 HubSpot API error redaction', () => {
     expectNoRawPii(parsed);
   });
 
+  it.each(['create', 'update'])('a record %s passes on only property names from a rejected value', async (operation) => {
+    vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
+      message: 'Property values were not valid',
+      category: 'VALIDATION_ERROR',
+      errors: [
+        { context: { propertyName: ['industry', 'Customer note: please call my private mobile'] } },
+        { context: { propertyName: 'jane.customer@example.com' } },
+        { context: { propertyName: { nested: 'raw-validation-message' } } },
+      ],
+    }), { status: 400, headers: { 'content-type': 'application/json' } })));
+    vi.resetModules();
+    vi.doMock('../src/api/hubspot-client.js', async (importOriginal) => {
+      const original = await importOriginal<typeof import('../src/api/hubspot-client.js')>();
+      return { ...original, getHubSpotClientAsync: async () => new original.HubSpotClient('access-token') };
+    });
+    const { handleCreateCompany, handleUpdateCompany } = await import('../src/tools/crm-handlers.js');
+    vi.doUnmock('../src/api/hubspot-client.js');
+
+    const properties = { industry: 'nonsense' };
+    const failure = await (operation === 'create'
+      ? handleCreateCompany({ properties })
+      : handleUpdateCompany({ companyId: '1', properties })).catch((error: Error) => error.message);
+    const parsed = JSON.parse(failure as string) as Record<string, unknown>;
+
+    expect(parsed.errorCode).toBe('INVALID_PROPERTY_VALUE');
+    expect(parsed.error).toBe('Invalid property values for: industry');
+    expect(parsed.invalidProperties).toEqual(['industry']);
+    expectNoRawPii(parsed);
+  });
+
   it('includes retryAfterSeconds in RATE_LIMITED summary for numeric Retry-After headers', async () => {
     vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({
       message: 'slow down',

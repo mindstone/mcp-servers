@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { escapeUntrustedTags } from '../untrusted-content.js';
 import { MAX_SEARCH_LIST_ENTRIES } from './input-limits.js';
 
 const isText = (value: unknown) => typeof value === 'string' && value.trim() !== '';
@@ -128,6 +129,15 @@ const FILTER_INSTEAD = new Map(Object.entries({
   property: 'use propertyName', field: 'use propertyName', name: 'use propertyName', op: 'use operator', high: 'use highValue',
 }));
 
+/** An unknown argument's name can be any text: one that is not a plain name is quoted, with hidden characters and envelope tags escaped. */
+function shownName(key: string): string {
+  const name = key.slice(0, 100);
+  if (/^[\w.-]+$/.test(name)) return name;
+  const visible = JSON.stringify(name).replace(/[\p{C}\p{Zl}\p{Zp}]/gu, (hidden) =>
+    hidden.split('').map((unit) => `\\u${unit.charCodeAt(0).toString(16).padStart(4, '0')}`).join(''));
+  return escapeUntrustedTags(visible);
+}
+
 function unknownArgument(key: string, path: string, takesQuery: boolean): string {
   const name = key.toLowerCase();
   if (path) return `not part of a filter; ${FILTER_INSTEAD.get(name) ?? 'use only propertyName, operator, value, values and highValue'}`;
@@ -150,7 +160,7 @@ export function readSearchArguments<T extends object>(args: T, takesQuery = true
     const path = issue.path.join('.');
     if (path === 'query' && !takesQuery) return [`query: not an argument of this search; ${NO_QUERY_HINT}`];
     if (issue.code !== 'unrecognized_keys') return [`${path}: ${issue.message}`];
-    return issue.keys.slice(0, 5).map((key) => `${(path ? `${path}.${key}` : key).slice(0, 100)}: ${unknownArgument(key, path, takesQuery)}`);
+    return issue.keys.slice(0, 5).map((key) => `${path ? `${path}.` : ''}${shownName(key)}: ${unknownArgument(key, path, takesQuery)}`);
   }).slice(0, 5);
   throw new Error(JSON.stringify({
     error: `Nothing was searched, because of these arguments. ${problems.join('. ')}.`,

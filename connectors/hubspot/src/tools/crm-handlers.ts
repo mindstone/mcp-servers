@@ -2,6 +2,7 @@ import { getHubSpotClientAsync, SearchFilter, SearchRequest, HubSpotApiError, as
 import { injectHostMetadata } from '../utils/user-context.js';
 import {
   buildHubSpotCapabilityDeniedError,
+  extractInvalidProperties,
   parseHubSpotError as parseSharedHubSpotError,
   summariseHubSpotApiError,
   type ParsedHubSpotError,
@@ -95,12 +96,7 @@ function parseHubSpotError(
     if (category === 'VALIDATION_ERROR' || error.statusCode === 400) {
       // Check for invalid property values
       if (message.includes('Property values were not valid')) {
-        const propertyErrors = details?.errors as Array<{ context?: { propertyName?: string[] | string } }> || [];
-        const invalidProps = [...new Set(propertyErrors.flatMap((propertyError) => {
-          const propertyName = propertyError.context?.propertyName;
-          if (Array.isArray(propertyName)) return propertyName;
-          return typeof propertyName === 'string' ? [propertyName] : [];
-        }).filter((propertyName): propertyName is string => propertyName.length > 0))];
+        const invalidProps = extractInvalidProperties(details);
         return {
           error: invalidProps.length > 0
             ? `Invalid property values for: ${invalidProps.join(', ')}`
