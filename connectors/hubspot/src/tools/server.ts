@@ -246,7 +246,8 @@ export class HubSpotServer {
           inputSchema: {
             type: 'object' as const,
             properties: tool.inputSchema.properties as Record<string, object>,
-            required: tool.inputSchema.required
+            required: tool.inputSchema.required,
+            ...(tool.inputSchema.additionalProperties === false ? { additionalProperties: false } : {})
           },
           ...(tool._meta ? { _meta: tool._meta } : {}),
           ...(tool.annotations ? { annotations: tool.annotations } : {}),

@@ -195,6 +195,8 @@ Until the host has written `${HUBSPOT_CONFIG_DIR}/credentials/you@example.com.to
 
 ## Tools (106)
 
+Every record search takes `filters`, `properties`, `limit` and `after`, and all but the call, meeting and email searches take `query`; `search_hubspot_object` also needs `objectType`. Any other argument is refused, with what to send instead. For example, for `search_hubspot_deals`: `{ "filters": [{ "propertyName": "dealstage", "operator": "EQ", "value": "closedwon" }], "properties": ["dealname"], "limit": 50 }`. If you send fixed arguments, see the table in the [changelog](CHANGELOG.md).
+
 ### Account & authentication
 - `list_hubspot_accounts` — List connected HubSpot accounts and their auth status.
 - `authenticate_hubspot_account` — Returns `auth_required` so the host app opens HubSpot sign-in in the browser; retry the original request afterwards.

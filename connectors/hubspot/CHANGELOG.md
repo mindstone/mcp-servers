@@ -18,11 +18,25 @@ are maintained manually as part of the PR review checklist.
 
 ### Fixed
 
-- Record searches refuse an argument they do not know or cannot use, such as `filterGroups`, a `limit` of 0 or an empty `after`, and name it. Before, an unknown one was dropped and a wider list came back. A `null` argument or an empty `query` counts as not given.
+- Record searches refuse an argument they do not know or cannot use, name it and say what to send instead. Before, an unknown one was dropped and a wider list came back. A `null` argument, an empty `query` or an empty `after` (the first page) counts as not given, if the host passes it on. If you send fixed arguments, check for these:
+
+  | Before 0.6.0 | Send instead |
+  |---|---|
+  | `filterGroups` was ignored | `filters`, all of which must match; one search for each either-or group |
+  | `filters` given as one object was ignored | a list, also for one filter |
+  | `sorts` and `sort` were ignored | leave out, read every page with `after`, then sort |
+  | `offset`, `page` and `cursor` were ignored | `after`, with the text in `paging.next.after` |
+  | `pageSize` and `fields` were ignored | `limit`, at most 200, and `properties` |
+  | `email` or another account argument was ignored | leave out if it named the account, as the connected one is searched; `filters` on `email` to find records by address |
+  | `query` was ignored by the call, meeting and email searches | `filters`, or `search_hubspot_object` with a `query` |
+  | `limit: 0` meant 10 | a whole number, 1 to 200, or leave out for 10 |
+  | any other unknown argument, such as `status`, was ignored | `filters`, if it is a property the records must match; otherwise leave out |
+
+- The published input of every record search says what the search accepts: the parts of a filter, lists and ranges of values, and at most 10,000 entries in a list (HubSpot itself takes far fewer, as a whole search may have 3,000 characters). A list is checked up to its first bad entry, so a very long invalid one no longer fills the memory.
 - `search_hubspot_calls`, `search_hubspot_meetings` and `search_hubspot_emails` refuse a text `query`, which these three tools cannot search by, and say what to use instead. Before, the query was ignored and an unfiltered list came back.
 - Searches for calls, meetings and emails warn about unknown property names, as the other record searches do.
 - `search_hubspot_object` says when the email bodies it returns are or may be redacted, as `search_hubspot_emails` does.
-- A property just created or archived is known at once when a search checks property names. Before, it could take five minutes.
+- After this connector creates or archives a property, its next search checks names against a fresh list. Before, that could take five minutes, as it still can for a change made elsewhere, such as in HubSpot itself.
 
 ## [0.5.2] - 2026-12-09
 

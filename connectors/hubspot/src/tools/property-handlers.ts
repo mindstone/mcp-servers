@@ -69,13 +69,15 @@ export async function handleCreateProperty(args: CreatePropertyArgs) {
       options: args.options,
     });
 
-    clearPropertySchemaCache();
     logger.info(`Created property ${result.name} on ${args.objectType}`);
     return sanitizeHubSpotResponse(result, 'hubspot:properties', PROPERTY_SCHEMA_LITERAL_RULES);
   } catch (error) {
     const parsed = parseHubSpotError(error, { objectType: args.objectType, operation: 'create_property', args });
     logger.error(`Create property on ${args.objectType} failed:`, parsed);
     throw new Error(JSON.stringify(parsed));
+  } finally {
+    // Also after a failure: HubSpot may have made the change before, say, a timeout.
+    clearPropertySchemaCache();
   }
 }
 
@@ -101,7 +103,6 @@ export async function handleDeleteProperty(args: DeletePropertyArgs) {
   try {
     const client = await getHubSpotClientAsync();
     await client.deleteProperty(args.objectType, args.propertyName);
-    clearPropertySchemaCache();
     logger.info(`Archived property ${args.propertyName} on ${args.objectType}`);
 
     return {
@@ -112,6 +113,9 @@ export async function handleDeleteProperty(args: DeletePropertyArgs) {
     const parsed = parseHubSpotError(error, { objectType: args.objectType, operation: 'delete_property', args });
     logger.error(`Delete property ${args.propertyName} on ${args.objectType} failed:`, parsed);
     throw new Error(JSON.stringify(parsed));
+  } finally {
+    // Also after a failure: HubSpot may have made the change before, say, a timeout.
+    clearPropertySchemaCache();
   }
 }
 

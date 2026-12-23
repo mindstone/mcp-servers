@@ -3,6 +3,7 @@ import { describe, it, expect, beforeAll, beforeEach, afterAll } from 'vitest';
 import { mkdtempSync, writeFileSync, mkdirSync, rmSync } from 'fs';
 import { join } from 'path';
 import { tmpdir } from 'os';
+import { AjvJsonSchemaValidator } from '@modelcontextprotocol/sdk/validation/ajv';
 import {
   createMcpTestClientWithMockApi,
   resolveServerScript,
@@ -10,6 +11,8 @@ import {
   type MockApiServer,
   type MockRequest,
 } from './fixtures/mcp-test-harness.js';
+import { MAX_SEARCH_LIST_ENTRIES } from '../src/tools/input-limits.js';
+import { readSearchArguments } from '../src/tools/search-arguments.js';
 
 /** Tool, object type, and the arguments the tool needs besides the shared ones. */
 const SEARCHES: Array<[tool: string, objectType: string, extra?: Record<string, string>]> = [
@@ -152,10 +155,11 @@ describe('HubSpot MCP - record searches', () => {
     expect((await client.callToolJson<Answer>(tool, { ...extra })).notes).toBeUndefined();
   });
 
-  it.each(SEARCHES)('%s takes null and a blank query as not given', async (tool, _type, extra) => {
+  it.each(SEARCHES)('%s takes null, a blank query and a blank after as not given', async (tool, _type, extra) => {
     await client.callToolJson(tool, { ...extra, query: null, filters: null, properties: null, limit: null, after: null });
-    await client.callToolJson(tool, { ...extra, query: '  ', filters: FILTERS });
-    expect(searches().map(({ body }) => body)).toEqual([{ limit: 10 }, { limit: 10, filterGroups: [{ filters: FILTERS }] }]);
+    await client.callToolJson(tool, { ...extra, query: '  ', after: '', filters: FILTERS });
+    await client.callToolJson(tool, { ...extra, after: ' ' });
+    expect(searches().map(({ body }) => body)).toEqual([{ limit: 10 }, { limit: 10, filterGroups: [{ filters: FILTERS }] }, { limit: 10 }]);
   });
 
   it.each(SEARCHES)('%s refuses an argument it does not know, before it searches', async (tool, _type, extra) => {
@@ -163,25 +167,132 @@ describe('HubSpot MCP - record searches', () => {
     expect(result.isError).toBe(true);
     expect(JSON.stringify(result.content)).toContain('INVALID_ARGUMENTS');
     expect(JSON.stringify(result.content)).toContain('filterGroups');
-    expect(/Use only .*query/.test(JSON.stringify(result.content))).toBe(!NO_TEXT_SEARCH.some((type) => tool.endsWith(type)));
+    expect(/use only .*query/.test(JSON.stringify(result.content))).toBe(!NO_TEXT_SEARCH.some((type) => tool.endsWith(type)));
     expect(mockApi.requestLog).toEqual([]);
   });
 
-  it.each([
-    ['filters that are not a list', { filters: { propertyName: 'kind', operator: 'EQ', value: 'new' } }, 'filters'],
-    ['a filter with a wrong field', { filters: [{ property: 'kind', operator: 'EQ', value: 'new' }] }, 'filters.0.property'],
-    ['a filter without a value', { filters: [{ propertyName: 'kind', operator: 'EQ' }] }, 'filters.0'],
-    ['a limit of 0', { limit: 0 }, 'limit'],
-    ['a query that is not text', { query: 5 }, 'query'],
-    ['properties that are not a list', { properties: 'kind' }, 'properties'],
-    ['an empty cursor', { after: '' }, 'after'],
-  ])('refuses %s on each kind of search', async (_name, args, named) => {
-    for (const [tool, , extra] of [SEARCHES[2], SEARCHES[9], SEARCHES[12]]) {
-      const result = await client.callToolRaw(tool, { ...extra, ...args });
-      expect(result.isError, tool).toBe(true);
-      expect(JSON.stringify(result.content), tool).toContain(`${named}:`);
-    }
+  // Each argument 0.5.2 dropped, changed or passed on unchecked, and what its refusal says to send instead.
+  const REFUSED: Array<[args: Record<string, unknown>, refusal: string]> = [
+    [{ filterGroups: [{ filters: FILTERS }] }, 'filterGroups: not an argument of this search; use filters, all of which must match; for groups of which any may match, make one search for each group'],
+    ...['filter', 'where'].map((name): [Record<string, unknown>, string] => [{ [name]: FILTERS }, `${name}: not an argument of this search; use filters, a list of`]),
+    ...['sorts', 'sort', 'sortBy', 'orderBy'].map((name): [Record<string, unknown>, string] => [{ [name]: ['kind'] }, `${name}: not an argument of this search; these searches cannot sort; leave it out, read every page with after, then sort`]),
+    ...['offset', 'page', 'cursor', 'pageToken'].map((name): [Record<string, unknown>, string] => [{ [name]: 10 }, `${name}: not an argument of this search; use after, with the text in paging.next.after`]),
+    ...['pageSize', 'count', 'maxResults'].map((name): [Record<string, unknown>, string] => [{ [name]: 10 }, `${name}: not an argument of this search; use limit, at most 200`]),
+    ...['fields', 'property', 'select'].map((name): [Record<string, unknown>, string] => [{ [name]: ['kind'] }, `${name}: not an argument of this search; use properties, a list of names`]),
+    ...['email', 'account', 'accountEmail'].map((name): [Record<string, unknown>, string] => [{ [name]: 'jane@example.com' }, `${name}: not an argument of this search; leave it out: the connected account is searched. To find records by email address, use filters`]),
+    [{ associations: ['deals'] }, 'associations: not an argument of this search; searches do not return associations; leave it out and call get_hubspot_associations'],
+    [{ colour: 'red' }, 'colour: not an argument of this search; if it is a property the records must match, put it in filters; otherwise leave it out'],
+    [{ toString: null }, 'toString: not an argument of this search'],
+    [{ toString: 1 }, 'toString: not an argument of this search; if it is a property'],
+    [{ filters: FILTERS[0] }, 'filters: must be a list of { propertyName, operator, value }, also for a single filter'],
+    [{ filters: ['kind'] }, 'filters.0: must be { propertyName, operator, value }'],
+    [{ filters: [{ property: 'kind', operator: 'EQ', value: 'new' }] }, 'filters.0.propertyName: must be a property name. filters.0.property: not part of a filter; use propertyName'],
+    [{ filters: [{ ...FILTERS[0], extra: 1 }] }, 'filters.0.extra: not part of a filter; use only propertyName, operator, value, values and highValue'],
+    [{ filters: [{ ...FILTERS[0], propertyName: ' ' }] }, 'filters.0.propertyName: must be a property name'],
+    [{ filters: [{ propertyName: 'kind', value: 'new' }] }, 'filters.0.operator: must be an operator, such as EQ'],
+    [{ filters: [{ propertyName: 'kind', operator: 'EQ' }] }, 'filters.0: needs a value (for IN and NOT_IN: values, a list; for BETWEEN: value and highValue)'],
+    [{ filters: [{ propertyName: 'kind', operator: 'EQ', value: {} }] }, 'filters.0.value: must be text, a number, or true or false, or a list of these'],
+    [{ filters: [{ propertyName: 'kind', operator: 'IN', values: 'new' }] }, 'filters.0.values: must be a list, such as'],
+    [{ filters: [{ propertyName: 'kind', operator: 'IN', values: ['new', null] }] }, 'filters.0.values.1: must be text, a number, or true or false'],
+    [{ filters: [{ ...FILTERS[0], operator: 'BETWEEN', highValue: [] }] }, 'filters.0.highValue: must be text, a number, or true or false'],
+    [{ properties: 'kind' }, 'properties: must be a list of property names, such as'],
+    [{ properties: ['kind', ''] }, 'properties.1: must be a property name'],
+    ...[0, 1.5, '5'].map((limit): [Record<string, unknown>, string] => [{ limit }, 'limit: must be a whole number, 1 to 200; leave it out for 10']),
+    [{ after: 5 }, 'after: must be the text in paging.next.after of the page before; leave it out for the first page'],
+  ];
+  const ONE_OF_EACH_KIND = [SEARCHES[2], SEARCHES[9], SEARCHES[12]];
+  const refusal = async (tool: string, args: Record<string, unknown>) => {
+    const result = await client.callToolRaw(tool, args);
+    expect(result.isError, tool).toBe(true);
     expect(mockApi.requestLog).toEqual([]);
+    return JSON.parse((result.content as Array<{ text: string }>)[0].text) as { error: string; errorCode: string; suggestion: string };
+  };
+
+  it.each(REFUSED)('refuses %j and says what to send instead', async (args, text) => {
+    for (const [tool, , extra] of ONE_OF_EACH_KIND) {
+      const { error, errorCode } = await refusal(tool, { ...extra, ...args });
+      expect(errorCode).toBe('INVALID_ARGUMENTS');
+      expect(error).toContain(`Nothing was searched, because of these arguments. ${text}`);
+    }
+  });
+
+  it.each(['q', 'search', 'searchTerm', 'text'])('names the way to search by text when given %s', async (name) => {
+    expect((await refusal('search_hubspot_deals', { [name]: 'x' })).error).toContain(`${name}: not an argument of this search; use query.`);
+    expect((await refusal('search_hubspot_calls', { [name]: 'x' })).error).toContain(`${name}: not an argument of this search; use filters, or search_hubspot_object, which takes a query.`);
+  });
+
+  it('says what to do about a query that is not text', async () => {
+    expect((await refusal('search_hubspot_deals', { query: 5 })).error).toContain('query: must be text');
+    expect((await refusal('search_hubspot_calls', { query: 5 })).error).toContain('query: not an argument of this search; use filters, or search_hubspot_object');
+  });
+
+  it('does not tell the caller to drop what the tool requires', async () => {
+    const { suggestion } = await refusal('search_hubspot_object', { objectType: 'contacts', limit: 0 });
+    expect(suggestion).toContain('Besides what the tool requires, use only filters');
+  });
+
+  it('names the search for another object type', async () => {
+    expect((await refusal('search_hubspot_deals', { objectType: 'contacts' })).error).toContain('objectType: not an argument of this search; this tool searches one type; use search_hubspot_object');
+  });
+
+  it('publishes for every search what it accepts and refuses', async () => {
+    const ajv = new AjvJsonSchemaValidator();
+    const accepted: Array<Record<string, unknown>> = [
+      {},
+      { query: 'rollout', filters: FILTERS, properties: ['kind'], limit: 200, after: 'two' },
+      { filters: [], properties: [], after: '' },
+      { filters: [{ propertyName: 'kind', operator: 'HAS_PROPERTY' }, { propertyName: 'kind', operator: 'NOT_IN', values: ['a', 1, true] }] },
+      { filters: [{ propertyName: 'n', operator: 'BETWEEN', value: 1, highValue: 9 }, { propertyName: 'kind', operator: 'IN', value: ['a'] }] },
+      { properties: Array.from({ length: MAX_SEARCH_LIST_ENTRIES }, () => 'kind') },
+    ];
+    const tooLong = { properties: Array.from({ length: MAX_SEARCH_LIST_ENTRIES + 1 }, () => 'kind') };
+    const tools = await client.listTools();
+    for (const [name, , extra] of SEARCHES) {
+      const { inputSchema } = tools.find((tool) => tool.name === name)!;
+      const valid = ajv.getValidator(inputSchema);
+      const takesQuery = 'query' in (inputSchema.properties ?? {});
+      for (const { query, ...args } of accepted) {
+        const given = { ...extra, ...args, ...(takesQuery && query ? { query } : {}) };
+        expect(valid(given), name).toMatchObject({ valid: true });
+        expect((await client.callToolRaw(name, given)).isError, name).toBeFalsy();
+      }
+      for (const args of [...REFUSED.map(([refused]) => refused), tooLong]) {
+        // A schema cannot say, without repeating every operator, which of them need a value.
+        if (JSON.stringify(args) === '{"filters":[{"propertyName":"kind","operator":"EQ"}]}') continue;
+        expect(valid({ ...extra, ...args }).valid, `${name} ${JSON.stringify(args).slice(0, 80)}`).toBe(false);
+      }
+    }
+  });
+
+  it('refuses a list that is too long before it looks at an entry, and stops at the first bad entry', async () => {
+    const bad = (length: number) => Array.from({ length }, () => '');
+    const long = MAX_SEARCH_LIST_ENTRIES + 1;
+    const message = `has ${long} entries, over the limit of ${MAX_SEARCH_LIST_ENTRIES}; send far fewer, as HubSpot takes at most 3,000 characters for a whole search`;
+    const filter = { propertyName: 'kind', operator: 'IN' };
+    for (const [args, text] of [
+      [{ properties: bad(long) }, `properties: ${message}`],
+      [{ filters: bad(long) }, `filters: ${message}`],
+      [{ filters: [{ ...filter, values: bad(long) }] }, `filters.0.values: ${message}`],
+      [{ filters: [{ ...filter, value: bad(long) }] }, `filters.0.value: ${message}`],
+      [{ properties: bad(3) }, 'properties.0: must be a property name'],
+      [{ filters: bad(3) }, 'filters.0: must be { propertyName, operator, value }'],
+    ] as const) {
+      expect((await refusal('search_hubspot_deals', args)).error).toBe(`Nothing was searched, because of these arguments. ${text}.`);
+    }
+  });
+
+  it('looks at no entry of a list that is too long, and at none after the first bad one', () => {
+    for (const [length, looks] of [[MAX_SEARCH_LIST_ENTRIES + 1, 0], [50, 1]]) {
+      let looked = 0;
+      const properties = new Proxy(Array.from({ length }, () => ''), {
+        get: (list, key, self) => {
+          if (typeof key === 'string' && /^\d+$/.test(key)) looked += 1;
+          return Reflect.get(list, key, self) as unknown;
+        },
+      });
+      expect(() => readSearchArguments({ properties })).toThrow('INVALID_ARGUMENTS');
+      expect(looked).toBe(looks);
+    }
   });
 
   it('still takes a filter that needs no value, a list of values and a range', async () => {

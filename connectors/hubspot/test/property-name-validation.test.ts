@@ -3,14 +3,16 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 const searchObjectsMock = vi.fn();
 const getObjectMock = vi.fn();
 const listPropertiesMock = vi.fn();
+const createPropertyMock = vi.fn(async () => ({ name: 'region' }));
+const deletePropertyMock = vi.fn(async () => undefined);
 
 vi.mock('../src/api/hubspot-client.js', () => ({
   getHubSpotClientAsync: vi.fn(async () => ({
     searchObjects: searchObjectsMock,
     getObject: getObjectMock,
     listProperties: listPropertiesMock,
-    createProperty: async () => ({ name: 'region' }),
-    deleteProperty: async () => undefined,
+    createProperty: createPropertyMock,
+    deleteProperty: deletePropertyMock,
   })),
   // Re-export the error class shape used by crm-handlers' parseHubSpotError.
   HubSpotApiError: class HubSpotApiError extends Error {
@@ -68,6 +70,7 @@ function findSuggestion(
 describe('CRM read property-name validation', () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    listPropertiesMock.mockReset();
     clearPropertySchemaCache();
     searchObjectsMock.mockResolvedValue({ results: [{ id: '1', properties: {} }] });
     getObjectMock.mockResolvedValue({ id: '1', properties: {} });
@@ -120,6 +123,63 @@ describe('CRM read property-name validation', () => {
       mockTicketSchema();
       await handleDeleteProperty({ objectType: 'ticket', propertyName: 'region' });
       expect(await complete()).toBe(false);
+    });
+
+    describe('when a property changes while a search is still reading the names', () => {
+      const change = {
+        created: () => handleCreateProperty({ objectType: 'ticket', name: 'region', label: 'Region', type: 'string', fieldType: 'text', groupName: 'g' }),
+        archived: () => handleDeleteProperty({ objectType: 'ticket', propertyName: 'region' }),
+      };
+      const withRegion = { results: [...TICKET_PROPERTIES, { name: 'region' }] };
+      const without = { results: TICKET_PROPERTIES };
+      const search = async () => (await handleSearchTickets({ properties: ['region'] })).propertiesComplete;
+      const reads = (count: number) => vi.waitFor(() => expect(listPropertiesMock).toHaveBeenCalledTimes(count));
+
+      /** One search reads the old names, the property changes, and a second search reads the new ones. */
+      async function overlap(kind: 'created' | 'archived') {
+        const [before, after] = kind === 'created' ? [without, withRegion] : [withRegion, without];
+        const finish: Array<() => void> = [];
+        for (const names of [before, after]) {
+          listPropertiesMock.mockImplementationOnce(() => new Promise((resolve) => finish.push(() => resolve(names))));
+        }
+        // A third read would mean the second one was not kept.
+        listPropertiesMock.mockRejectedValue(new Error('read again'));
+        const first = search();
+        await reads(1);
+        await change[kind]();
+        const second = search();
+        await reads(2);
+        return { first, second, finishFirst: finish[0], finishSecond: finish[1], known: kind === 'created' };
+      }
+
+      it.each(['created', 'archived'] as const)('keeps the new names after one is %s and the old read ends last', async (kind) => {
+        const { first, second, finishFirst, finishSecond, known } = await overlap(kind);
+        finishSecond();
+        expect(await second).toBe(known);
+        finishFirst();
+        await first;
+        expect(await search()).toBe(known);
+        expect(listPropertiesMock).toHaveBeenCalledTimes(2);
+      });
+
+      it.each(['created', 'archived'] as const)('waits for the new names after one is %s and the old read ends first', async (kind) => {
+        const { first, second, finishFirst, finishSecond, known } = await overlap(kind);
+        finishFirst();
+        await first;
+        const third = search();
+        finishSecond();
+        expect([await second, await third]).toEqual([known, known]);
+        expect(listPropertiesMock).toHaveBeenCalledTimes(2);
+      });
+
+      it.each(['created', 'archived'] as const)('reads the names again after one failed to be %s, since HubSpot may still have done it', async (kind) => {
+        const known = kind === 'created';
+        listPropertiesMock.mockResolvedValueOnce(known ? without : withRegion).mockResolvedValueOnce(known ? withRegion : without);
+        expect(await search()).toBe(!known);
+        (known ? createPropertyMock : deletePropertyMock).mockRejectedValueOnce(new Error('timed out'));
+        await expect(change[kind]()).rejects.toThrow();
+        expect(await search()).toBe(known);
+      });
     });
 
     it('does NOT warn when no properties are requested', async () => {

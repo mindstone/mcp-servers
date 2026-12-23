@@ -2,10 +2,11 @@ export const MAX_FAN_OUT = 100;
 export const MAX_STRING_BODY_LENGTH = 1_048_576;
 
 /**
- * Bounds for a CRM read/search tool's `properties` array (DoS hardening).
- * Single source of truth shared by the input-schema cap (definitions.ts) and
- * the runtime property-name validation path (property-validation.ts) so the
- * schema-level cap and what validation actually processes stay in lockstep.
+ * Bounds for the `properties` array of a CRM read tool (DoS hardening), in its
+ * input schema (definitions.ts), and for how many names, of a read or a search,
+ * property-validation.ts checks. A record search takes a longer list, up to
+ * MAX_SEARCH_LIST_ENTRIES; names past these bounds go to HubSpot unchecked, and
+ * the answer says so with `propertiesComplete: false`.
  * Generous enough not to break a legitimate "fetch all properties" request
  * (a portal has ~50-150 properties).
  */
@@ -13,14 +14,24 @@ export const MAX_REQUESTED_PROPERTIES = 200;
 export const MAX_REQUESTED_PROPERTY_NAME_LENGTH = 256;
 
 /**
- * Ready-to-spread JSON Schema fragment for a read/search `properties` array.
- * Spread into each tool's schema so all CRM reads cap identically.
+ * Ready-to-spread JSON Schema fragment for a read tool's `properties` array.
+ * Spread into each tool's schema so all of them cap identically.
  */
 export const PROPERTIES_ARRAY_SCHEMA = {
   type: 'array' as const,
   items: { type: 'string' as const, maxLength: MAX_REQUESTED_PROPERTY_NAME_LENGTH },
   maxItems: MAX_REQUESTED_PROPERTIES,
 };
+
+/**
+ * Most entries in a list given to a record search (properties, filters, values). It only bounds the
+ * work on a list HubSpot would refuse anyway: HubSpot answers 400 to a search body over 3,000
+ * characters, and 10,000 entries take at least 20,000. It also equals the 10,000 custom properties
+ * for a whole account in HubSpot's example of an account's limits (1,000 for one object type).
+ * https://developers.hubspot.com/docs/api-reference/latest/crm/search-the-crm
+ * https://developers.hubspot.com/docs/api-reference/latest/crm/limits-tracking/guide
+ */
+export const MAX_SEARCH_LIST_ENTRIES = 10_000;
 
 export type InputTooLargePayload = {
   status: 'error';

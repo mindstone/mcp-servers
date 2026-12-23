@@ -1,4 +1,5 @@
 import { MAX_FAN_OUT, MAX_STRING_BODY_LENGTH, PROPERTIES_ARRAY_SCHEMA } from './input-limits.js';
+import { searchInputSchema } from './search-arguments.js';
 
 export interface ToolMetadata {
   name: string;
@@ -17,15 +18,9 @@ export interface ToolMetadata {
     type: 'object';
     properties: Record<string, unknown>;
     required?: string[];
+    additionalProperties?: false;
   };
 }
-
-const searchPaginationProperties = {
-  after: {
-    type: 'string',
-    description: 'Pagination cursor from paging.next.after. Repeat the same search with this value until paging.next.after is absent.'
-  }
-};
 
 /** For hosts that use an answer with nobody reading it: a search answers its filters and query or fails, says when a requested property may be missing, and is read to its last page. */
 const completeSearchAnswer = {
@@ -165,27 +160,7 @@ COMMON PROPERTIES to request: email, firstname, lastname, phone, company, jobtit
     aliases: ['find_contacts', 'query_contacts'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search across name/email' },
-        filters: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              propertyName: { type: 'string' },
-              operator: { type: 'string', enum: ['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE', 'CONTAINS_TOKEN', 'IN'] },
-              value: { type: 'string' }
-            }
-          },
-          description: 'Filter criteria for precise matching'
-        },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return (default: basic info)' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search across name/email')
   },
   {
     name: 'get_hubspot_contact',
@@ -327,16 +302,7 @@ COMMON PROPERTIES to request: name, domain, industry, numberofemployees, annualr
     aliases: ['find_companies', 'query_companies'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search by company name' },
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search by company name')
   },
   {
     name: 'get_hubspot_company',
@@ -464,16 +430,7 @@ COMMON PROPERTIES: dealname, amount, dealstage, pipeline, closedate, hubspot_own
     aliases: ['find_deals', 'query_deals'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search by deal name' },
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search by deal name')
   },
   {
     name: 'get_hubspot_deal',
@@ -600,16 +557,7 @@ export const ticketTools: ToolMetadata[] = [
     aliases: ['find_tickets', 'query_tickets'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Search query text' },
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Search query text')
   },
   {
     name: 'get_hubspot_ticket',
@@ -701,27 +649,7 @@ COMMON PROPERTIES to request: hs_lead_name, hs_lead_status, hs_pipeline, hs_pipe
     aliases: ['find_leads', 'query_leads'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search by lead name' },
-        filters: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              propertyName: { type: 'string' },
-              operator: { type: 'string', enum: ['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE', 'CONTAINS_TOKEN', 'IN'] },
-              value: { type: 'string' }
-            }
-          },
-          description: 'Filter criteria for precise matching'
-        },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return (default: basic info)' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search by lead name')
   },
   {
     name: 'get_hubspot_lead',
@@ -857,16 +785,7 @@ export const taskTools: ToolMetadata[] = [
     description: 'Search for tasks in HubSpot',
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search across the task subject and body' },
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search across the task subject and body')
   },
   {
     name: 'get_hubspot_task',
@@ -950,27 +869,7 @@ Text search (query) matches against hs_note_body. Use filters for precise matchi
     aliases: ['find_notes', 'query_notes'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search across the note body' },
-        filters: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              propertyName: { type: 'string' },
-              operator: { type: 'string', enum: ['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE', 'CONTAINS_TOKEN', 'IN'] },
-              value: { type: 'string' }
-            }
-          },
-          description: 'Filter criteria for precise matching'
-        },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return (default: basic info)' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search across the note body')
   },
   {
     name: 'get_hubspot_note',
@@ -1561,15 +1460,7 @@ PROPERTIES to request:
     aliases: ['find_hubspot_calls', 'get_hubspot_calls'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema()
   },
   {
     name: 'search_hubspot_meetings',
@@ -1596,15 +1487,7 @@ PROPERTIES to request:
     aliases: ['find_hubspot_meetings', 'get_hubspot_meetings'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema()
   },
   {
     name: 'get_hubspot_call',
@@ -1675,15 +1558,7 @@ EXAMPLE FILTERS:
     aliases: ['find_hubspot_emails', 'get_hubspot_emails', 'search_sales_emails'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        filters: { type: 'array', items: { type: 'object' }, description: 'Filter criteria' },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema()
   },
   {
     name: 'get_hubspot_email',
@@ -1871,28 +1746,7 @@ RETURNS: Array of products with id and properties`,
     aliases: ['find_products', 'search_products', 'list_products'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search (searches name and SKU)' },
-        filters: {
-          type: 'array',
-          description: 'Filter criteria (same syntax as contacts/deals)',
-          items: {
-            type: 'object',
-            properties: {
-              propertyName: { type: 'string' },
-              operator: { type: 'string', enum: ['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE', 'CONTAINS_TOKEN', 'HAS_PROPERTY', 'NOT_HAS_PROPERTY'] },
-              value: { type: 'string' }
-            },
-            required: ['propertyName', 'operator', 'value']
-          }
-        },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search (searches name and SKU)')
   },
   {
     name: 'get_hubspot_product',
@@ -1998,28 +1852,7 @@ RETURNS: Array of line items`,
     aliases: ['find_line_items', 'search_line_items'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        query: { type: 'string', description: 'Free-text search across the line item name' },
-        filters: {
-          type: 'array',
-          description: 'Filter criteria',
-          items: {
-            type: 'object',
-            properties: {
-              propertyName: { type: 'string' },
-              operator: { type: 'string', enum: ['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE', 'HAS_PROPERTY', 'NOT_HAS_PROPERTY'] },
-              value: { type: 'string' }
-            },
-            required: ['propertyName', 'operator', 'value']
-          }
-        },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
-        limit: { type: 'number', description: 'Max results (default 10)' },
-        ...searchPaginationProperties
-      }
-    }
+    inputSchema: searchInputSchema('Free-text search across the line item name')
   },
   {
     name: 'get_hubspot_line_item',
@@ -2119,29 +1952,9 @@ REQUIRES the crm.objects.custom.read OAuth scope for custom object types. On a 4
     aliases: ['search_hubspot_custom_objects', 'search_custom_objects'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
-    inputSchema: {
-      type: 'object',
-      properties: {
-        objectType: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$', description: 'Object type name (e.g. "contacts", "p_widgets", "2-1234567")' },
-        query: { type: 'string', description: 'Free-text search across the object\'s searchable properties' },
-        filters: {
-          type: 'array',
-          items: {
-            type: 'object',
-            properties: {
-              propertyName: { type: 'string' },
-              operator: { type: 'string', enum: ['EQ', 'NEQ', 'LT', 'LTE', 'GT', 'GTE', 'CONTAINS_TOKEN', 'IN'] },
-              value: { type: 'string' }
-            }
-          },
-          description: 'Filter criteria for precise matching'
-        },
-        properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return (default: basic info)' },
-        limit: { type: 'number', description: 'Max results (default 10, max 100)' },
-        ...searchPaginationProperties
-      },
-      required: ['objectType']
-    }
+    inputSchema: searchInputSchema('Free-text search across the object\'s searchable properties', {
+      objectType: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$', description: 'Object type name (e.g. "contacts", "p_widgets", "2-1234567")' }
+    })
   },
   {
     name: 'get_hubspot_object',

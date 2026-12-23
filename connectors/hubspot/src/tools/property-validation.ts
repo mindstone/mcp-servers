@@ -113,15 +113,17 @@ async function getKnownProperties(objectType: string): Promise<CacheEntry> {
       lowerToOriginal,
       expiresAt: Date.now() + TTL_MS,
     };
-    cache.set(objectType, entry);
     return entry;
   })();
 
   inFlight.set(objectType, fetchPromise);
   try {
-    return await fetchPromise;
+    const entry = await fetchPromise;
+    if (inFlight.get(objectType) === fetchPromise) cache.set(objectType, entry);
+    return entry;
   } finally {
-    inFlight.delete(objectType);
+    // After a clear, a newer fetch may be the current one: this one then stores and removes nothing.
+    if (inFlight.get(objectType) === fetchPromise) inFlight.delete(objectType);
   }
 }
 
@@ -156,15 +158,14 @@ const MAX_EDIT_RATIO = 0.34;
  * DoS bounds (Medium-severity hardening). The validation path runs an O(n*m)
  * edit-distance over the property catalog, so unbounded model-supplied input
  * could pin CPU/heap. These caps bound the work BY CONSTRUCTION while staying
- * generous for legitimate use (a portal has ~50-150 properties). The same
- * `properties` array caps are mirrored into the tool input schemas
- * (`MAX_VALIDATED_PROPERTIES` -> `maxItems`, `MAX_PROPERTY_NAME_LENGTH` ->
- * item `maxLength`) so they stay in lockstep — see PROPERTIES_SCHEMA_BOUNDS.
+ * generous for legitimate use (a portal has ~50-150 properties). The read tools
+ * publish the same caps in their input schemas. A record search takes a longer
+ * list; names past these caps are not checked, and its answer says so.
  */
 /**
  * Max number of requested names actually processed through validation, and the
  * per-name length cap. Single source of truth lives in input-limits.ts (shared
- * with the tool input schemas) so the schema cap and the runtime cap match.
+ * with the input schemas of the read tools).
  */
 const MAX_VALIDATED_PROPERTIES = MAX_REQUESTED_PROPERTIES;
 const MAX_PROPERTY_NAME_LENGTH = MAX_REQUESTED_PROPERTY_NAME_LENGTH;
