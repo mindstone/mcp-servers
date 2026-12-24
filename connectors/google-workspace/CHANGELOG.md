@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.2] - 2026-12-24
+
+### Changed
+
+- Gmail search can now watch for new received mail, so an automation can start when a matching email arrives without asking a model to check.
+
 ### Added
 
 - Gmail search offers a received-mail watch with literal subject matching and metadata-only checks.
