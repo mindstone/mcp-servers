@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.7] - 2026-12-24
+
+### Changed
+
+- Outlook mail search can now watch for new received mail, so an automation can start when a matching email arrives without asking a model to check.
+
 ### Added
 
 - Email search offers a received-mail watch with literal subject matching and IDs that survive folder moves within a mailbox.
