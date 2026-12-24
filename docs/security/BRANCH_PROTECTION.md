@@ -16,7 +16,7 @@ Configured under `Settings → Rules → Rulesets`, in the ruleset `main: pull r
 | Setting | Chosen value | Rationale |
 |---|---|---|
 | Require a pull request before merging | **On** | The owner's decision, 2026-11-04. |
-| Required approving reviews | **0** | Review happens while the code is written, through the AI review chain (cross-family adversarial review on releases; CHIEF_ENGINEER-style review on Rebel-side work), not through GitHub review clicks. |
+| Required approving reviews | **0** | Review happens while the code is written, through the AI review chain (cross-family adversarial review on releases, unless a named Mindstone maintainer explicitly decides to release without it; CHIEF_ENGINEER-style review on Rebel-side work), not through GitHub review clicks. |
 | Allowed merge methods | **Merge, squash, rebase** | `mcp:release` and the fleet's merge both use merge commits. |
 | Require status checks to pass | **On**, from GitHub Actions only: `secret-scan`, `Catalogue is up to date`, `One-click install blocks match server.json`, `Discover connectors for status-check`, `server.json registry validation`, `package version bumps require a CHANGELOG entry`, `package version bumps land only via release tooling` | Blocks a merge on a failed check. All six older checks passed on 25 of 25 recently merged PRs, releases included, before they became binding for admins. |
 | Require branches to be up to date before merging | **On** (strict checks) | Closes the merge-train substitution gap; re-runs the drift checks against current `main` before merge. |
@@ -41,7 +41,7 @@ Configure under `Settings → Tags → Add rule`. Tags are cut for archival / ch
 
 The `npm-publish` environment **exists** and is required by `release.yml`'s `publish-npm` job (it is part of npm's Trusted Publishing trust configuration).
 
-- **Required reviewers: none — BY DESIGN.** Under the AI-only release policy (decision 2026-06-11), publish approval is machine-validated: §13 AI security review with a cross-family adversarial pass, the `Release-Gate` trailer gate in `release.yml`, the Rebel-side trailer audit, and per-publish Slack alerting. See [`docs/PUBLISH_APPROVAL_PROCESS.md`](../PUBLISH_APPROVAL_PROCESS.md) for the full chain and for what the model does and does not claim.
+- **Required reviewers: none — BY DESIGN.** Under the AI-only release policy (decision 2026-06-11), publish approval is machine-validated: §13 AI security review with a cross-family adversarial pass (unless a named Mindstone maintainer explicitly decides to release without it), the `Release-Gate` trailer gate in `release.yml`, the Rebel-side trailer audit, and per-publish Slack alerting. See [`docs/PUBLISH_APPROVAL_PROCESS.md`](../PUBLISH_APPROVAL_PROCESS.md) for the full chain and for what the model does and does not claim.
 - Adding a required reviewer to this environment is a **policy change**, not a hardening tweak — it reintroduces a human bottleneck the team explicitly removed. Do not add one without revisiting that decision.
 - No `NPM_TOKEN` or other npm credential exists in this environment (or anywhere in the repo). Trusted Publishing OIDC is the only auth path.
 
