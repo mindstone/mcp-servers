@@ -179,6 +179,18 @@ Gmail query syntax: from:, to:, subject:, has:attachment, is:unread, after:YYYY-
 Each result shows its id (message id) and thread_id. Use get_workspace_email_thread with that thread_id (or the message id) to get the full conversation.`,
     aliases: ['search_emails', 'find_emails', 'query_emails'],
     annotations: { readOnlyHint: true },
+    _meta: { 'watch/triggers': { version: 1, triggers: [{
+      id: 'email_subject',
+      title: 'New Gmail message by subject',
+      description: 'Runs when you receive an email whose subject contains the text you enter, including mail filed by a filter.',
+      sentence: 'When a new Gmail message arrives with a subject containing “{subject}”',
+      params: [{ name: 'subject', label: 'Subject text', placeholder: 'Project update', required: true }],
+      arguments: { watch_received: true, return_json: true, max_results: 25 },
+      items: ['emails'],
+      continuation: ['nextPageToken'],
+      id_field: ['id'],
+      match: [{ field: ['subject'], contains: '{subject}' }],
+    }] } },
     inputSchema: {
       type: 'object',
       properties: {
@@ -196,6 +208,10 @@ Each result shows its id (message id) and thread_id. Use get_workspace_email_thr
         max_results: {
           type: 'number',
           description: 'Maximum emails to return (default: 10, max: 100)'
+        },
+        watch_received: {
+          type: 'boolean',
+          description: 'Return a recent received-mail page as JSON with subject and IDs only. Use only email, watch_received, return_json, and max_results.'
         },
         limit: {
           type: 'number',

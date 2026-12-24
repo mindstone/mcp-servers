@@ -111,6 +111,29 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
     return this.withClient(params.email, () => this.emailService.getEmails(params));
   }
 
+  async getReceivedWatchPage(email: string, maxResults: number) {
+    const { users: { messages } } = await this.getGmailClient(email);
+    const { data } = await messages.list({
+      userId: 'me', q: '-in:drafts', maxResults, fields: 'messages(id),nextPageToken',
+    });
+    const page = await Promise.all((data.messages ?? []).map(async ({ id }) => {
+      if (!id) throw new Error('Gmail returned a watch message without an ID.');
+      const { data: message } = await messages.get({
+        userId: 'me', id, format: 'metadata', metadataHeaders: ['Subject'],
+        fields: 'id,threadId,labelIds,payload(headers)',
+      });
+      if (message.id !== id) throw new Error('Gmail returned an unexpected watch message ID.');
+      const labels = message.labelIds ?? [];
+      // Check message labels. A sent message can also be present in the inbox.
+      if (labels.includes('DRAFT') || (labels.includes('SENT') && !labels.includes('INBOX'))) {
+        return [];
+      }
+      const subject = message.payload?.headers?.find(header => header.name?.toLowerCase() === 'subject')?.value ?? '';
+      return [{ id, threadId: message.threadId, subject }];
+    }));
+    return { emails: page.flat(), nextPageToken: data.nextPageToken ?? undefined };
+  }
+
   async getMessage(email: string, messageId: string, additionalHeaders?: string[]) {
     return this.withClient(email, () => this.emailService.getMessage(email, messageId, additionalHeaders));
   }

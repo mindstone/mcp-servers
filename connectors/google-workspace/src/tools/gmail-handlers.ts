@@ -437,6 +437,7 @@ function readAliasedStringArray(args: Record<string, unknown>, canonicalKey: str
 
 interface SearchEmailsParams {
   email?: string;
+  watch_received?: boolean;
 
   // Flat parameters (snake_case per MCP convention)
   query?: string;
@@ -683,6 +684,8 @@ export async function handleComposeWorkspaceEmail(
   };
 }
 
+const receivedWatchArgumentKeys = z.array(z.enum(['email', 'watch_received', 'return_json', 'max_results']));
+
 function unwrapGmailTextList(values: string[] | undefined): string[] | undefined {
   return Array.isArray(values)
     ? values.map(value => typeof value === 'string' ? unwrapUntrusted(value) : value)
@@ -690,10 +693,30 @@ function unwrapGmailTextList(values: string[] | undefined): string[] | undefined
 }
 
 export async function handleSearchWorkspaceEmails(params: SearchEmailsParams & Record<string, unknown>) {
+  if (params.watch_received === true && !receivedWatchArgumentKeys.safeParse(Object.keys(params)).success) {
+    throw new McpError(ErrorCode.InvalidParams, 'watch_received accepts only email, watch_received, return_json, and max_results.');
+  }
+
   await initializeServices();
 
   // Resolve email - uses instance account if not provided, validates if provided
   const email = await resolveEmail(params);
+  if (params.watch_received === true) {
+    const maxResults = params.max_results ?? 25;
+    if (!Number.isInteger(maxResults) || maxResults < 1 || maxResults > 100) {
+      throw new McpError(ErrorCode.InvalidParams, 'max_results must be an integer from 1 to 100 for a received-mail check.');
+    }
+    return accountManager.withTokenRenewal(email, async () => {
+      try {
+        const page = await gmailService.getReceivedWatchPage(email, maxResults);
+        return wrapUntrustedJsonControls(page, 'google-workspace:gmail:search', [
+          'nextPageToken', 'emails.*.id', 'emails.*.threadId',
+        ]);
+      } catch (error) {
+        throw toMcpError(error, 'Failed to check received emails');
+      }
+    });
+  }
   const rawParams = params as unknown as Record<string, unknown>;
   const hasAttachment = readAliasedBoolean(rawParams, 'has_attachment', 'hasAttachment');
   const isUnread = readAliasedBoolean(rawParams, 'is_unread', 'isUnread');

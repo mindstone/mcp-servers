@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Gmail search offers a received-mail watch with literal subject matching and metadata-only checks.
+
 ## [0.6.1] - 2026-12-23
 
 ### Changed

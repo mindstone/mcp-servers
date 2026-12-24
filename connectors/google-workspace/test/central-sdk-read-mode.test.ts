@@ -10,11 +10,13 @@ import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import {
   CallToolResultSchema,
+  ErrorCode,
   type CallToolRequest,
   type CallToolResult,
   type ClientCapabilities,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Transport } from '@modelcontextprotocol/sdk/shared/transport.js';
+import { unwrapUntrusted } from '../src/utils/untrusted-content.js';
 import { mswServer } from './fixtures/setup.js';
 
 const capabilities = { experimental: { 'files/readModes': { version: 1 } } };
@@ -159,6 +161,119 @@ describe('Google SDK request-scoped file read metadata', () => {
   function resultText(result: CallToolResult) {
     return result.content.filter(block => block.type === 'text').map(block => block.text).join('\n');
   }
+
+  it('lists the Gmail subject watch and reads one bounded mailbox-wide metadata page', async () => {
+    await initializeClient({});
+    const { tools } = await client!.listTools();
+    const watches = tools.filter(tool => tool._meta?.['watch/triggers']);
+    expect(watches.map(tool => tool.name)).toEqual(['search_workspace_emails']);
+    expect(watches[0].annotations?.readOnlyHint).toBe(true);
+    const declaration = watches[0]._meta?.['watch/triggers'] as {
+      version: number;
+      triggers: { arguments: Record<string, unknown> }[];
+    };
+    expect(declaration).toMatchObject({
+      version: 1, triggers: [{
+        id: 'email_subject', arguments: { watch_received: true, return_json: true, max_results: 25 },
+        items: ['emails'], id_field: ['id'], match: [{ field: ['subject'], contains: '{subject}' }],
+      }],
+    });
+    const subject = 'Project "launch" update';
+    const fixtures = [
+      { id: 'filed', labelIds: ['Label_1'], subject },
+      { id: 'archived', subject: 'Side project' },
+      { id: 'self-delivery', labelIds: ['SENT', 'INBOX'], subject },
+      { id: 'sent-copy', labelIds: ['SENT'], subject },
+      { id: 'draft', labelIds: ['DRAFT'], subject },
+      ...Array.from({ length: 20 }, (_, index) => ({ id: `message-${index}`, subject: 'Other mail' })),
+    ];
+    let page: object = { messages: fixtures.map(({ id }) => ({ id })), nextPageToken: 'next-page' };
+    const list = vi.fn();
+    const details = vi.fn();
+    mswServer.use(
+      http.get(/\/gmail\/v1\/users\/me\/messages$/, ({ request }) => {
+        list(Object.fromEntries(new URL(request.url).searchParams));
+        return HttpResponse.json(page);
+      }),
+      http.get(/\/gmail\/v1\/users\/me\/messages\/[^/]+$/, ({ request }) => {
+        const url = new URL(request.url);
+        const id = url.pathname.split('/').at(-1);
+        details(id, Object.fromEntries(url.searchParams));
+        const fixture = fixtures.find(message => message.id === id);
+        return HttpResponse.json({
+          id, threadId: 'thread-1',
+          labelIds: fixture && 'labelIds' in fixture ? fixture.labelIds : undefined,
+          payload: { headers: [{ name: 'Subject', value: fixture?.subject }] },
+        });
+      }),
+    );
+    const watch = () => callTool({ name: watches[0].name, arguments: declaration.triggers[0].arguments });
+    const result = await watch();
+    expect(result.isError).toBeFalsy();
+    const checkedPage = JSON.parse(resultText(result));
+    expect(checkedPage.nextPageToken).toBe('next-page');
+    expect(checkedPage.emails.map((email: { id: string }) => email.id)).toEqual(
+      fixtures.filter(({ id }) => id !== 'sent-copy' && id !== 'draft').map(({ id }) => id),
+    );
+    // The host can match substrings and quotes locally, and sees nonmatching IDs for overlap.
+    expect(unwrapUntrusted(checkedPage.emails[0].subject)).toBe('Project "launch" update');
+    expect(unwrapUntrusted(checkedPage.emails[1].subject)).toBe('Side project');
+    expect(unwrapUntrusted(checkedPage.emails.at(-1).subject)).toBe('Other mail');
+    expect(checkedPage.emails[0]).toEqual({
+      id: 'filed', threadId: 'thread-1', subject: expect.stringContaining(subject),
+    });
+    expect(list.mock.calls).toEqual([[{
+      q: '-in:drafts', maxResults: '25', fields: 'messages(id),nextPageToken',
+    }]]);
+    expect(details).toHaveBeenCalledTimes(25);
+    for (const { id } of fixtures) {
+      expect(details).toHaveBeenCalledWith(id, {
+        format: 'metadata', metadataHeaders: 'Subject', fields: 'id,threadId,labelIds,payload(headers)',
+      });
+    }
+
+    page = { messages: [{ id: 'sent-copy' }], nextPageToken: 'next-page' };
+    expect(JSON.parse(resultText(await watch()))).toEqual({ emails: [], nextPageToken: 'next-page' });
+    page = { nextPageToken: 'next-page' };
+    expect(JSON.parse(resultText(await watch()))).toEqual({ emails: [], nextPageToken: 'next-page' });
+    page = {};
+    expect(JSON.parse(resultText(await watch()))).toEqual({ emails: [] });
+    page = { messages: [{}] };
+    expect((await watch()).isError).toBe(true);
+
+    page = { messages: [{ id: 'sent-copy' }] };
+    const ordinary = await callTool({ name: watches[0].name, arguments: { subject } });
+    expect(ordinary.isError).toBeFalsy();
+    expect(resultText(ordinary)).toContain(subject);
+    expect(list).toHaveBeenLastCalledWith({
+      q: String.raw`subject:"Project \"launch\" update"`, maxResults: '10',
+    });
+    expect(details).toHaveBeenLastCalledWith('sent-copy', { format: 'full' });
+  });
+
+  it('rejects mixed Gmail watch arguments and aliases before any provider request', async () => {
+    await initializeClient({});
+    for (const extra of [
+      { query: 'subject:project', subject: 'Project' },
+      { page_token: 'next-page' },
+      { search: { subject: 'Project' } },
+      { q: 'subject:project' },
+      { limit: 25 },
+      { maxResults: 25 },
+      { returnJson: true },
+    ]) {
+      const result = await callTool({
+        name: 'search_workspace_emails',
+        arguments: { watch_received: true, ...extra },
+      });
+      expect(result.isError).toBe(true);
+      expect(JSON.parse(resultText(result))).toMatchObject({
+        ok: false,
+        action_required: expect.stringContaining(`MCP error ${ErrorCode.InvalidParams}:`),
+      });
+    }
+    expect(unexpectedRequests).toEqual([]);
+  });
 
   function expectSuccess(result: CallToolResult) {
     if (result.isError) {

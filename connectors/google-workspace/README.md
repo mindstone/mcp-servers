@@ -242,6 +242,13 @@ The full list lives under [`src/tools/definitions/`](./src/tools/definitions/) a
 | Tasks | 6 | List task lists, and list/create/update/complete/delete tasks. |
 | Forms | 4 | Read-only access to forms and their responses. |
 
+### Gmail subject watch
+
+`search_workspace_emails` offers a watch for received mail, including mail filed
+by a filter. Each check reads up to 25 recent messages and compares their
+subjects with the text you enter, including partial words and quotes. The watch
+reads message metadata only.
+
 ### Send a reply in a verified Gmail thread
 
 Check the selected connector's live `tools/list` response for `send_workspace_email`.

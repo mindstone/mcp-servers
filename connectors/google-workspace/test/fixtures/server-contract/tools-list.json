@@ -191,6 +191,10 @@
             "type": "number",
             "description": "Maximum emails to return (default: 10, max: 100)"
           },
+          "watch_received": {
+            "type": "boolean",
+            "description": "Return a recent received-mail page as JSON with subject and IDs only. Use only email, watch_received, return_json, and max_results."
+          },
           "limit": {
             "type": "number",
             "description": "Alias of max_results."
@@ -387,6 +391,49 @@
           }
         },
         "required": []
+      },
+      "_meta": {
+        "watch/triggers": {
+          "version": 1,
+          "triggers": [
+            {
+              "id": "email_subject",
+              "title": "New Gmail message by subject",
+              "description": "Runs when you receive an email whose subject contains the text you enter, including mail filed by a filter.",
+              "sentence": "When a new Gmail message arrives with a subject containing “{subject}”",
+              "params": [
+                {
+                  "name": "subject",
+                  "label": "Subject text",
+                  "placeholder": "Project update",
+                  "required": true
+                }
+              ],
+              "arguments": {
+                "watch_received": true,
+                "return_json": true,
+                "max_results": 25
+              },
+              "items": [
+                "emails"
+              ],
+              "continuation": [
+                "nextPageToken"
+              ],
+              "id_field": [
+                "id"
+              ],
+              "match": [
+                {
+                  "field": [
+                    "subject"
+                  ],
+                  "contains": "{subject}"
+                }
+              ]
+            }
+          ]
+        }
       },
       "annotations": {
         "readOnlyHint": true,
@@ -6155,6 +6202,10 @@
                 "type": "number",
                 "description": "Maximum emails to return (default: 10, max: 100)"
               },
+              "watch_received": {
+                "type": "boolean",
+                "description": "Return a recent received-mail page as JSON with subject and IDs only. Use only email, watch_received, return_json, and max_results."
+              },
               "limit": {
                 "type": "number",
                 "description": "Alias of max_results."
@@ -6351,6 +6402,49 @@
               }
             },
             "required": []
+          },
+          "_meta": {
+            "watch/triggers": {
+              "version": 1,
+              "triggers": [
+                {
+                  "id": "email_subject",
+                  "title": "New Gmail message by subject",
+                  "description": "Runs when you receive an email whose subject contains the text you enter, including mail filed by a filter.",
+                  "sentence": "When a new Gmail message arrives with a subject containing “{subject}”",
+                  "params": [
+                    {
+                      "name": "subject",
+                      "label": "Subject text",
+                      "placeholder": "Project update",
+                      "required": true
+                    }
+                  ],
+                  "arguments": {
+                    "watch_received": true,
+                    "return_json": true,
+                    "max_results": 25
+                  },
+                  "items": [
+                    "emails"
+                  ],
+                  "continuation": [
+                    "nextPageToken"
+                  ],
+                  "id_field": [
+                    "id"
+                  ],
+                  "match": [
+                    {
+                      "field": [
+                        "subject"
+                      ],
+                      "contains": "{subject}"
+                    }
+                  ]
+                }
+              ]
+            }
           },
           "annotations": {
             "readOnlyHint": true,
