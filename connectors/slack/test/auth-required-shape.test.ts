@@ -78,3 +78,31 @@ describe('authenticate_slack_workspace returns the chief-designer auth_required 
     expect(Stage0AuthRequiredSchema.safeParse(result.json).success).toBe(true);
   });
 });
+
+describe('channel history without any Slack configuration', () => {
+  let client: McpTestClient;
+
+  beforeAll(async () => {
+    // The host never configured Slack: no config path or team, so no token provider.
+    client = await createTestClient({ env: { SLACK_CONFIG_PATH: '', SLACK_TEAM_ID: '' } });
+  });
+
+  afterAll(async () => {
+    if (client) await client.close();
+  });
+
+  it('keeps the earlier not-connected answer, with its reconnect step', async () => {
+    // Clients written against 0.3.16 follow next_step from this ordinary
+    // (non-error) answer, so it must not change shape.
+    const result = await client.callTool('get_slack_channel_history', {
+      channel: '#project-updates', response_format: 'concise',
+    });
+    expect(result.isError).toBeFalsy();
+    expect(result.json).toEqual({
+      ok: false,
+      error: 'Slack not connected.',
+      action_required: 'Call authenticate_slack_workspace to connect.',
+      next_step: 'authenticate_slack_workspace',
+    });
+  });
+});
