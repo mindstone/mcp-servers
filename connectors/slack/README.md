@@ -282,6 +282,10 @@ Send requests declare `_meta: { 'mcp-app/cardOutcome': 'sent' }` to supporting h
 - `get_slack_unread_messages` — Get unread messages based on your read position.
 - `invite_user_to_channel` — Add users to a channel (bulk).
 
+The channel history tool offers a watch for new posts in a channel such as
+`#project-updates`, with an optional keyword. It includes replies also posted
+to the channel. Replies that stay in a thread are outside the watch.
+
 ### Threads
 - `get_slack_thread_replies` — Get all replies in a thread.
 

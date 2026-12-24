@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Channel history offers a watch for new channel posts with an optional keyword. When Slack needs a reconnect, the tool returns a structured sign-in response.
+
 ## [0.3.16] - 2026-12-19
 
 ### Changed

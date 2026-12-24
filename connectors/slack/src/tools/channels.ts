@@ -10,7 +10,9 @@ import {
   resolveUserIdsToCache,
 } from '../helpers.js';
 import { notConnectedJson } from './auth.js';
+import { ConnectorError } from '../types.js';
 import { wrapUntrusted } from '../untrusted-content.js';
+import { channelHistoryWatchTriggers } from './watchTriggers.js';
 
 const RESPONSE_FORMAT_ENUM = z.enum(['concise', 'detailed']).optional();
 
@@ -135,10 +137,11 @@ envelopes per AGENTS.md invariant #6 — do not strip them.`,
         idempotentHint: true,
         openWorldHint: true,
       },
+      _meta: { 'watch/triggers': channelHistoryWatchTriggers },
     },
     withErrorHandling(async (args) => {
       const reader = await getSlackReaderClient();
-      if (!reader) return notConnectedJson();
+      if (!reader) throw new ConnectorError('Slack not connected.', 'NO_TOKEN', 'Connect Slack to read channel history.');
       const channelId = await resolveChannelId(args.channel);
       const result = await reader.conversations.history({
         channel: channelId,

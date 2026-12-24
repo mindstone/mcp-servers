@@ -69,4 +69,12 @@ describe('authenticate_slack_workspace returns the chief-designer auth_required 
       true,
     );
   });
+
+  it('signals reconnect when channel history has no connection', async () => {
+    const result = await client.callTool('get_slack_channel_history', {
+      channel: '#project-updates', response_format: 'concise',
+    });
+    expect(result.isError).toBe(true);
+    expect(Stage0AuthRequiredSchema.safeParse(result.json).success).toBe(true);
+  });
 });

@@ -197,6 +197,46 @@ describe('Slack MCP — smoke & registration', () => {
     expect(names).toEqual(ALL_TOOLS);
   });
 
+  it('advertises only the channel-history watch and returns the declared concise message ID', async () => {
+    const { tools } = await client.client.listTools();
+    const watches = tools.filter(tool => tool._meta?.['watch/triggers']);
+    expect(watches.map(tool => tool.name)).toEqual(['get_slack_channel_history']);
+    expect(watches[0].annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+    const declaration = watches[0]._meta?.['watch/triggers'] as {
+      version: number;
+      triggers: { arguments: Record<string, unknown> }[];
+    };
+    expect(declaration).toMatchObject({
+      version: 1, triggers: [{
+        id: 'channel_message',
+        arguments: { channel: '{channel}', limit: 200, response_format: 'concise' },
+        items: ['messages'], id_field: ['ts_slack'],
+        next: { argument: 'latest', newer: 'higher_number' },
+        match: [{ field: ['text'], contains: '{keyword}' }],
+      }],
+    });
+    const bounds: { latest: string | null; inclusive: string | null }[] = [];
+    mswServer.use(http.post(`${SLACK_API_BASE}/conversations.history`, async ({ request }) => {
+      const params = new URLSearchParams(await request.text());
+      expect(params.get('limit')).toBe('200');
+      bounds.push({ latest: params.get('latest'), inclusive: params.get('inclusive') });
+      return HttpResponse.json({ ok: true, messages: [{
+        ts: '1704067201.120000', text: 'Project update &amp; notes', reply_count: 2,
+      }], response_metadata: { next_cursor: params.get('latest') ? '' : 'page-2' } });
+    }));
+    const args = { ...declaration.triggers[0].arguments, channel: 'C123TEST' };
+    const result = await client.callTool(watches[0].name, args);
+    expect(result.isError).toBeFalsy();
+    expect(result.json).toMatchObject({ hasMore: true, messages: [{
+      ts_slack: '1704067201.120000', text: expect.stringContaining('Project update &amp; notes'),
+    }] });
+    expect(result.json).not.toHaveProperty('messages.0.reply_count');
+    // The host reads older posts by passing the last post's ID back as the declared argument; Slack's bound excludes it.
+    const next = await client.callTool(watches[0].name, { ...args, latest: '1704067201.120000' });
+    expect(next.json).toMatchObject({ hasMore: false });
+    expect(bounds).toEqual([{ latest: null, inclusive: null }, { latest: '1704067201.120000', inclusive: null }]);
+  });
+
   it('classifies every conversation write as resolver-protected or a justified exception', async () => {
     const { tools } = await client.client.listTools();
     const writes = tools.filter((tool) => {
