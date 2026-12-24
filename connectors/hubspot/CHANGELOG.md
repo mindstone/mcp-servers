@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.6.0] - 2026-12-24
+
+### Changed
+
+- Searches say whether their answer is complete. Behaviour change: a limit of 0, a negative or fractional limit, or a malformed filter now gives an error that says what to send instead.
+
 ### Added
 
 - Record searches state, in tool metadata (`answers/complete`), where their rows are and how to read them to the last page, so a host can tell a complete answer from a partial one. Each answer carries `propertiesComplete`: `false` when a requested property is unknown or could not be checked, or when requested email bodies are or may be redacted.
