@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Email search offers a received-mail watch with literal subject matching and IDs that survive folder moves within a mailbox.
+
 ## [0.4.6] - 2026-12-21
 
 ### Changed

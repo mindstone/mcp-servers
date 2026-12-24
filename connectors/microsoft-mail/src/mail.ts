@@ -280,10 +280,35 @@ export async function sendEmail(
   };
 }
 
-export interface SearchEmailsArgs {
-  query: string;
-  top?: number;
-}
+type SearchEmailsArgs = { top?: number } & ({ query: string } | { subjectContains: string });
+
+// PidTagMessageFlags. In Exchange Online, as observed against a live mailbox, every delivered
+// message carries "unmodified" (0x2) and the copy of the account's own mail kept in Sent Items
+// never does, wherever either is filed later. A client that edits and saves a received message
+// may clear the bit, so such a message can be missed. PidTagReceivedByEntryId is no help:
+// Exchange Online returns it on sent copies too.
+const MESSAGE_FLAGS = 'Integer 0x0E07';
+const MESSAGE_FLAG_UNMODIFIED = 0x2;
+// The property is a 32-bit integer; a larger value is malformed, not a flag set.
+const MAX_UINT32 = 0xffffffff;
+
+const WATCH_LEFT_OUT_FOLDERS = ['junkemail', 'deleteditems'] as const;
+const MailFolderIdSchema = z.object({ id: z.string().min(1) });
+
+const GraphWatchSearchResultSchema = z.object({
+  '@odata.nextLink': z.string().min(1).optional(),
+  value: z.array(z.object({
+    id: z.string().min(1),
+    subject: z.string(),
+    receivedDateTime: z.string().optional(),
+    isDraft: z.boolean(),
+    singleValueExtendedProperties: z.array(z.object({
+      id: z.string().regex(/^integer 0x[0-9a-f]+$/i)
+        .refine(id => Number(id.split(' ')[1]) === 0x0e07),
+      value: z.string().regex(/^\d+$/).refine(value => Number(value) <= MAX_UINT32),
+    })).nullish(),
+  })),
+});
 
 export async function searchEmails(
   client: Client,
@@ -292,16 +317,53 @@ export async function searchEmails(
 ): Promise<unknown> {
   const top = Math.min(args.top ?? 25, 100);
 
-  // Note: Microsoft Graph API does not support $orderBy with $search.
-  // Search results are automatically sorted by date (newest first).
-  const response = await client
+  const request = client
     .api('/me/messages')
     .options({ signal })
-    .search(graphQueryValue(`"${args.query}"`))
-    .top(top)
-    .select('id,subject,from,receivedDateTime,bodyPreview,isRead')
-    .get();
+    .top(top);
+  if ('subjectContains' in args) {
+    // /me/messages reads every folder. Mail in Junk Email or Deleted Items is not mail the
+    // person received to act on, so the watch leaves out mail directly in either folder. Folder
+    // IDs are the same with or without the immutable-ID header; the header is kept so every
+    // request in a watch read is made alike. A failed lookup fails the read rather than
+    // searching every folder. Folders inside either one are not looked up: listing them all
+    // could grow the filter without bound.
+    const leftOut: string[] = [];
+    for (const folder of WATCH_LEFT_OUT_FOLDERS) {
+      leftOut.push(MailFolderIdSchema.parse(await client.api(`/me/mailFolders/${folder}`).options({ signal })
+        .header('Prefer', 'IdType="ImmutableId"').select('id').get()).id);
+    }
+    // Graph requires the sort property to appear first in a combined filter. It refuses
+    // "receivedDateTime ne null" ("The specified date isn't valid"), so the clause is a bound
+    // that no message falls outside.
+    const filter = graphQueryValue('receivedDateTime ge 1900-01-01T00:00:00Z and isDraft eq false and contains(subject,') +
+      odataStringLiteral(args.subjectContains) + ')' +
+      leftOut.map(id => graphQueryValue(' and parentFolderId ne ') + odataStringLiteral(id)).join('');
+    const response = await request.header('Prefer', 'IdType="ImmutableId"')
+      .select('id,subject,receivedDateTime,isDraft')
+      .expand(graphQueryValue(`singleValueExtendedProperties($filter=id eq '${MESSAGE_FLAGS}')`))
+      .filter(filter).orderby('receivedDateTime desc').get();
+    const page = GraphWatchSearchResultSchema.parse(response);
+    const subject = args.subjectContains.toLowerCase();
+    const emails = page.value.flatMap(email => {
+      if (email.isDraft || !email.subject.toLowerCase().includes(subject)) return [];
+      // Every message has flags, so their absence means Graph left them out.
+      const flags = email.singleValueExtendedProperties?.[0];
+      if (flags === undefined) {
+        throw new Error('Microsoft Graph did not return delivery evidence for the received-mail check.');
+      }
+      return (Number(flags.value) & MESSAGE_FLAG_UNMODIFIED) !== 0 ? [{
+        id: email.id,
+        subject: wrapUntrusted(email.subject, 'microsoft-mail:search_emails:subject'),
+        receivedAt: email.receivedDateTime,
+      }] : [];
+    });
+    return { count: emails.length, emails, hasMore: page['@odata.nextLink'] !== undefined };
+  }
 
+  // Graph sorts $search results by date and disallows $orderby with $search.
+  const response = await request.select('id,subject,from,receivedDateTime,bodyPreview,isRead')
+    .search(graphQueryValue(`"${args.query}"`)).get();
   const emails: EmailMessage[] = response.value ?? [];
 
   const formatted = emails.map((email) => ({

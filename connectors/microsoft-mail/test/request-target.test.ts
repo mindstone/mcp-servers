@@ -82,6 +82,202 @@ describe('microsoft-mail request targets', () => {
     return json;
   }
 
+  // PidTagMessageFlags as Exchange Online returns them: delivered mail has 0x2 (unmodified),
+  // sent copies do not (0x401 sent here, 0x411 uploaded by another client).
+  const delivery = [{ id: 'Integer 0x0E07', value: '2' }];
+  const sentCopy = [{ id: 'Integer 0x0E07', value: '1025' }];
+
+  it.each(['Project launch', `Project's "launch" & review`, 'roj'])(
+    'keeps one immutable watch ID across a mailbox folder move for %s',
+    async (subject) => {
+      const { tools } = await client.client.listTools();
+      const watches = tools.filter(tool => tool._meta?.['watch/triggers']);
+      expect(watches.map(tool => tool.name)).toEqual(['search_emails']);
+      expect(watches[0].annotations).toMatchObject({ readOnlyHint: true, destructiveHint: false });
+      const metadata = watches[0]._meta?.['watch/triggers'] as {
+        version: number;
+        triggers: { arguments: Record<string, unknown> }[];
+      };
+      expect(metadata).toMatchObject({
+        version: 1, triggers: [{
+          id: 'email_subject', arguments: { subject_contains: '{subject}', immutable_ids: true, top: 100 },
+          items: ['emails'], id_field: ['id'],
+        }],
+      });
+
+      const immutableId = 'fixture/immutable+=';
+      let folder = 'inbox';
+      const searches: Array<{ prefer: string | null; params: Record<string, string> }> = [];
+      const readIds: Array<{ id: string; prefer: string | null }> = [];
+      const folderLookups: Array<{ folder: string; prefer: string | null; params: Record<string, string> }> = [];
+      mswServer.use(
+        http.get(/\/v1\.0\/me\/mailFolders\/[^/]+$/, ({ request }) => {
+          const url = new URL(request.url);
+          const folder = decodeURIComponent(url.pathname.split('/').at(-1)!);
+          folderLookups.push({ folder, prefer: request.headers.get('Prefer'), params: Object.fromEntries(url.searchParams) });
+          // A different ID on each read shows every read uses its own lookup, not a remembered one.
+          const read = folderLookups.filter(lookup => lookup.folder === folder).length;
+          return HttpResponse.json({ id: `folder/${folder}-${read}'s+=` });
+        }),
+        http.get(/\/v1\.0\/me\/messages$/, ({ request }) => {
+          const prefer = request.headers.get('Prefer');
+          searches.push({ prefer, params: Object.fromEntries(new URL(request.url).searchParams) });
+          if (prefer === 'IdType="ImmutableId"') {
+            const matchingSubject = subject === 'roj' ? 'Project update' : `Re: ${subject.toUpperCase()}`;
+            return HttpResponse.json({ value: [
+              { id: immutableId, subject: matchingSubject, parentFolderId: folder,
+                isDraft: false, singleValueExtendedProperties: delivery },
+              { id: 'self-received', subject: matchingSubject, parentFolderId: 'filed',
+                isDraft: false, singleValueExtendedProperties: [{ id: 'iNtEgEr 0X0e07', value: '34' }] },
+              { id: 'self-sent-copy', subject: matchingSubject, parentFolderId: 'sentitems',
+                isDraft: false, singleValueExtendedProperties: sentCopy },
+              { id: 'moved-sent-reply', subject: matchingSubject, parentFolderId: 'filed',
+                isDraft: false, singleValueExtendedProperties: [{ id: 'Integer 0x0E07', value: '1041' }] },
+              { id: 'draft', subject: matchingSubject, receivedDateTime: '2026-01-15T10:00:00Z',
+                isDraft: true },
+              { id: 'other-message', subject: 'Unrelated', isDraft: false,
+                singleValueExtendedProperties: delivery },
+            ] });
+          }
+          return HttpResponse.json({ value: [
+            { id: `fixture-${folder}`, subject: `Re: ${subject.toUpperCase()}` },
+            { id: 'other-message', subject: 'Launch project' },
+          ] });
+        }),
+        http.post(/\/v1\.0\/me\/messages\/fixture-inbox\/move$/, async ({ request }) => {
+          expect(await request.json()).toEqual({ destinationId: 'archive' });
+          folder = 'archive';
+          return HttpResponse.json({ id: 'fixture-archive', subject });
+        }),
+        http.get(/\/v1\.0\/me\/messages\/[^/]+(?:\/attachments)?$/, ({ request }) => {
+          const parts = new URL(request.url).pathname.split('/');
+          const id = decodeURIComponent(parts[4]);
+          readIds.push({ id, prefer: request.headers.get('Prefer') });
+          if (id !== immutableId) return new HttpResponse(null, { status: 404 });
+          return HttpResponse.json(parts.at(-1) === 'attachments' ? { value: [] } : { id: 'fixture-archive' });
+        }),
+      );
+
+      const watch = () => client.callTool('search_emails', { ...metadata.triggers[0].arguments, subject_contains: subject });
+      const ordinary = () => client.callTool('search_emails', { query: 'subject:project' });
+      expect((await ordinary()).json).toMatchObject({ emails: [{ id: 'fixture-inbox' }, { id: 'other-message' }] });
+      expect((await watch()).json).toMatchObject({ hasMore: false, emails: [{ id: immutableId }, { id: 'self-received' }] });
+      expect((await client.callTool('move_email', { id: 'fixture-inbox', destinationFolder: 'archive' })).isError).toBeFalsy();
+      expect((await watch()).json).toMatchObject({ emails: [{ id: immutableId }, { id: 'self-received' }] });
+      expect((await ordinary()).json).toMatchObject({ emails: [{ id: 'fixture-archive' }, { id: 'other-message' }] });
+      const literal = subject.replaceAll("'", "''");
+      for (const index of [1, 2]) {
+        expect(searches[index]).toMatchObject({
+          prefer: 'IdType="ImmutableId"',
+          params: {
+            $filter: `receivedDateTime ge 1900-01-01T00:00:00Z and isDraft eq false and contains(subject,'${literal}')` +
+              ` and parentFolderId ne 'folder/junkemail-${index}''s+=' and parentFolderId ne 'folder/deleteditems-${index}''s+='`,
+            $expand: "singleValueExtendedProperties($filter=id eq 'Integer 0x0E07')",
+            $orderby: 'receivedDateTime desc',
+            $select: 'id,subject,receivedDateTime,isDraft',
+            $top: '100',
+          },
+        });
+        expect(Object.keys(searches[index].params).sort()).toEqual(['$expand', '$filter', '$orderby', '$select', '$top']);
+      }
+      // Each watch read looks up Junk Email and Deleted Items, so a message there is left out
+      // wherever it came from; the ordinary search looks up nothing.
+      expect(folderLookups).toEqual([1, 2].flatMap(() => ['junkemail', 'deleteditems'].map(folder => ({
+        folder, prefer: 'IdType="ImmutableId"', params: { $select: 'id' },
+      }))));
+      for (const index of [0, 3]) {
+        expect(searches[index]).toMatchObject({
+          prefer: null, params: {
+            $search: '"subject:project"', $top: '25', $select: 'id,subject,from,receivedDateTime,bodyPreview,isRead',
+          },
+        });
+        expect(Object.keys(searches[index].params).sort()).toEqual(['$search', '$select', '$top']);
+      }
+      expect((await client.callTool('get_email', { id: immutableId })).json).toMatchObject({ id: 'fixture-archive' });
+      expect((await client.callTool('list_attachments', { id: immutableId })).json).toMatchObject({ attachments: [] });
+      expect(readIds).toEqual([{ id: immutableId, prefer: null }, { id: immutableId, prefer: null }]);
+    },
+  );
+
+  it('retains the source continuation after filtering a page with no eligible mail', async () => {
+    const args = { subject_contains: 'Project update', immutable_ids: true };
+    const pages = [
+      { value: [
+        { id: 'sent', subject: 'Project update', isDraft: false, singleValueExtendedProperties: sentCopy },
+        { id: 'other', subject: 'Other', isDraft: false, singleValueExtendedProperties: delivery },
+      ], '@odata.nextLink': 'https://example.com/next-page' },
+      { value: [], '@odata.nextLink': 'https://example.com/next-page' },
+      { value: [] },
+    ];
+    for (const [index, page] of pages.entries()) {
+      mswServer.use(http.get(/\/v1\.0\/me\/messages$/, () => HttpResponse.json(page)));
+      const result = await client.callTool('search_emails', args);
+      expect(result.isError).toBeFalsy();
+      expect(result.json).toEqual({ count: 0, emails: [], hasMore: index < 2 });
+    }
+  });
+
+  it('refuses malformed watch pages and mixed search modes', async () => {
+    const args = { subject_contains: 'Project update', immutable_ids: true };
+    const mixed = await client.callTool('search_emails', { ...args, query: 'subject:other' });
+    expect(mixed.isError).toBe(true);
+    expect(graphUrls).toEqual([]);
+    for (const page of [
+      {},
+      { value: [{ subject: 'Project update' }] },
+      ...[
+        ['String 0x0E07', '2'], ['Integer 0x0E08', '2'], ['Integer 0x0E07junk', '2'], ['Integer 0x0E07\n', '2'],
+        ['Integer 0x0E07', 'AQID'], ['Integer 0x0E07', ''], ['Integer 0x0E07', '-2'],
+        ['Integer 0x0E07', '4294967298'],
+      ].map(([id, value]) => ({
+        value: [{
+          id: 'unexpected-property', subject: 'Project update', isDraft: false,
+          singleValueExtendedProperties: [{ id, value }],
+        }],
+      })),
+    ]) {
+      mswServer.use(http.get(/\/v1\.0\/me\/messages$/, () => HttpResponse.json(page)));
+      const result = await client.callTool('search_emails', args);
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({ ok: false, error: expect.stringContaining('failed schema validation') });
+    }
+  });
+
+  it('reports the same missing delivery evidence for omitted, null and empty properties', async () => {
+    const args = { subject_contains: 'Project update', immutable_ids: true };
+    for (const deliveryEvidence of [{}, { singleValueExtendedProperties: null }, { singleValueExtendedProperties: [] }]) {
+      mswServer.use(http.get(/\/v1\.0\/me\/messages$/, () => HttpResponse.json({
+        value: [{ id: 'unknown-direction', subject: 'Project update', isDraft: false, ...deliveryEvidence }],
+      })));
+      const result = await client.callTool('search_emails', args);
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('Microsoft Graph did not return delivery evidence for the received-mail check.'),
+      });
+    }
+  });
+
+  it.each([
+    ['a refused lookup', 'junkemail', () => new HttpResponse(null, { status: 404 })],
+    ['a lookup without an ID', 'junkemail', () => HttpResponse.json({ displayName: 'Junk Email' })],
+    ['a refused second lookup', 'deleteditems', () => new HttpResponse(null, { status: 404 })],
+  ])('fails the watch read on %s of a left-out folder instead of searching every folder', async (_name, failing, reply) => {
+    let searched = false;
+    mswServer.use(
+      // The first matching handler answers, so the failing folder is listed first.
+      http.get(new RegExp(`/v1\\.0/me/mailFolders/${failing}$`), reply),
+      http.get(/\/v1\.0\/me\/mailFolders\/junkemail$/, () => HttpResponse.json({ id: 'folder/junkemail' })),
+      http.get(/\/v1\.0\/me\/messages$/, () => {
+        searched = true;
+        return HttpResponse.json({ value: [] });
+      }),
+    );
+    const result = await client.callTool('search_emails', { subject_contains: 'Project update', immutable_ids: true });
+    expect(result.isError).toBe(true);
+    expect(searched).toBe(false);
+  });
+
   describe('hostile IDs are refused before any Graph request', () => {
     it.each([
       ['../../users/victim/messages/x', 'victim'],

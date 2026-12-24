@@ -196,6 +196,20 @@ Until the host has written `${MS_CONFIG_DIR}/credentials/<account>.token.json` a
 | `get_automatic_replies` | Read the out-of-office configuration (requires `MailboxSettings.Read`). |
 | `set_automatic_replies` | Turn out-of-office replies on/off or schedule them (requires `MailboxSettings.ReadWrite`). |
 
+### Subject watch
+
+`search_emails` offers a watch for received mail whose subject contains the
+text you enter, including mail filed by a rule. Your own sent mail doesn't
+count, wherever it is filed; mail you send to yourself counts once, as the
+copy you receive. Mail directly in Junk Email or Deleted Items doesn't count,
+even if a rule filed it there; folders inside them are not left out. A message
+you move back out of either folder counts when you move it, unless the watch
+had already counted it. A matching message you edit and save in Outlook before the
+next check may be missed. The watch uses immutable IDs
+that survive folder moves within the same mailbox. Moving mail to a separate
+archive mailbox can change the ID. Searches using `query` keep their usual
+Microsoft Search syntax and IDs.
+
 ### Files and inline images
 
 Pass `attachments: [{ "path": "/workspace/chart.png", "content_id": "chart" }]` to `send_email`, `create_draft`, or `update_draft` with an HTML body such as `<p>Results</p><img src="cid:chart" alt="Quarterly sales"><p>Next steps</p>`. Use PNG, JPEG, GIF, or WebP for inline images. Leave out `content_id` for ordinary attachments. A `cid:` reference that matches no `content_id` in the call is kept as written, so an email that quotes a picture can still be sent. That picture shows only if the message also holds its file. Each file must be under 3 MB, and the encoded request must fit within 4 MiB.

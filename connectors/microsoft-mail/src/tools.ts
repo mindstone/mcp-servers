@@ -12,6 +12,7 @@ import {
   withErrorHandling,
 } from './utils.js';
 import { AUTH_TOOL_NAME } from './types.js';
+import { emailSearchWatchTriggers } from './watchTriggers.js';
 import {
   createDraft,
   createReplyDraft,
@@ -415,12 +416,15 @@ sign-in, Microsoft 365 tools become available.`,
   server.registerTool(
     'search_emails',
     {
-      description: 'Search emails using Microsoft Search query syntax.',
+      description: 'Search emails using Microsoft Search syntax or check received mail for literal subject text with immutable message IDs.',
       inputSchema: z.object({
         query: z
           .string()
           .optional()
           .describe('Search query (e.g., "from:john subject:meeting")'),
+        subject_contains: z.string().refine(value => value.trim().length > 0).optional()
+          .describe('Literal subject text. Use with immutable_ids and omit query.'),
+        immutable_ids: z.literal(true).optional().describe('Return immutable message IDs for a literal subject check.'),
         top: z.number().optional().describe('Number of results (default: 25)'),
       }).shape,
       annotations: {
@@ -428,8 +432,20 @@ sign-in, Microsoft 365 tools become available.`,
         destructiveHint: false,
         openWorldHint: true,
       },
+      _meta: { 'watch/triggers': emailSearchWatchTriggers },
     },
     withErrorHandling(async (args, extra) => {
+      if (args.subject_contains !== undefined || args.immutable_ids === true) {
+        const subjectContains = args.subject_contains;
+        if (subjectContains === undefined || args.immutable_ids !== true || args.query !== undefined) {
+          return errorResponse({
+            error: 'A literal subject check requires subject_contains and immutable_ids.',
+            action_required: 'Provide subject_contains and immutable_ids without query.',
+          });
+        }
+        return successJson(await callGraph(extra, (c, signal) =>
+          searchEmails(c, { subjectContains, top: args.top }, signal)));
+      }
       if (!args.query) {
         return errorResponse({
           error:
