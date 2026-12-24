@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.17] - 2026-12-24
+
+### Changed
+
+- Slack channel history can now watch a channel for new messages, so an automation can start when a matching message is posted without asking a model to check.
+
 ### Added
 
 - Channel history offers a watch for new channel posts with an optional keyword. When Slack needs a reconnect, the tool returns a structured sign-in response.
