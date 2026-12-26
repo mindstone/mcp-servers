@@ -480,8 +480,10 @@ interface SearchEmailsParams {
   messageIds?: string[];
 }
 
+const gmailReceivedAtShape = /^(?:\d{4}|[+-]\d{6})-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/;
+
 /** @internal Exported for testing only. */
-export function formatEmailsAsText(result: { emails: Array<{ id: string; threadId: string; from: string; to: string; subject: string; date: string; snippet?: string; body?: string; labelIds?: string[]; hasAttachment?: boolean; attachments?: Array<{ name: string }> }>, nextPageToken?: string, resultSummary: { total: number; returned: number; hasMore: boolean } }): string {
+export function formatEmailsAsText(result: { emails: Array<{ id: string; threadId: string; from: string; to: string; subject: string; date: string; receivedAt?: string; snippet?: string; body?: string; labelIds?: string[]; hasAttachment?: boolean; attachments?: Array<{ name: string }> }>, nextPageToken?: string, resultSummary: { total: number; returned: number; hasMore: boolean } }): string {
   const { emails, resultSummary } = result;
 
   if (emails.length === 0) {
@@ -502,6 +504,7 @@ export function formatEmailsAsText(result: { emails: Array<{ id: string; threadI
     lines.push(`${i + 1}. **${email.subject || '(no subject)'}**${isUnread ? ' [UNREAD]' : ''}${attachmentNote}`);
     lines.push(`   From: ${email.from}`);
     lines.push(`   Date: ${email.date}`);
+    if (email.receivedAt !== undefined) lines.push(`   Received at: ${email.receivedAt}`);
     if (email.snippet) {
       lines.push(`   Preview: "${email.snippet.substring(0, 150)}${email.snippet.length > 150 ? '...' : ''}"`);
     }
@@ -809,6 +812,7 @@ export async function handleSearchWorkspaceEmails(params: SearchEmailsParams & R
         return wrapUntrustedJsonControls(result, 'google-workspace:gmail:search', [
           'nextPageToken', 'emails.*.id', 'emails.*.threadId', 'emails.*.attachments.*.id',
           'threads.{}.messages.*',
+          { path: 'emails.*.receivedAt', shape: gmailReceivedAtShape },
         ]);
       }
       return formatEmailsAsText(result);
@@ -839,7 +843,7 @@ interface GetThreadParams {
 // Format thread as human-readable text
 const DEFAULT_FULL_BODY_TAIL = 2;
 
-export function formatThreadAsText(result: { threadId: string; messagesCount: number; hasMore?: boolean; nextOffset?: number; messages: Array<{ id: string; from: string; to: string[]; date: string; subject: string; snippet?: string; body?: { text?: string; html?: string }; attachments?: Array<{ id: string; filename: string; mimeType: string; size: number }> }> }, offset = 0, includeFullBodies = false): string {
+export function formatThreadAsText(result: { threadId: string; messagesCount: number; hasMore?: boolean; nextOffset?: number; messages: Array<{ id: string; from: string; to: string[]; date: string; receivedAt?: string; subject: string; snippet?: string; body?: { text?: string; html?: string }; attachments?: Array<{ id: string; filename: string; mimeType: string; size: number }> }> }, offset = 0, includeFullBodies = false): string {
   const { threadId, messagesCount, hasMore, nextOffset, messages } = result;
 
   if (messages.length === 0) {
@@ -864,6 +868,7 @@ export function formatThreadAsText(result: { threadId: string; messagesCount: nu
     lines.push(`From: ${msg.from}`);
     lines.push(`To: ${msg.to.join(', ')}`);
     lines.push(`Date: ${msg.date}`);
+    if (msg.receivedAt !== undefined) lines.push(`Received at: ${msg.receivedAt}`);
     lines.push(`[id: ${msg.id}]`);
 
     const showFullBody = i >= fullBodyThreshold;
@@ -942,6 +947,8 @@ export async function handleGetWorkspaceEmailThread(params: GetThreadParams) {
       const result = await gmailService.getThread(email, threadId, { maxMessages, offset, includeBody });
 
       if (returnJson) {
+        const controls = ['threadId', 'messages.*.id', 'messages.*.attachments.*.id',
+          { path: 'messages.*.receivedAt', shape: gmailReceivedAtShape }];
         // JSON path: when full bodies aren't requested, strip body content from
         // every message except the last 2 so long threads stay token-cheap.
         // Snippet field is preserved so callers can still see what was elided.
@@ -951,9 +958,9 @@ export async function handleGetWorkspaceEmailThread(params: GetThreadParams) {
             ...result,
             bodies_abbreviated: tailStart,
             messages: result.messages.map((m, i) => i < tailStart ? { ...m, body: undefined } : m),
-          }, `google-workspace:gmail:thread/${threadId}`, ['threadId', 'messages.*.id', 'messages.*.attachments.*.id']);
+          }, `google-workspace:gmail:thread/${threadId}`, controls);
         }
-        return wrapUntrustedJsonControls(result, `google-workspace:gmail:thread/${threadId}`, ['threadId', 'messages.*.id', 'messages.*.attachments.*.id']);
+        return wrapUntrustedJsonControls(result, `google-workspace:gmail:thread/${threadId}`, controls);
       }
       return formatThreadAsText(result, offset, includeFullBodies);
     } catch (error) {

@@ -379,6 +379,7 @@ export async function searchEmails(
     query: args.query,
     count: formatted.length,
     emails: formatted,
+    hasMore: response['@odata.nextLink'] !== undefined,
   };
 }
 

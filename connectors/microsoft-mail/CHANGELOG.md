@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Added
+
+- Email search includes `hasMore` to show whether another page exists.
+
 ## [0.4.7] - 2026-12-24
 
 ### Changed

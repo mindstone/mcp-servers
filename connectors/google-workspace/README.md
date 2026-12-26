@@ -242,6 +242,13 @@ The full list lives under [`src/tools/definitions/`](./src/tools/definitions/) a
 | Tasks | 6 | List task lists, and list/create/update/complete/delete tasks. |
 | Forms | 4 | Read-only access to forms and their responses. |
 
+### Gmail message dates
+
+Email search and thread reads report Gmail's own receipt time as `receivedAt`
+in ISO 8601 UTC. It comes from the first `Received` header and is omitted when
+Gmail recorded no readable receipt time. The `date` field comes from the
+sender's `Date` header.
+
 ### Gmail subject watch
 
 `search_workspace_emails` offers a watch for received mail, including mail filed

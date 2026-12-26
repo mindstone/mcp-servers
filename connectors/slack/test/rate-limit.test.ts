@@ -309,6 +309,8 @@ describe('Slack calls refused for rate limit are answered at once', () => {
     expect(j.retry_after_seconds).toBe(2);
     expectCarryOnWords(j.incomplete_note, 2, false);
     expect(j.hint).toBeUndefined();
+    expect(j.pageCount).toBe(2);
+    expect(j.hasMore).toBe(true);
   }, 10_000);
 
   it('a search page walk stopped by a hold says only the next page was not sent', async () => {
@@ -475,6 +477,9 @@ describe('Slack calls refused for rate limit are answered at once', () => {
     expect(j.total).toBe(0);
     expect(j.incomplete).toBe(true);
     expect(j.note).toBeUndefined();
+    expect(j.hint).toBeUndefined();
+    expect(j.pageCount).toBe(1);
+    expect(j.hasMore).toBe(true);
   }, 10_000);
 
   it('a read refused on its first page is an error, not an empty result', async () => {

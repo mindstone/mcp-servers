@@ -250,6 +250,11 @@ After a successful refresh, the provider re-reads the token file to check that t
 - `delete_slack_message` — Permanently delete a message you posted.
 - `send_myself_a_note` — Send yourself a note that actually notifies you (posts a DM from the bot to the authenticated user). Use this for "jot something down" / reminders instead of a user-token self-DM.
 
+Both searches return `ts` alongside `ts_slack` for each message. `hasMore`
+indicates whether another page exists. `page_walk_truncated` means the search
+stopped before the requested page. `incomplete` indicates a partial result
+after a rate limit.
+
 Direct messages name the person, not the DM: `post_slack_message`, `schedule_slack_message`, `upload_slack_file` (`channel`) and `compose_slack_message` (`target`) take the recipient's user ID or email and open their DM with the account that sends. A DM channel ID (`D…`) on its own is refused (compose always refuses one); the send tools accept it with `intended_recipient` only if it is that person's DM, and a mismatch names nobody.
 
 Several people, comma-separated (`U111,U222,carol@example.com`), go to one group DM with all of them, opened by the account that sends. Every person must be found or nothing is sent; you and repeats are left out, and one person left is an ordinary DM. Slack allows up to 8 people besides you; more are refused with a pointer to a channel. With `intended_recipient`, it must name the same people.

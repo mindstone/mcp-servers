@@ -159,7 +159,7 @@ export function createImapMock(options: ImapMockOptions = {}) {
       };
     }
 
-    async search(criteria: unknown, _opts?: unknown) {
+    async search(criteria: unknown, _opts?: unknown): Promise<number[] | false> {
       const baseUids = searchUids ?? messages.map((m) => m.uid);
       const filter = (criteria ?? {}) as {
         seen?: boolean;

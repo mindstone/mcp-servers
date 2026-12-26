@@ -157,6 +157,61 @@ describe('Gmail label and filter results', () => {
 });
 
 describe('Gmail displayed metadata round trips', () => {
+  it('shows Gmail arrival time separately from the sender date in search and thread reads', async () => {
+    const date = 'Thu, 01 Jan 2026 10:00:00 +0000';
+    const arrival = '2026-01-06T12:34:56.000Z';
+    const message = (id: string, ...received: string[]) => ({
+      id,
+      threadId: 't1',
+      internalDate: String(Date.parse(date)),
+      payload: { headers: [
+        { name: 'Date', value: date },
+        { name: 'From', value: 'jane@example.com' },
+        ...received.map((value, i) => ({ name: i === 0 ? 'rEcEiVeD' : 'Received', value })),
+      ] },
+    });
+    const later = 'from sender; Tue, 6 Jan 2026 13:34:56 +0000';
+    const hop = 'by 2002:a05:6000:1234:b0:3a5:0:0 with SMTP id aaa;';
+    const senderWritten = `${hop} Thu, 1 Jan 2026 04:34:56 -0800 (PST)`;
+    const messages = [
+      message('m1', `${hop} Tue, 6 Jan 2026 04:34:56 -0800 (PST)`, senderWritten),
+      message('m2'),
+      message('m3', 'by mx; unreadable', later),
+      message('m4', 'Tue, 6 Jan 2026 12:34:56 +0000'),
+      message('m5', 'by mx; Tue, 6 Jan 2026 04:34:56'),
+    ];
+    const mailbox = 'https://gmail.googleapis.com/gmail/v1/users/me';
+    const threadRequests: URL[] = [];
+    mswServer.use(
+      http.get(`${mailbox}/messages`, () => HttpResponse.json({ messages: messages.map(({ id }) => ({ id })) })),
+      ...messages.map(msg => http.get(`${mailbox}/messages/${msg.id}`, () => HttpResponse.json(msg))),
+      http.get(`${mailbox}/threads/t1`, ({ request }) => {
+        threadRequests.push(new URL(request.url));
+        return HttpResponse.json({ messages });
+      }),
+    );
+
+    for (const [tool, args, list] of [
+      ['search_workspace_emails', { query: 'from:jane@example.com' }, 'emails'],
+      ['get_workspace_email_thread', { message_id: 'm1', include_body: false }, 'messages'],
+    ] as const) {
+      const json = JSON.parse(await callText(tool, { ...args, return_json: true }));
+      expect(json[list][0]).toMatchObject({ date: displayedGmailText(date), receivedAt: arrival });
+      expect(json[list][1]).toMatchObject({ date: displayedGmailText(date) });
+      for (const item of json[list].slice(1)) expect(item).not.toHaveProperty('receivedAt');
+      for (const item of json[list]) expect(item).not.toHaveProperty('internalDate');
+
+      const text = await callText(tool, args);
+      expect(text).toContain(`Date: ${date}`);
+      expect(text.match(/Received at: .*/g)).toEqual([`Received at: ${arrival}`]);
+    }
+    expect(threadRequests).toHaveLength(2);
+    for (const { searchParams } of threadRequests) {
+      expect(searchParams.get('format')).toBe('metadata');
+      expect(searchParams.has('metadataHeaders')).toBe(false);
+    }
+  });
+
   it('copies a listed label name and both colors into a label edit', async () => {
     const bodies: unknown[] = [];
     mswServer.use(listLabels(), http.patch(`${gmail}/labels/${label.id}`, async ({ request }) => {

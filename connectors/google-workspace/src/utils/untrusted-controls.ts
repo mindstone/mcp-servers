@@ -14,8 +14,10 @@ import { wrapUntrusted } from './untrusted-content.js';
  * wrapped, as do headers, titles and metadata; the server strips the envelope
  * from id arguments (`unwrapIdArgs`), so a wrapped id still works when passed back.
  */
-export function wrapUntrustedJsonControls<T>(value: T, source: string, controlPaths: readonly string[]): T {
-  const paths = controlPaths.map(path => ({ segments: path.split('.'), shape: /^[A-Za-z0-9_+/=.~!\-]+$/ }));
+export function wrapUntrustedJsonControls<T>(value: T, source: string, controlPaths: readonly (string | { path: string; shape: RegExp })[]): T {
+  const paths = controlPaths.map(control => typeof control === 'string'
+    ? { segments: control.split('.'), shape: /^[A-Za-z0-9_+/=.~!\-]+$/ }
+    : { segments: control.path.split('.'), shape: control.shape });
   function visit(item: unknown, remaining: typeof paths): unknown {
     if (typeof item === 'string') {
       // Compare the full match because JavaScript's $ also accepts a trailing newline.

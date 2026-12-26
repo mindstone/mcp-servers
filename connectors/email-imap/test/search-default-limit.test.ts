@@ -98,7 +98,7 @@ describe('result-set bounds (default caps)', () => {
     const json = result.json as Record<string, unknown>;
     const messages = json.messages as Array<{ uid: number }>;
     expect(messages.length).toBe(MESSAGE_COUNT);
-    expect(json.hasMore).toBeUndefined();
+    expect(json.hasMore).toBe(false);
   });
 
   it('paging with before_uid from a default-capped first page reaches the rest', async () => {
@@ -115,7 +115,7 @@ describe('result-set bounds (default caps)', () => {
     const json2 = page2.json as Record<string, unknown>;
     const remaining = json2.messages as Array<{ uid: number }>;
     expect(remaining.length).toBe(MESSAGE_COUNT - 50);
-    expect(json2.hasMore).toBeUndefined();
+    expect(json2.hasMore).toBe(false);
   });
 
   it('email_list_drafts is bounded and reports hasMore', async () => {

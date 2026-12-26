@@ -16,6 +16,14 @@ to end the label early.
 
 ## [Unreleased]
 
+### Added
+
+- Successful email searches always include `hasMore` to show whether another page exists.
+
+### Fixed
+
+- Email search reports an error when the mail server does not complete the search.
+
 ## [0.4.2] - 2026-12-21
 
 ### Changed

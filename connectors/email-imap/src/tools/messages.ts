@@ -164,8 +164,10 @@ export function registerMessageTools(server: McpServer): void {
           criteria.before = before;
         }
 
-        const uidSearchResult = await client.search(criteria, { uid: true });
-        const allUids = Array.isArray(uidSearchResult) ? uidSearchResult : [];
+        const allUids = await client.search(criteria, { uid: true });
+        if (!Array.isArray(allUids)) {
+          throw new Error('The mail server did not complete the search. Try again.');
+        }
         const sortedUids = [...allUids].sort((a, b) => b - a);
         const pageUids = beforeUid
           ? sortedUids.filter((uid) => uid < beforeUid)
@@ -212,14 +214,9 @@ export function registerMessageTools(server: McpServer): void {
         return JSON.stringify({
           ok: true,
           messages,
-          ...(hasMore
-            ? {
-                hasMore: true,
-                // Cursor for the next page: pass as `before_uid`.
-                ...(oldestReturnedUid !== undefined
-                  ? { nextBeforeUid: oldestReturnedUid }
-                  : {}),
-              }
+          hasMore,
+          ...(hasMore && oldestReturnedUid !== undefined
+            ? { nextBeforeUid: oldestReturnedUid }
             : {}),
         });
       } finally {

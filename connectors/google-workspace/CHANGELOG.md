@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Added
+
+- Gmail search and thread reads include `receivedAt` from Gmail's first `Received` header when available.
+
 ## [0.6.2] - 2026-12-24
 
 ### Changed

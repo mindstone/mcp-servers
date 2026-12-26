@@ -25,6 +25,19 @@ type GmailMessage = gmail_v1.Schema$Message;
 
 type MessagePart = gmail_v1.Schema$MessagePart;
 
+// Only Gmail's first Received header is trusted. Earlier hops can be sender-written.
+function gmailReceivedAt(headers: gmail_v1.Schema$MessagePartHeader[]): string | undefined {
+  const value = headers.find(header => header.name?.toLowerCase() === 'received')?.value;
+  if (!value) return undefined;
+  const separator = value.lastIndexOf(';');
+  if (separator < 0) return undefined;
+
+  const date = value.slice(separator + 1).trim();
+  if (!/(?:[+-]\d{2}:?\d{2}|\b(?:GMT|UTC|UT)|Z)(?:\s*\([^()]*\))?$/i.test(date)) return undefined;
+  const timestamp = Date.parse(date);
+  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : undefined;
+}
+
 /**
  * Google/Gaxios not-found shapes differ by call site and transport.
  */
@@ -228,6 +241,7 @@ export class EmailService {
     messages: Array<{
       id: string;
       date: string;
+      receivedAt?: string;
       from: string;
       to: string[];
       cc?: string[];
@@ -268,6 +282,7 @@ export class EmailService {
         const ccHeader = getHeader('cc');
         const subject = getHeader('subject');
         const date = getHeader('date');
+        const receivedAt = gmailReceivedAt(headers);
 
         const to = toHeader.split(',').map(e => e.trim()).filter(Boolean);
         const cc = ccHeader ? ccHeader.split(',').map(e => e.trim()).filter(Boolean) : undefined;
@@ -308,6 +323,7 @@ export class EmailService {
         return {
           id: msg.id!,
           date,
+          ...(receivedAt === undefined ? {} : { receivedAt }),
           from,
           to,
           cc: cc && cc.length > 0 ? cc : undefined,
@@ -405,6 +421,7 @@ export class EmailService {
           const from = headers.find(h => h.name === 'From')?.value || '';
           const to = headers.find(h => h.name === 'To')?.value || '';
           const date = headers.find(h => h.name === 'Date')?.value || '';
+          const receivedAt = gmailReceivedAt(headers);
 
           // Get email body using recursive search through MIME parts.
           // Only decode body when requested -- the 'full' format is always used
@@ -449,6 +466,7 @@ export class EmailService {
             from,
             to,
             date,
+            ...(receivedAt === undefined ? {} : { receivedAt }),
             body,
             headers: options.includeHeaders ? this.extractHeaders(headers) : undefined,
             isUnread: email.labelIds?.includes('UNREAD') || false,

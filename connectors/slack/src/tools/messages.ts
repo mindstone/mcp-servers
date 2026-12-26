@@ -544,6 +544,7 @@ left out when to_me, after or before is set.`,
       const matches = rawMatches.map((m) =>
         enrichMessageWithUserInfo({
           ts_slack: m.ts,
+          ts: m.ts,
           ts_iso: m.ts ? slackTsToDatetime(m.ts) : undefined,
           channel: m.channel,
           user: m.user,
@@ -559,6 +560,7 @@ left out when to_me, after or before is set.`,
         page: result.page,
         pageCount: result.pageCount,
         search_backend: result.backend,
+        hasMore: result.hasMore || result.partial !== undefined,
         ...(result.hasMore
           ? { hint: 'More results available. Use page parameter to fetch next page.' }
           : {}),
@@ -625,6 +627,7 @@ Additional filters: in:#channel, from:@username, before:/after:DATE, has:link, h
       const matches = rawMatches.map((m) =>
         enrichMessageWithUserInfo({
           ts_slack: m.ts,
+          ts: m.ts,
           ts_iso: m.ts ? slackTsToDatetime(m.ts) : undefined,
           channel: m.channel,
           user: m.user,
@@ -640,6 +643,7 @@ Additional filters: in:#channel, from:@username, before:/after:DATE, has:link, h
         page: result.page,
         pageCount: result.pageCount,
         search_backend: result.backend,
+        hasMore: result.hasMore || result.partial !== undefined,
         ...(result.hasMore
           ? { hint: 'More results available. Use page parameter to fetch next page.' }
           : {}),

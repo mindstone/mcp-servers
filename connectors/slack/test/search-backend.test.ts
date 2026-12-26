@@ -96,6 +96,28 @@ describe('Slack MCP — search backend selection', () => {
     expect(m.permalink).toBe('https://test.slack.com/archives/C123TEST/p1704067200123456');
   });
 
+  it('reports message IDs and whether another page exists in both search tools', async () => {
+    const ts = '1704067200.123456';
+    mswServer.use(
+      http.post(`${SLACK_API_BASE}/assistant.search.context`, async ({ request }) => {
+        const cursor = new URLSearchParams(await request.text()).get('cursor');
+        return HttpResponse.json({
+          ok: true,
+          results: { messages: [{ message_ts: ts, content: 'Forecast' }] },
+          response_metadata: { next_cursor: cursor ? '' : 'next-page' },
+        });
+      }),
+    );
+
+    for (const tool of ['search_slack_messages', 'get_slack_saved_messages']) {
+      for (const [page, responseFormat, hasMore] of [[1, 'concise', true], [2, 'detailed', false]] as const) {
+        const result = await client.callTool(tool, { query: 'forecast', page, response_format: responseFormat });
+        expect(result.isError).not.toBe(true);
+        expect(result.json).toMatchObject({ ok: true, page, hasMore, messages: [{ ts_slack: ts, ts }] });
+      }
+    }
+  });
+
   it('sends the full channel-type set to RTS so private/DM scopes are exercised', async () => {
     let seenChannelTypes: string | null = null;
     mswServer.use(

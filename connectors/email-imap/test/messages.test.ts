@@ -24,6 +24,7 @@ describe('Message tools', () => {
   let testClient: Awaited<ReturnType<typeof import('./helpers/mcp-test-client.js').createTestClient>>;
 
   afterEach(async () => {
+    vi.restoreAllMocks();
     if (testClient) {
       await testClient.close();
       testClient = undefined as unknown as typeof testClient;
@@ -50,6 +51,26 @@ describe('Message tools', () => {
   }
 
   describe('email_search_messages', () => {
+    it('distinguishes no matches from a search the mail server did not complete', async () => {
+      await setupClient();
+
+      const empty = await testClient.callTool('email_search_messages', {
+        mailbox: 'INBOX',
+        subject: 'No matching subject',
+      });
+      expect(empty.isError).toBeFalsy();
+      expect(empty.json).toEqual({ ok: true, messages: [], hasMore: false });
+
+      vi.spyOn(MockImapFlow.prototype, 'search').mockResolvedValueOnce(false);
+      const failed = await testClient.callTool('email_search_messages', { mailbox: 'INBOX' });
+      expect(failed.isError).toBe(true);
+      expect(failed.json).toMatchObject({
+        ok: false,
+        error: expect.stringContaining('The mail server did not complete the search. Try again.'),
+      });
+      expect(failed.json).not.toHaveProperty('hasMore');
+    });
+
     it('returns messages from INBOX', async () => {
       await setupClient();
 
@@ -121,7 +142,11 @@ describe('Message tools', () => {
       });
       const json3 = page3.json as Record<string, unknown>;
       expect((json3.messages as Array<{ uid: number }>).map((m) => m.uid)).toEqual([101]);
-      expect(json3.hasMore).toBeUndefined();
+      expect(json3.hasMore).toBe(false);
+      expect(json3).not.toHaveProperty('nextBeforeUid');
+
+      const empty = await testClient.callTool('email_search_messages', { mailbox: 'INBOX', before_uid: 101 });
+      expect(empty.json).toEqual({ ok: true, messages: [], hasMore: false });
     });
 
     it('before_uid without limit returns all older messages', async () => {
@@ -133,7 +158,7 @@ describe('Message tools', () => {
       });
       const json = result.json as Record<string, unknown>;
       expect((json.messages as Array<{ uid: number }>).map((m) => m.uid)).toEqual([102, 101]);
-      expect(json.hasMore).toBeUndefined();
+      expect(json.hasMore).toBe(false);
     });
 
     it('rejects a fractional limit (0.5 must not truncate to a falsy 0 that returns everything)', async () => {

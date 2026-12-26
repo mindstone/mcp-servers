@@ -94,6 +94,19 @@ describe('microsoft-mail mock-API integration', () => {
     expect(decodeURIComponent(call!.search)).toContain('project update');
   });
 
+  it('search_emails reports whether Graph has another page', async () => {
+    const query = 'from:jane@example.com';
+    for (const [pageInfo, hasMore] of [[{}, false], [{ '@odata.nextLink': 'https://example.com/next-page' }, true]] as const) {
+      mswServer.use(http.get('https://graph.microsoft.com/v1.0/me/messages', () =>
+        HttpResponse.json({ value: [{ id: 'm1' }], ...pageInfo }),
+      ));
+
+      const result = await client.callTool('search_emails', { query });
+      expect(result.isError).not.toBe(true);
+      expect(result.json).toMatchObject({ query, count: 1, emails: [{ id: 'm1' }], hasMore });
+    }
+  });
+
   it('search_emails surfaces friendly guidance when query is missing', async () => {
     const result = await client.callTool('search_emails', {});
     expect(result.isError).toBe(true);

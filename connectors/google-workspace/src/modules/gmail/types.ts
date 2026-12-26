@@ -279,6 +279,7 @@ export interface EmailResponse {
   from: string;
   to: string;
   date: string;
+  receivedAt?: string;
   body: string;
   headers?: { [key: string]: string };
   isUnread: boolean;
