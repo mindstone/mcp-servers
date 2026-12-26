@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.7.0] - 2026-12-26
+
+### Changed
+
+- A second HubSpot account under the same sign-in email works: new deals still get their owner, and the account list shows each account's name.
+
 ### Added
 
 - A second HubSpot account under the same sign-in email works, stored as `<email>#<hub_id>`: new deals still get their owner, and `list_hubspot_accounts` shows each account's `accountName` when it has one.
