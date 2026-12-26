@@ -11,6 +11,14 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Added
+
+- A second HubSpot account under the same sign-in email works, stored as `<email>#<hub_id>`: new deals still get their owner, and `list_hubspot_accounts` shows each account's `accountName` when it has one.
+
+### Fixed
+
+- The account tools no longer say to pass an email address to other tools: each connection works only with the account it was set up for, and removal needs that account's `email` value exactly as listed.
+
 ## [0.6.0] - 2026-12-24
 
 ### Changed

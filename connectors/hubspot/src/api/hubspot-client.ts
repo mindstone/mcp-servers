@@ -409,7 +409,7 @@ export class HubSpotClient {
         'hubspot_api_error',
       );
       throw new HubSpotApiError(
-        this.redactAccessToken(`HubSpot API error: ${response.status} ${response.statusText}`),
+        `HubSpot API error: ${response.status}`,
         response.status,
         errorDetails,
         requestId,

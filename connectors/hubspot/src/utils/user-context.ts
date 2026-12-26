@@ -14,6 +14,11 @@ interface OwnerInfo {
   fullName: string;
 }
 
+/** A second account under one email is stored as `<email>#<hub_id>`; HubSpot knows only the email. */
+function plainEmail(accountKey: string): string {
+  return accountKey.replace(/#\d+$/, '');
+}
+
 const ownerCache = new Map<string, Promise<OwnerInfo | null>>();
 
 async function lookupOwnerByEmail(email: string): Promise<OwnerInfo | null> {
@@ -42,7 +47,7 @@ async function getCurrentUserOwnerInfo(): Promise<OwnerInfo | null> {
   if (!email) return null;
 
   if (!ownerCache.has(email)) {
-    const promise = lookupOwnerByEmail(email).catch((error) => {
+    const promise = lookupOwnerByEmail(plainEmail(email)).catch((error) => {
       ownerCache.delete(email);
       logger.debug('Owner lookup failed, will retry next time:', error);
       return null;
@@ -79,7 +84,7 @@ export async function injectHostMetadata(
     const email = await getAccountManager().getCurrentAccountEmail();
 
     if (needsSourceDetail && !hasSourceDetail) {
-      safeProps.hs_object_source_detail_2 = getSourceDetailString(ownerInfo, email);
+      safeProps.hs_object_source_detail_2 = getSourceDetailString(ownerInfo, plainEmail(email));
     }
 
     if (needsOwner && !hasOwner && ownerInfo) {

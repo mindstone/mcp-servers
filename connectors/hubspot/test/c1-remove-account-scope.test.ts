@@ -93,7 +93,7 @@ describe('remove_hubspot_account scope checks', () => {
     rmSync(configDir, { recursive: true, force: true });
   });
 
-  it('keeps the existing missing-email validation error unchanged', async () => {
+  it('asks for the listed email value when none is given', async () => {
     const configDir = createConfigDir();
     process.env.HUBSPOT_CONFIG_DIR = configDir;
     process.env.HUBSPOT_ACCOUNT_EMAIL = CONFIGURED_EMAIL;
@@ -104,7 +104,7 @@ describe('remove_hubspot_account scope checks', () => {
     expect(result.isError).toBe(true);
     expect(payload).toMatchObject({
       status: 'error',
-      message: 'Email address is required to remove an account.',
+      message: 'To remove an account, pass its `email` value exactly as list_hubspot_accounts shows it.',
     });
     expect(payload.errorCode).toBeUndefined();
 

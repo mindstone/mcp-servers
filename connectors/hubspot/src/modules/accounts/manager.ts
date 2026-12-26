@@ -14,6 +14,7 @@ const CONFIG_DIR_MODE = 0o700;
 export interface HubSpotAccountInfo {
   email: string;
   hubId: number;
+  accountName?: string;
   status: 'active' | 'expired' | 'error';
   scopeTier?: 'readonly' | 'full';
   grantedScopes?: string[];
@@ -41,6 +42,7 @@ type StoredAccountStatus = 'error';
 export type StoredAccountRecord = {
   email: string;
   hubId: number;
+  accountName?: string;
   status?: StoredAccountStatus;
   scopeTier?: ScopeTier;
   grantedScopes?: string[];
@@ -477,6 +479,7 @@ class AccountManager {
       const account: StoredAccountRecord = {
         email,
         hubId,
+        ...(typeof item.accountName === 'string' ? { accountName: item.accountName } : {}),
         ...(status ? { status } : {}),
         scopeTier,
         grantedScopes,
@@ -637,6 +640,7 @@ class AccountManager {
         results.push({
           email: account.email,
           hubId: account.hubId,
+          ...(account.accountName !== undefined ? { accountName: account.accountName } : {}),
           status,
           scopeTier: account.scopeTier,
           grantedScopes: account.grantedScopes,

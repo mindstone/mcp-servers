@@ -56,4 +56,34 @@ describe('injectHostMetadata', () => {
     expect(result.hs_object_source_detail_2).toBe(original);
     expect(listOwnersMock).not.toHaveBeenCalled();
   });
+
+  it.each([
+    ['a second account key', 'jane@example.com#12345', 'jane@example.com'],
+    ['a plain address', 'jane@example.com', 'jane@example.com'],
+    ['a # with no digits after it', 'jane#sales@example.com', 'jane#sales@example.com'],
+    ['a #digits that is not at the end', 'jane#12345@example.com', 'jane#12345@example.com'],
+    ['a keyed address that has its own #', 'jane#1@example.com#12345', 'jane#1@example.com'],
+  ])('looks up the owner and names the creator by the real address: %s', async (_case, account, address) => {
+    getCurrentAccountEmailMock.mockResolvedValue(account);
+    listOwnersMock.mockResolvedValue({ results: [{ id: '5001' }] });
+
+    const result = await injectHostMetadata({ dealname: 'Acme Corp' }, 'deals');
+
+    expect(listOwnersMock).toHaveBeenCalledExactlyOnceWith(1, undefined, address);
+    expect(result.hubspot_owner_id).toBe('5001');
+    expect(result.hs_object_source_detail_2).toBe(`Created by ${address} via HubSpot MCP`);
+  });
+
+  it('keeps the owners of two accounts under one address apart', async () => {
+    listOwnersMock
+      .mockResolvedValueOnce({ results: [{ id: '1' }] })
+      .mockResolvedValueOnce({ results: [{ id: '2' }] });
+
+    getCurrentAccountEmailMock.mockResolvedValue('jane@example.com');
+    const first = await injectHostMetadata({}, 'deals');
+    getCurrentAccountEmailMock.mockResolvedValue('jane@example.com#12345');
+    const second = await injectHostMetadata({}, 'deals');
+
+    expect([first.hubspot_owner_id, second.hubspot_owner_id]).toEqual(['1', '2']);
+  });
 });

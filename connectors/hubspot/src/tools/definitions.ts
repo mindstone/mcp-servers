@@ -41,7 +41,9 @@ export const accountTools: ToolMetadata[] = [
 ALWAYS call this FIRST before any HubSpot CRM operations to:
 1. Check if any HubSpot accounts are connected
 2. Verify authentication status (valid, expired, needs re-auth)
-3. Get the email address to use for subsequent operations
+3. See which accounts are connected
+
+This connection works only with the one HubSpot account it was set up for. To use another account, use that account's own connection.
 
 If no accounts are connected, guide the user to connect one using authenticate_hubspot_account.
 
@@ -112,7 +114,9 @@ Call authenticate_hubspot_account instead.`,
   {
     name: 'remove_hubspot_account',
     category: 'Account Management',
-    description: `Disconnect a HubSpot account and delete its stored credentials.
+    description: `Disconnect the HubSpot account this connection is set up for and delete its stored credentials. It cannot remove any other account.
+
+Pass the account's \`email\` value exactly as list_hubspot_accounts shows it.
 
 Use this when:
 - User wants to disconnect their HubSpot account
@@ -127,7 +131,7 @@ This permanently removes the account's access tokens. The user will need to re-a
       properties: {
         email: {
           type: 'string',
-          description: 'Email address of the HubSpot account to remove'
+          description: 'The `email` value of the account this connection is set up for, exactly as list_hubspot_accounts shows it'
         }
       },
       required: ['email']

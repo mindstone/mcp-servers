@@ -1,4 +1,5 @@
 import { getAccountManager } from '../modules/accounts/manager.js';
+import { wrapUntrusted } from '../untrusted-content.js';
 import { deriveHubSpotAccountHash } from '../utils/accountHash.js';
 import logger from '../utils/logger.js';
 
@@ -50,10 +51,11 @@ export async function handleListAccounts() {
         accounts: accounts.map(a => ({
           email: a.email,
           hub_id: a.hubId,
-          status: a.status
+          status: a.status,
+          ...(a.accountName !== undefined ? { accountName: wrapUntrusted(a.accountName, 'hubspot:accounts') } : {})
         })),
         message: `Found ${accounts.length} connected HubSpot account(s).`,
-        hint: 'Use the email address when calling other HubSpot tools.'
+        hint: 'This connection works only with the one HubSpot account it was set up for. To use another account, use that account\'s own connection. To remove this connection\'s account, pass its `email` value exactly as listed.'
       }, null, 2)
     }]
   };
@@ -77,7 +79,7 @@ export async function handleRemoveAccount(args: RemoveAccountArgs) {
           type: 'text' as const,
           text: JSON.stringify({
             status: 'error',
-            message: 'Email address is required to remove an account.'
+            message: 'To remove an account, pass its `email` value exactly as list_hubspot_accounts shows it.'
           }, null, 2)
         }],
         isError: true
