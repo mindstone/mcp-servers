@@ -1,4 +1,6 @@
 import { describe, it, expect, afterAll, afterEach, vi, beforeEach } from 'vitest';
+import { z } from 'zod';
+import { registerInteractionTools } from '../../src/tools/interaction.js';
 import { viaStdin } from '../helpers/cli-input.js';
 import { createTestClient, type McpTestClient } from '../helpers/mcp-test-client.js';
 
@@ -84,6 +86,25 @@ describe('Interaction tools — Browser Automation', () => {
 
     expect(parsed.ok).toBe(true);
     expect(parsed.message).toContain('11 characters');
+  });
+
+  it('browser_fill accepts ref and value and rejects extra field facts in strict mode', () => {
+    const schemas = new Map<string, z.ZodRawShape>();
+    registerInteractionTools({
+      registerTool: (name: string, definition: { inputSchema: z.ZodRawShape }) => {
+        schemas.set(name, definition.inputSchema);
+      },
+    } as unknown as Parameters<typeof registerInteractionTools>[0]);
+    const shape = schemas.get('browser_fill');
+    expect(shape).toBeDefined();
+    // The router checks the declared input shape in strict mode.
+    const schema = z.object(shape!).strict();
+    const args = { ref: '@e2', value: 'sample value' };
+    const facts = { elementLabel: 'Entry', fieldKind: 'password', refDoc: 'doc-1', sensitive: true };
+    expect(schema.safeParse(args).success).toBe(true);
+    for (const [key, value] of Object.entries(facts)) {
+      expect(schema.safeParse({ ...args, [key]: value }).success, key).toBe(false);
+    }
   });
 
   it('browser_snapshot returns accessibility tree', async () => {
