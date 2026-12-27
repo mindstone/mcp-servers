@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.18] - 2026-12-27
+
+### Changed
+
+- Message and saved-message searches include a ts timestamp alias and a hasMore pagination flag
+
 ### Added
 
 - Message and saved-message searches include a `ts` timestamp alias and a `hasMore` pagination flag.
