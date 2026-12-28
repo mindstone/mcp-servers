@@ -88,10 +88,10 @@ describe('browser_upload', () => {
     expect(parsed.message).toBe('Uploaded 1 file(s)');
     const cliArgs = capturedArgs[0];
     expect(cliArgs[0]).toBe('upload');
-    expect(cliArgs[1]).toBe('@e3');
+    expect(cliArgs.slice(1, 4)).toEqual(['--headed', 'false', '@e3']);
     // The CLI receives a staged copy — never the validated pathname — with
     // only the requested basename carried over.
-    const staged = cliArgs[2];
+    const staged = cliArgs[4];
     expect(staged).not.toBe(filePath);
     expect(path.basename(staged)).toBe('report.pdf');
     expect(staged.startsWith(workspace + path.sep)).toBe(true);
@@ -107,8 +107,8 @@ describe('browser_upload', () => {
     let stagedContent: string | undefined;
     mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
-      stagedDuringCli = args[2];
-      stagedContent = fs.readFileSync(stagedDuringCli, 'utf8');
+      stagedDuringCli = args.at(-1);
+      stagedContent = fs.readFileSync(stagedDuringCli!, 'utf8');
       callback(null, '', '');
     }));
 
@@ -148,10 +148,10 @@ describe('browser_upload', () => {
     expect(parsed.ok).toBe(true);
     const cliArgs = capturedArgs[0];
     expect(cliArgs[0]).toBe('upload');
-    expect(cliArgs[1]).toBe('#file-input');
-    expect(cliArgs.slice(2).map((p) => path.basename(p))).toEqual(['a.txt', 'b.txt']);
+    expect(cliArgs.slice(1, 4)).toEqual(['--headed', 'false', '#file-input']);
+    expect(cliArgs.slice(4).map((p) => path.basename(p))).toEqual(['a.txt', 'b.txt']);
     // Distinct staging slots per file.
-    expect(cliArgs[2]).not.toBe(cliArgs[3]);
+    expect(cliArgs[4]).not.toBe(cliArgs[5]);
   });
 
   it('rejects a directory as an upload source', async () => {
@@ -181,7 +181,7 @@ describe('browser_upload', () => {
     let stagedDuringCli: string | undefined;
     mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
-      stagedDuringCli = args[2];
+      stagedDuringCli = args.at(-1);
       callback(Object.assign(new Error('boom'), { code: 1, stderr: 'upload failed', stdout: '' }));
     }));
 

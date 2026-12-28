@@ -14,6 +14,7 @@
  * - AGENT_BROWSER_SESSION_NAME: Session name for persistence (default: "mcp")
  * - AGENT_BROWSER_AUTOSAVE_INTERVAL_MS: Periodic session autosave interval in ms (default: "0", off;
  *   the session is still saved on close). Read when the agent-browser daemon starts.
+ * - AGENT_BROWSER_IDLE_TIMEOUT_MS: Daemon idle timeout in ms (default: 0, off). Read when the agent-browser daemon starts.
  * - MCP_DISABLE_GRACEFUL_FS=1: Disable the graceful-fs EMFILE mitigation patch
  */
 

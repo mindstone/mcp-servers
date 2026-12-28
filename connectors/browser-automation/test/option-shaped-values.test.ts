@@ -69,6 +69,6 @@ describe('values shaped like command-line options', () => {
     [['screenshot', '--full', '--annotate', '-']],
   ])('runs %j', async (args) => {
     await execAgentBrowser(args);
-    expect(execFile).toHaveBeenCalledTimes(1);
+    expect(execFile.mock.calls.map(([, argv]) => argv[0])).toEqual(['get', args[0] === 'screenshot' ? 'screenshot' : 'batch']);
   });
 });

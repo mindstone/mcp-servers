@@ -1,4 +1,7 @@
-import { execFile, spawn, type ExecFileOptions } from 'node:child_process';
+import http from 'node:http';
+import { z } from 'zod';
+import { windowChoice } from './utils.js';
+import { execFile, spawn, type ExecFileException, type ExecFileOptions } from 'node:child_process';
 import { chmodSync, readFileSync } from 'node:fs';
 import { createRequire } from 'node:module';
 import { homedir } from 'node:os';
@@ -173,31 +176,114 @@ function buildEnv(): Record<string, string> {
   if (env.AGENT_BROWSER_AUTOSAVE_INTERVAL_MS === undefined) {
     env.AGENT_BROWSER_AUTOSAVE_INTERVAL_MS = '0';
   }
-
+  // A probe can start the daemon, so set the timeout here to preserve hidden browser work.
+  env.AGENT_BROWSER_IDLE_TIMEOUT_MS ??= '0';
   return env;
 }
 
-/**
- * Resolve whether the browser window should be visible for this invocation.
- *
- * Resolution order (highest precedence first):
- *   1. Explicit `options.headed` from the caller (true → headed, false → headless).
- *      Used by `browser_authenticate` and any future caller that wants to
- *      override the user's preference for a specific operation.
- *   2. The `AGENT_BROWSER_SHOW_WINDOW` env var, set by the host application
- *      from the user's connector setupField:
- *        - 'false' / '0' → headless (work out of sight)
- *        - 'true' / '1' / unset → headed (visible window)
- *
- * The visible default is deliberate: showing the browser builds user trust by
- * letting them watch what the agent is doing. Hosts (or power users) who
- * prefer the quieter behaviour can opt out by setting the env var to 'false'.
- */
-function resolveHeaded(optionHeaded: boolean | undefined, env: Record<string, string>): boolean {
-  if (optionHeaded !== undefined) return optionHeaded;
-  const raw = env.AGENT_BROWSER_SHOW_WINDOW?.trim().toLowerCase();
-  if (raw === 'false' || raw === '0') return false;
-  return true;
+function resolveHeaded(optionHeaded: boolean | undefined, env: NodeJS.ProcessEnv): boolean {
+  const setting = env.BROWSER_AUTOMATION_SHOW_WINDOW?.trim() || env.AGENT_BROWSER_SHOW_WINDOW;
+  const raw = (windowChoice.getStore() ?? setting)?.trim().toLowerCase();
+  return optionHeaded ?? (raw === 'true' || raw === '1');
+}
+
+let hasProbed = false;
+async function browserMode(timeoutMs = DEFAULT_TIMEOUT_MS) {
+  try {
+    const binary = resolveBundledBinary();
+    hasProbed = true;
+    ranBrowserCommand = true;
+    const deadline = Date.now() + timeoutMs;
+    const { stdout } = await execFileAsync(binary, ['get', 'cdp-url', '--json'], {
+      env: buildEnv(), cwd: CONNECTOR_DIR, windowsHide: true, timeout: timeoutMs, signal: stopping.signal,
+    }).catch((error: ExecFileException) => {
+      // The CLI returns its JSON on stdout even when there is no browser (exit 1).
+      if (!error.stdout && typeof error.code === 'number' && !error.killed && !stopping.signal.aborted) {
+        throw classifyFailure(error, 'get', timeoutMs);
+      }
+      if (!error.stdout || error.killed || stopping.signal.aborted) throw error;
+      return { stdout: error.stdout };
+    });
+    const result = JSON.parse(stdout);
+    if (z.object({ success: z.literal(false), error: z.literal('Browser not launched') }).safeParse(result).success) return 'none';
+    const { data } = z.object({ success: z.literal(true), data: z.object({ cdpUrl: z.string() }) }).parse(result);
+    const url = new URL(data.cdpUrl);
+    if (url.hostname && !['127.0.0.1', '[::1]', 'localhost'].includes(url.hostname)) {
+      throw new ConnectorError('This browser is on another computer, and this version works only with a browser on this computer.', 'REMOTE_BROWSER',
+        'Remove the setting that points to the other computer (for example AGENT_BROWSER_CDP) and use Chrome or Brave on this computer, or stay on version 0.4.3 of this server.');
+    }
+    if (url.protocol !== 'ws:' || !url.port) return 'unknown';
+    return await runningMode(url.host, Math.max(0, Math.min(2000, deadline - Date.now())));
+  } catch (error) {
+    if (error instanceof ConnectorError) throw error;
+    const failure = classifyFailure(error, 'get', timeoutMs);
+    if (failure.code === 'BINARY_NOT_FOUND') throw failure;
+    return 'unknown';
+  }
+}
+
+// fetch and the default agent can send local debugging requests through an environment proxy.
+async function probe(host: string, path: string, signal: AbortSignal): Promise<unknown> {
+  const response = await new Promise<http.IncomingMessage>((resolve, reject) =>
+    http.get(`http://${host}/json/${path}`, { agent: new http.Agent(), signal }, resolve).on('error', reject));
+  if (response.statusCode !== 200) return void response.destroy();
+  const chunks: Buffer[] = [];
+  let bytes = 0;
+  for await (const chunk of response) {
+    bytes += chunk.length;
+    if (bytes > 5 * 1024 * 1024) throw new Error('Browser response too large');
+    chunks.push(chunk);
+  }
+  return JSON.parse(Buffer.concat(chunks).toString());
+}
+
+async function runningMode(host: string, timeoutMs: number) {
+  if (stopping.signal.aborted) return 'unknown';
+  const controller = new AbortController();
+  const abort = () => controller.abort();
+  const timer = setTimeout(abort, timeoutMs);
+  stopping.signal.addEventListener('abort', abort, { once: true });
+  try {
+    const agent = z.object({ 'User-Agent': z.string() }).parse(await probe(host, 'version', controller.signal))['User-Agent'];
+    if (/\bHeadlessChrome\/\d/.test(agent)) return 'hidden';
+    if (!/\bChrome\/\d/.test(agent)) return 'unknown';
+    const pages = z.array(z.object({ type: z.string() })).parse(await probe(host, 'list', controller.signal));
+    return pages.some(target => target.type === 'page') ? 'showing' : 'showing-empty';
+  } finally {
+    clearTimeout(timer);
+    stopping.signal.removeEventListener('abort', abort);
+  }
+}
+
+const tabsResult = z.tuple([z.object({ success: z.literal(true), result: z.object({
+  tabs: z.array(z.object({ tabId: z.string().regex(/^t[0-9]+$/), url: z.string() })),
+}) })]);
+
+export async function authenticate(url: string) {
+  if (process.platform === 'linux' && !process.env.DISPLAY && !process.env.WAYLAND_DISPLAY) {
+    throw new ConnectorError('There is no display for a sign-in window.', 'NO_DISPLAY', 'Use a computer with a display.');
+  }
+  if (/(^|[,\s])--user-agent(?=$|[=,\s])/.test(process.env.AGENT_BROWSER_ARGS ?? '')) throw unknownWindow();
+  const mode = await browserMode();
+  if (mode === 'unknown') throw unknownWindow();
+  try {
+    if (mode === 'hidden') {
+      const { stdout } = await runAgentBrowser([['tab', 'list']], {}, true);
+      const tabs = tabsResult.parse(JSON.parse(stdout))[0].result.tabs;
+      const addresses = tabs.map(tab => `[${tab.tabId}] ${tab.url === url ? '(sign-in address)' : tab.url}`).join('\n');
+      throw new ConnectorError('The person can’t see this browser, so they can’t sign in in any of its tabs. To open a window they can see, first note every open page and all the text you filled in that isn’t sent. Closing loses whatever you haven’t noted. Next call browser_close, then browser_authenticate again. After the sign-in, reopen the other pages, each in its own tab, and fill the text in again. Submit only what the person authorised. Never copy passwords or sign-in codes: if a page holds something you can’t note or put back, such as a chosen file or a half-finished step, ask the person before closing. This tool can’t tell which tabs hold unsent text, so check each one, including fields you filled in earlier.',
+        'UNSENT_WORK', wrapUntrusted(addresses, 'browser-automation:tabs')!);
+    }
+    const start = mode === 'none';
+    await runAgentBrowser([start ? ['open', url] : ['tab', 'new', url]], { headed: start ? true : undefined });
+  } catch (error) {
+    if (error instanceof ConnectorError && ['UNSENT_WORK', 'CONFIRMATION_REQUIRED', 'BINARY_NOT_FOUND'].includes(error.code)) throw error;
+    throw new ConnectorError('The sign-in step did not finish.', 'SIGN_IN_FAILED', 'Ask the person to check whether the sign-in page is already open. If no browser window opened, check that Google Chrome or Brave can open on this computer before retrying.');
+  }
+}
+
+function unknownWindow() {
+  return new ConnectorError('Could not tell whether the browser window is showing.', 'UNKNOWN_WINDOW', 'Try again.');
 }
 
 /**
@@ -232,13 +318,6 @@ function cliFailureMessage(
  * what a person typed, passwords among them. See runAgentBrowser. An action
  * the CLI's own settings hold for confirmation fails with
  * CONFIRMATION_REQUIRED, since it has not run.
- *
- * Visibility default is HEADED — users see the browser window so they can
- * watch what the agent is doing (the trust-by-transparency choice). Hosts
- * that want quiet operation set `AGENT_BROWSER_SHOW_WINDOW=false`. Callers
- * can override per-call with `options.headed`. There is no `--headless` flag
- * on the CLI — passing one would be a CLI error — so headless is the absence
- * of `--headed`.
  *
  * Runs the native binary of the connector's own agent-browser dependency, with
  * execFile and no shell, so nothing is ever interpreted by a shell.
@@ -283,7 +362,37 @@ function execAgentBrowserCommands(
       ));
     }
   }
-  return runAgentBrowser(commands, options, json);
+  return sendCommands(commands, options, json);
+}
+
+// Keep the last launch even after it finishes so a concurrent probe cannot act on a stale "none".
+let launch = { running: false };
+
+async function sendCommands(commands: string[][], options: ExecOptions | undefined, json: boolean) {
+  if (commands[0][0] === 'close') return runAgentBrowser(commands, options, json);
+  const show = resolveHeaded(options?.headed, process.env);
+  const lastSettledLaunch = launch.running ? null : launch;
+  const timeoutMs = options?.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+  const probeTimeout = hasProbed ? timeoutMs : DEFAULT_TIMEOUT_MS;
+  const deadline = Date.now() + Math.max(timeoutMs, probeTimeout);
+  const mode = await browserMode(probeTimeout);
+  if (mode === 'unknown') throw unknownWindow();
+  if (mode === 'showing-empty' && !show) {
+    throw new ConnectorError('The browser window is closed. Call browser_close to finish closing the browser, then retry.', 'WINDOW_CLOSED', '');
+  }
+  const remaining = Math.min(timeoutMs, deadline - Date.now());
+  if (remaining <= 0) throw classifyFailure({ killed: true }, commands[0][0], timeoutMs);
+  const callOptions = { ...options, timeoutMs: remaining, headed: mode === 'none' ? show : undefined };
+  if (mode !== 'none') return runAgentBrowser(commands, callOptions, json);
+  if (launch !== lastSettledLaunch) {
+    throw new ConnectorError('The browser is busy. Try again when this step finishes.', 'BUSY', '');
+  }
+  launch = { running: true };
+  try {
+    return await runAgentBrowser(commands, callOptions, json);
+  } finally {
+    launch.running = false;
+  }
 }
 
 /**
@@ -304,11 +413,11 @@ async function runAgentBrowser(
   const closing = command === 'close';
   const direct = !json && DIRECT_COMMANDS.has(command);
   const env = closing ? withoutLaunchSettings(buildEnv()) : buildEnv();
+  if (stopping.signal.aborted && !closing) throw new Error('The browser is stopping.');
   ranBrowserCommand = true;
 
-  // Headless is the absence of --headed; the CLI has no --headless flag. A
-  // direct run takes it after the command name, which the CLI reads first.
-  const headed = !closing && resolveHeaded(options?.headed, env) ? ['--headed'] : [];
+  // A daemon can retain its last mode. Pass a flag only when starting Chrome.
+  const headed = closing || options?.headed === undefined ? [] : options.headed ? ['--headed'] : ['--headed', 'false'];
   const execOptions: ExecFileOptions = {
     env,
     // The CLI loads a project config, agent-browser.json, from its working

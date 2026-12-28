@@ -1,5 +1,5 @@
 import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest';
-import { viaStdin } from './helpers/cli-input.js';
+import { browserNotLaunched, viaStdin } from './helpers/cli-input.js';
 
 vi.mock('node:child_process', () => {
   const execFile = vi.fn();
@@ -28,9 +28,6 @@ describe('execAgentBrowser — argument shape', () => {
 
   beforeEach(async () => {
     vi.resetModules();
-    // Default tests assume the user has opted out of the visible window so we
-    // can keep asserting the bare command shape. Tests that exercise the
-    // visible default override this explicitly.
     process.env.AGENT_BROWSER_SHOW_WINDOW = 'false';
     const mod = await import('../src/browser-client.js');
     execAgentBrowser = mod.execAgentBrowser;
@@ -42,7 +39,7 @@ describe('execAgentBrowser — argument shape', () => {
     else process.env.AGENT_BROWSER_SHOW_WINDOW = originalEnv;
   });
 
-  it('does NOT inject --headless (headless is the absence of --headed)', async () => {
+  it('starts hidden with the CLI’s explicit false flag', async () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
@@ -54,10 +51,10 @@ describe('execAgentBrowser — argument shape', () => {
 
     await execAgentBrowser(['open', 'https://example.com']);
 
-    expect(capturedArgs).toEqual(['open', 'https://example.com']);
+    expect(capturedArgs).toEqual(['open', '--headed', 'false', 'https://example.com']);
   });
 
-  it('preserves command as the first positional with no options', async () => {
+  it('preserves command as the first positional before launch options', async () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
@@ -70,7 +67,7 @@ describe('execAgentBrowser — argument shape', () => {
     await execAgentBrowser(['snapshot', '-i']);
 
     expect(capturedArgs![0]).toBe('snapshot');
-    expect(capturedArgs).toEqual(['snapshot', '-i']);
+    expect(capturedArgs).toEqual(['snapshot', '--headed', 'false', '-i']);
   });
 
   it('passes only fixed options on the command line and the command on standard input', async () => {
@@ -82,6 +79,7 @@ describe('execAgentBrowser — argument shape', () => {
     let argv: string[] | undefined;
     let input = '';
     mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+      if (args[0] === 'get') return callback(browserNotLaunched());
       argv = args;
       return { stdin: { on: () => undefined, end: (data: string) => { input = data; callback(null, '', ''); } } };
     });
@@ -99,6 +97,7 @@ describe('execAgentBrowser — argument shape', () => {
     let argv: string[] | undefined;
     let input = '';
     mockExecFile.mockImplementation((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
+      if (args[0] === 'get') return callback(browserNotLaunched());
       argv = args;
       return { stdin: { on: () => undefined, end: (data: string) => { input = data; callback(null, '[]', ''); } } };
     });
@@ -106,11 +105,11 @@ describe('execAgentBrowser — argument shape', () => {
 
     await execAgentBrowserBatch([['get', 'attr', '@e1', 'type'], ['get', 'attr', '@e1', 'autocomplete']]);
 
-    expect(argv).toEqual(['batch', '--json']);
+    expect(argv).toEqual(['batch', '--json', '--headed', 'false']);
     expect(JSON.parse(input)).toEqual([['get', 'attr', '@e1', 'type'], ['get', 'attr', '@e1', 'autocomplete']]);
   });
 
-  it('omits --headed when env opts out (AGENT_BROWSER_SHOW_WINDOW=false) and no caller override', async () => {
+  it('passes --headed false when the environment opts out', async () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
 
@@ -122,8 +121,7 @@ describe('execAgentBrowser — argument shape', () => {
 
     await execAgentBrowser(['click', '@e1']);
 
-    expect(capturedArgs).toEqual(['click', '@e1']);
-    expect(capturedArgs).not.toContain('--headed');
+    expect(capturedArgs).toEqual(['click', '--headed', 'false', '@e1']);
     expect(capturedArgs).not.toContain('--headless');
   });
 });
@@ -166,7 +164,7 @@ describe('execAgentBrowser — the bundled agent-browser', () => {
 
     expect(calls).toHaveLength(1);
     expect(calls[0].cmd).toMatch(NATIVE_BINARY);
-    expect(calls[0].args).toEqual(['fill', '@e3', 'line one\nline two']);
+    expect(calls[0].args).toEqual(['fill', '--headed', 'false', '@e3', 'line one\nline two']);
     expect(calls[0].opts.windowsHide).toBe(true);
     expect(calls[0].opts).not.toHaveProperty('shell');
     expect(stdout).toBe('ok');
@@ -213,10 +211,10 @@ describe('execAgentBrowser — visibility resolution', () => {
     return captured ?? [];
   }
 
-  it('defaults to --headed when env is unset', async () => {
+  it('starts hidden when env is unset', async () => {
     await loadWithEnv(undefined);
     const args = await runAndCaptureArgs(['open', 'https://example.com']);
-    expect(args).toEqual(['open', '--headed', 'https://example.com']);
+    expect(args).toEqual(['open', '--headed', 'false', 'https://example.com']);
   });
 
   it('defaults to --headed when env=true', async () => {
@@ -225,10 +223,10 @@ describe('execAgentBrowser — visibility resolution', () => {
     expect(args).toEqual(['click', '--headed', '@e1']);
   });
 
-  it('omits --headed when env=false', async () => {
+  it('passes --headed false when env=false', async () => {
     await loadWithEnv('false');
     const args = await runAndCaptureArgs(['click', '@e1']);
-    expect(args).toEqual(['click', '@e1']);
+    expect(args).toEqual(['click', '--headed', 'false', '@e1']);
   });
 
   it('caller options.headed=true overrides env=false', async () => {
@@ -240,20 +238,20 @@ describe('execAgentBrowser — visibility resolution', () => {
   it('caller options.headed=false overrides env=true', async () => {
     await loadWithEnv('true');
     const args = await runAndCaptureArgs(['snapshot'], { headed: false });
-    expect(args).toEqual(['snapshot']);
+    expect(args).toEqual(['snapshot', '--headed', 'false']);
   });
 
   it('treats env=FALSE (uppercase) and env=0 as opt-out', async () => {
     await loadWithEnv('FALSE');
-    expect(await runAndCaptureArgs(['click', '@e1'])).toEqual(['click', '@e1']);
+    expect(await runAndCaptureArgs(['click', '@e1'])).toEqual(['click', '--headed', 'false', '@e1']);
     await loadWithEnv('0');
-    expect(await runAndCaptureArgs(['click', '@e1'])).toEqual(['click', '@e1']);
+    expect(await runAndCaptureArgs(['click', '@e1'])).toEqual(['click', '--headed', 'false', '@e1']);
   });
 
-  it('treats unknown env values as headed (visible default wins on ambiguity)', async () => {
+  it('starts hidden for unknown values', async () => {
     await loadWithEnv('maybe');
     const args = await runAndCaptureArgs(['open', 'https://example.com']);
-    expect(args).toEqual(['open', '--headed', 'https://example.com']);
+    expect(args).toEqual(['open', '--headed', 'false', 'https://example.com']);
   });
 });
 
@@ -262,6 +260,7 @@ describe('execAgentBrowser — session autosave', () => {
 
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllEnvs();
     if (originalInterval === undefined) delete process.env.AGENT_BROWSER_AUTOSAVE_INTERVAL_MS;
     else process.env.AGENT_BROWSER_AUTOSAVE_INTERVAL_MS = originalInterval;
   });
@@ -299,5 +298,15 @@ describe('execAgentBrowser — session autosave', () => {
   it('keeps an interval the host set explicitly', async () => {
     process.env.AGENT_BROWSER_AUTOSAVE_INTERVAL_MS = '60000';
     expect((await capturedEnv())?.AGENT_BROWSER_AUTOSAVE_INTERVAL_MS).toBe('60000');
+  });
+
+  it('disables the daemon idle timeout by default for ordinary commands', async () => {
+    vi.stubEnv('AGENT_BROWSER_IDLE_TIMEOUT_MS', undefined);
+    expect((await capturedEnv())?.AGENT_BROWSER_IDLE_TIMEOUT_MS).toBe('0');
+  });
+
+  it('keeps the daemon idle timeout the host set explicitly', async () => {
+    vi.stubEnv('AGENT_BROWSER_IDLE_TIMEOUT_MS', '60000');
+    expect((await capturedEnv())?.AGENT_BROWSER_IDLE_TIMEOUT_MS).toBe('60000');
   });
 });

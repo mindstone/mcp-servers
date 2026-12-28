@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { viaStdin } from './helpers/cli-input.js';
+import { browserNotLaunched, viaStdin } from './helpers/cli-input.js';
 
 vi.mock('node:child_process', () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 
@@ -28,7 +28,7 @@ interface Call {
 }
 
 /** Answer each command with `respond`; by default every command succeeds. */
-async function mockCommands(respond?: (call: Call, timeoutMs: number, done: Function) => void) {
+async function mockCommands(respond?: (call: Call, timeoutMs: number, done: Function) => void, mockProbe = true) {
   const childProcess = await import('node:child_process');
   const execFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
   execFile.mockReset();
@@ -40,9 +40,10 @@ async function mockCommands(respond?: (call: Call, timeoutMs: number, done: Func
       : {};
     const call = { file, args, env: options.env, signal: options.signal };
     calls.push(call);
+    if (args[0] === 'get') return done(browserNotLaunched());
     if (respond) respond(call, options.timeout ?? 0, done);
     else done(null, '', '');
-  }));
+  }, mockProbe));
   return calls;
 }
 
@@ -146,6 +147,28 @@ describe('stopping the server', () => {
     expect(calls).toHaveLength(1);
   });
 
+  it('cancels the first mode probe and starts cleanup even when only the probe has run', async () => {
+    const { browserClient, spawn, stdin, exitedPromise } = await setup();
+    const childProcess = await import('node:child_process');
+    const execFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
+    execFile.mockClear();
+    const probeStarted = new Promise<void>(resolve => {
+      execFile.mockImplementation((_file, _args, options, done) => {
+        options.signal.addEventListener('abort', () => done(Object.assign(new Error('aborted'), { code: 'ABORT_ERR' })));
+        resolve();
+      });
+    });
+
+    const outcome = browserClient.execAgentBrowser(['open', 'https://example.com']).catch(error => error);
+    await probeStarted;
+    expect(execFile.mock.calls.map(call => call[1])).toEqual([['get', 'cdp-url', '--json']]);
+    stdin.emit('end');
+    await exitedPromise;
+    expect(await outcome).toBeInstanceOf(Error);
+    expect(spawn).toHaveBeenCalledTimes(1);
+    expect(execFile).toHaveBeenCalledTimes(1);
+  });
+
   it('refuses new browser commands once stopping', async () => {
     const { browserClient, stdin, exitedPromise } = await setup();
     await browserClient.execAgentBrowser(['open', 'https://example.com']);
@@ -208,13 +231,15 @@ describe('the close command', () => {
   });
 
   it('leaves other commands their launch settings', async () => {
-    const calls = await mockCommands();
+    const calls = await mockCommands(undefined, false);
     const { execAgentBrowser } = await import('../src/browser-client.js');
 
     await execAgentBrowser(['open', 'https://example.com']);
 
-    expect(calls[0].args).toEqual(['open', '--headed', 'https://example.com']);
-    expect(calls[0].env).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: '/no/such/browser' });
+    expect(calls[0].args).toEqual(['get', 'cdp-url', '--json']);
+    expect(calls[0].env.AGENT_BROWSER_EXECUTABLE_PATH).toBe('/no/such/browser');
+    expect(calls[1].args).toEqual(['open', '--headed', 'https://example.com']);
+    expect(calls[1].env).toMatchObject({ AGENT_BROWSER_EXECUTABLE_PATH: '/no/such/browser' });
   });
 });
 

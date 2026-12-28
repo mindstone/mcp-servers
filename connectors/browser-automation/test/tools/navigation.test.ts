@@ -114,10 +114,7 @@ describe('Navigation tools — Browser Automation', () => {
   // `--headless` or `--headed` before the command, the CLI errors with
   // "Unknown command: --headed" and exits 1.
   //
-  // The CLI has no `--headless` flag at all (headless is the absence of
-  // `--headed`), so it must NEVER appear. `--headed` may appear depending on
-  // the user's `AGENT_BROWSER_SHOW_WINDOW` preference, but always AFTER the
-  // command — never as the first positional.
+  // The CLI takes `--headed` or `--headed false` after the command name.
   it('never injects --headless and never puts a flag in the command slot', async () => {
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
@@ -145,9 +142,7 @@ describe('Navigation tools — Browser Automation', () => {
     }
   });
 
-  // When the host opts the user out of the visible window, the CLI args are
-  // the bare command — no `--headed`, and (still) no `--headless`.
-  it('omits --headed when AGENT_BROWSER_SHOW_WINDOW=false', async () => {
+  it('passes --headed false when AGENT_BROWSER_SHOW_WINDOW=false', async () => {
     vi.stubEnv('AGENT_BROWSER_SHOW_WINDOW', 'false');
     const childProcess = await import('node:child_process');
     const mockExecFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
@@ -167,7 +162,7 @@ describe('Navigation tools — Browser Automation', () => {
 
     expect(capturedCalls.length).toBeGreaterThanOrEqual(1);
     for (const args of capturedCalls) {
-      expect(args).not.toContain('--headed');
+      expect(args.slice(1, 3)).toEqual(['--headed', 'false']);
       expect(args).not.toContain('--headless');
     }
   });

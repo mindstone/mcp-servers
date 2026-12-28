@@ -105,6 +105,9 @@ describe('Smoke test — Browser Automation MCP server', () => {
         expect(tool.annotations!.readOnlyHint, `${tool.name} should be readOnly`).toBe(true);
       }
 
+      if (tool.name === 'browser_authenticate') {
+        expect(tool.annotations!.destructiveHint).toBe(false);
+      }
       if (destructiveTools.includes(tool.name)) {
         expect(tool.annotations!.destructiveHint, `${tool.name} should be destructive`).toBe(true);
         expect(tool.annotations!.readOnlyHint, `${tool.name} should not be readOnly`).toBe(false);

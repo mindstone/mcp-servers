@@ -28,12 +28,11 @@ describe('Security — No internal references', () => {
     const violations: string[] = [];
 
     for (const file of sourceFiles) {
-      const content = fs.readFileSync(file, 'utf8');
-      const lines = content.split('\n');
+      const relative = path.relative(SRC_DIR, file);
+      const lines = fs.readFileSync(file, 'utf8').split('\n');
       for (let i = 0; i < lines.length; i++) {
-        if (forbidden.test(lines[i])) {
-          violations.push(`${path.relative(SRC_DIR, file)}:${i + 1}: ${lines[i].trim()}`);
-        }
+        const line = lines[i].trim();
+        if (forbidden.test(line)) violations.push(`${relative}:${i + 1}: ${line}`);
       }
     }
 

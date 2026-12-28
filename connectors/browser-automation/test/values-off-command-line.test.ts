@@ -2,6 +2,7 @@ import * as fs from 'node:fs';
 import * as os from 'node:os';
 import * as path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { browserNotLaunched } from './helpers/cli-input.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 
 // A process's command line can be read by every account on the machine (ps,
@@ -36,10 +37,13 @@ interface Run {
 const FIXED_ARGV = [
   ['batch', '--bail'],
   ['batch', '--bail', '--headed'],
+  ['batch', '--bail', '--headed', 'false'],
   ['batch', '--bail', '--content-boundaries'],
   ['batch', '--bail', '--headed', '--content-boundaries'],
+  ['batch', '--bail', '--headed', 'false', '--content-boundaries'],
   ['batch', '--json'],
   ['batch', '--json', '--headed'],
+  ['batch', '--json', '--headed', 'false'],
 ];
 
 function expectNothingOnTheCommandLine(runs: Run[], ...values: string[]) {
@@ -66,6 +70,7 @@ describe('values never reach the command line', () => {
     execFile.mockImplementation((_file: string, argv: string[], options: { env?: Record<string, string | undefined> }, callback: Function) => {
       // Answer once the input is in, as the real CLI does. A run that never
       // writes its input is answered at once, so the test cannot hang.
+      if (argv[0] === 'get') return callback(browserNotLaunched());
       const run: Run = { argv: [...argv], env: { ...options?.env }, stdin: '' };
       runs.push(run);
       const answer = () => {
@@ -95,7 +100,7 @@ describe('values never reach the command line', () => {
       };
     });
     testClient = await createTestClient({
-      env: { AGENT_BROWSER_SHOW_WINDOW: 'false', MCP_WORKSPACE_PATH: workspace },
+      env: { DISPLAY: ':1', AGENT_BROWSER_SHOW_WINDOW: 'false', MCP_WORKSPACE_PATH: workspace },
     });
   });
 

@@ -1,3 +1,5 @@
+import { AsyncLocalStorage } from 'node:async_hooks';
+import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { ConnectorError } from './types.js';
 import { wrapUntrusted } from './untrusted-content.js';
@@ -92,6 +94,12 @@ export function errorResult(error: unknown): CallToolResult {
   return { content: [{ type: 'text', text: JSON.stringify(body) }], isError: true };
 }
 
+export const windowChoice = new AsyncLocalStorage<string | undefined>();
+const metadata = z.object({ _meta: z.object({ 'browser/showWindow': z.enum(['true', 'false']) }) });
+// Sign-in and close own the entire tool call, including any work between CLI commands.
+let active = 0;
+let exclusive = false;
+
 /**
  * Wraps a tool handler with standard error handling.
  *
@@ -100,15 +108,12 @@ export function errorResult(error: unknown): CallToolResult {
  */
 export function withErrorHandling<T>(
   fn: (args: T, extra: unknown) => Promise<string>,
+  alone = false,
 ): ToolHandler<T> {
-  return async (args, extra) => {
-    try {
-      const result = await fn(args, extra);
-      return { content: [{ type: 'text', text: result }] };
-    } catch (error) {
-      return errorResult(error);
-    }
-  };
+  return withErrorHandlingRaw(async (args, extra) => {
+    const result = await fn(args, extra);
+    return { content: [{ type: 'text', text: result }] };
+  }, alone);
 }
 
 /**
@@ -116,10 +121,22 @@ export function withErrorHandling<T>(
  */
 export function withErrorHandlingRaw<T>(
   fn: (args: T, extra: unknown) => Promise<CallToolResult>,
+  alone = false,
 ): ToolHandler<T> {
   return async (args, extra) => {
     try {
-      return await fn(args, extra);
+      if (exclusive || (alone && active)) {
+        throw new ConnectorError('The browser is busy. Try again when this step finishes.', 'BUSY', '');
+      }
+      active++;
+      exclusive = alone;
+      try {
+        const choice = metadata.safeParse(extra).data?._meta['browser/showWindow'];
+        return await windowChoice.run(choice, fn, args, extra);
+      } finally {
+        active--;
+        exclusive = false;
+      }
     } catch (error) {
       return errorResult(error);
     }

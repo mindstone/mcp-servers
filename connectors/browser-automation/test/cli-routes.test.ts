@@ -3,6 +3,7 @@ import { mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { browserNotLaunched } from './helpers/cli-input.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 
 // Most commands go to agent-browser on standard input, through its `batch`
@@ -96,10 +97,14 @@ describe('commands the CLI handles differently in a batch', () => {
     const execFile = childProcess.execFile as unknown as ReturnType<typeof vi.fn>;
     execFile.mockReset();
     execFile.mockImplementation((_file: string, argv: string[], _options: unknown, callback: Callback) => {
+      if (argv[0] === 'get') {
+        return callback(browserNotLaunched());
+      }
       const run: Run = { argv: [...argv], stdin: '' };
       runs.push(run);
       if (argv[0] !== 'batch') {
-        const command = argv.filter((arg) => arg !== '--headed');
+        const command = [...argv];
+        if (argv[1] === '--headed') command.splice(1, argv[2] === 'false' ? 2 : 1);
         if (command[0] === 'close') {
           staleSettings = false;
           callback(null, '✓ Browser closed', '');
@@ -148,7 +153,18 @@ describe('commands the CLI handles differently in a batch', () => {
 
     expect(result.isError, result.content[0].text).toBeFalsy();
     expect(result.content[0].type).toBe('image');
-    expect(runs.map((run) => run.argv)).toEqual([['screenshot', '--full', '--annotate', '-']]);
+    expect(runs.map((run) => run.argv)).toEqual([['screenshot', '--headed', 'false', '--full', '--annotate', '-']]);
+  });
+
+  it('passes the explicit hidden choice through both outer batch routes', async () => {
+    const { execAgentBrowser, execAgentBrowserBatch } = await import('../src/browser-client.js');
+    const url = 'https://example.com';
+    await execAgentBrowser(['open', url]);
+    await execAgentBrowserBatch([['tab', 'list']]);
+    expect(runs).toEqual([
+      { argv: ['batch', '--bail', '--headed', 'false'], stdin: JSON.stringify([['open', url]]) },
+      { argv: ['batch', '--json', '--headed', 'false'], stdin: JSON.stringify([['tab', 'list']]) },
+    ]);
   });
 
   it('browser_close clears stored session settings the CLI refuses to load', async () => {
@@ -181,7 +197,7 @@ describe('commands the CLI handles differently in a batch', () => {
     expect(parsed.ok, result.content[0].text).toBe(false);
     expect(parsed.code).toBe('CONFIRMATION_REQUIRED');
     // The ref still goes on standard input, never the command line.
-    expect(runs.map((run) => run.argv)).toEqual([['batch', '--bail']]);
+    expect(runs.map((run) => run.argv)).toEqual([['batch', '--bail', '--headed', 'false']]);
     expect(runs[0].stdin).toContain(CANARY);
   });
 
@@ -242,7 +258,7 @@ describe('commands the CLI handles differently in a batch', () => {
     expect(parsed.text).toContain(notice);
     expect(parsed.text).not.toContain('AGENT_BROWSER_PAGE_CONTENT');
     // Only fixed options on the command line; the selector goes on standard input.
-    expect(runs.map((run) => run.argv)).toEqual([['batch', '--bail', '--content-boundaries']]);
+    expect(runs.map((run) => run.argv)).toEqual([['batch', '--bail', '--headed', 'false', '--content-boundaries']]);
     expect(runs[0].stdin).toContain(CANARY);
 
     confirmActions = ['gettext'];

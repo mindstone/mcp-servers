@@ -28,10 +28,15 @@
           "format": "string"
         },
         {
-          "name": "AGENT_BROWSER_SHOW_WINDOW",
-          "description": "Set to 'false' to run the browser headless. Default is visible (true).",
+          "name": "BROWSER_AUTOMATION_SHOW_WINDOW",
+          "description": "Set to true to show a window on the next launch. Hidden by default.",
           "isRequired": false,
-          "default": "true",
+          "format": "string"
+        },
+        {
+          "name": "AGENT_BROWSER_SHOW_WINDOW",
+          "description": "Legacy window choice when BROWSER_AUTOMATION_SHOW_WINDOW is unset.",
+          "isRequired": false,
           "format": "string"
         },
         {

@@ -1,6 +1,7 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
-import { execAgentBrowser } from '../browser-client.js';
+import { ConnectorError } from '../types.js';
+import { authenticate, execAgentBrowser } from '../browser-client.js';
 import { validateUrlScheme, withErrorHandling } from '../utils.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 
@@ -41,7 +42,7 @@ export function registerSessionTools(server: McpServer): void {
   server.registerTool(
     'browser_close',
     {
-      description: 'Close the browser session. Sessions are saved automatically.',
+      description: 'Close the browser session and save sign-in state from a running browser.',
       inputSchema: {},
       annotations: {
         readOnlyHint: false,
@@ -52,14 +53,14 @@ export function registerSessionTools(server: McpServer): void {
     },
     withErrorHandling(async () => {
       await execAgentBrowser(['close']);
-      return JSON.stringify({ ok: true, message: 'Browser session closed. Sessions are saved automatically.' });
-    }),
+      return JSON.stringify({ ok: true, message: 'Browser session closed.' });
+    }, true),
   );
 
   server.registerTool(
     'browser_authenticate',
     {
-      description: `Open a page in a visible browser window, so the person can sign in to a site there. The sign-in is kept in this browser's saved session, which is saved when the browser closes (browser_close).`,
+      description: 'Open a window for the person to sign in. If the browser is hidden, list its open tabs and explain how to make them safe before closing. Call browser_close after the person confirms they are signed in to save the session.',
       inputSchema: {
         url: z.string().describe('Website URL to open for login (http://, https://, or about:blank)'),
       },
@@ -71,14 +72,17 @@ export function registerSessionTools(server: McpServer): void {
       },
     },
     withErrorHandling(async (args) => {
-      validateUrlScheme(args.url);
-      await execAgentBrowser(['open', args.url], { headed: true });
+      try {
+        validateUrlScheme(args.url);
+      } catch {
+        throw new ConnectorError('Use a full http:// or https:// address.', 'URL_SCHEME_REJECTED', 'Include the scheme.');
+      }
+      await authenticate(args.url);
       return JSON.stringify({
         ok: true,
-        url: wrapUntrusted(args.url, 'browser-automation:url'),
-        message: `Browser opened in visible mode. The user should log in manually. Their session will be saved automatically when the browser is closed.`,
-        next_step: 'Once the person has signed in, read the page again with browser_snapshot. Call browser_close when the task is done, which saves the session.',
+        message: 'When you’re signed in, leave the browser window open and say so here. Your sign-in is then saved and the window closes.',
+        next_step: 'Wait for the person to tell you they are signed in, make any other browser work safe, then call browser_close before continuing.',
       });
-    }),
+    }, true),
   );
 }

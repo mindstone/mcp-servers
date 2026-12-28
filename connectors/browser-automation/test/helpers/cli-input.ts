@@ -4,9 +4,9 @@
  * Most tests are about the command, not that route, so `viaStdin` wraps an
  * execFile mock implementation to see each run as the command it carries:
  *
- * - one command: `[command, '--headed'?, ...values]`, the shape a direct run
+ * - one command: `[command, ...windowFlags, ...values]`, the shape a direct run
  *   would have had;
- * - several (`execAgentBrowserBatch`): `['batch', '--json', '--headed'?, '["get","attr","@e1","type"]', ...]`,
+ * - several (`execAgentBrowserBatch`): `['batch', '--json', ...windowFlags, '["get","attr","@e1","type"]', ...]`,
  *   each command as its JSON so its tokens stay checkable.
  *
  * Anything else on the command line, or more than one command in a run that
@@ -28,10 +28,13 @@ type Implementation = (file: string, args: string[], ...rest: any[]) => unknown;
 const FIXED_ARGV = [
   ['batch', '--bail'],
   ['batch', '--bail', '--headed'],
+  ['batch', '--bail', '--headed', 'false'],
   ['batch', '--bail', '--content-boundaries'],
   ['batch', '--bail', '--headed', '--content-boundaries'],
+  ['batch', '--bail', '--headed', 'false', '--content-boundaries'],
   ['batch', '--json'],
   ['batch', '--json', '--headed'],
+  ['batch', '--json', '--headed', 'false'],
 ].map((argv) => argv.join(' '));
 
 export function decodeRun(argv: string[], input: string): string[] {
@@ -40,15 +43,38 @@ export function decodeRun(argv: string[], input: string): string[] {
   if (!Array.isArray(commands) || !commands.every((command) => Array.isArray(command) && command.every((token) => typeof token === 'string'))) {
     throw new Error(`agent-browser input is not a JSON array of string arrays: ${input}`);
   }
-  const flags = argv.filter((arg) => arg === '--headed');
+  const flags = argv.slice(2).filter((arg) => arg !== '--content-boundaries');
   if (argv[1] === '--json') return ['batch', '--json', ...flags, ...commands.map((command) => JSON.stringify(command))];
   if (commands.length !== 1) throw new Error(`Expected one command per run, got ${commands.length}: ${input}`);
   const [[command, ...values]] = commands;
   return [command, ...flags, ...values];
 }
 
-export function viaStdin(implementation: Implementation): Implementation {
+export function browserNotLaunched() {
+  return Object.assign(new Error(), { stdout: JSON.stringify({ success: false, data: null, error: 'Browser not launched' }) });
+}
+
+export function runningBrowser(cdpUrl: string) {
+  return JSON.stringify({
+    success: true,
+    data: {
+      cdpUrl,
+      lifecycle: {
+        effectiveLaunch: { browserLaunched: true, engine: 'chrome', launchHash: 17461799183016884555 },
+        launched: false,
+        relaunchedBrowser: false,
+        restartedBackground: false,
+        restoreStatus: 'missing',
+      },
+    },
+  });
+}
+
+export function viaStdin(implementation: Implementation, mockProbe = true): Implementation {
   return (file: string, argv: string[], ...rest: any[]) => {
+    if (mockProbe && argv.join(' ') === 'get cdp-url --json') {
+      return rest.at(-1)(browserNotLaunched());
+    }
     if (argv[0] !== 'batch') return implementation(file, argv, ...rest);
     const callback = rest.at(-1) as Callback;
     const options = rest.slice(0, -1);

@@ -118,8 +118,8 @@ describe('Observation tools — untrusted-content envelopes', () => {
     expect(parsed.fields).toContain('password');
     expect(parsed.fields).toContain('one-time-code');
     const batch = runs.find(args => args[0] === 'batch')!;
-    expect(batch.filter(arg => arg !== '--headed')).toEqual([
-      'batch', '--json',
+    expect(batch).toEqual([
+      'batch', '--json', '--headed', 'false',
       '["get","attr","@e1","type"]', '["get","attr","@e1","autocomplete"]',
       '["get","attr","@e2","type"]', '["get","attr","@e2","autocomplete"]',
     ]);
@@ -280,7 +280,7 @@ describe('browser_get_text', () => {
     const parsed = parseResult(result);
 
     expect(parsed.ok).toBe(true);
-    expect(capturedArgs[0]).toEqual(['get', 'text', 'body']);
+    expect(capturedArgs[0]).toEqual(['get', '--headed', 'false', 'text', 'body']);
     expect(parsed.text).toMatch(ENVELOPE_OPEN);
     expect(parsed.text).toContain('Some page text');
   });
@@ -295,7 +295,7 @@ describe('browser_get_text', () => {
     const parsed = parseResult(result);
 
     expect(parsed.ok).toBe(true);
-    expect(capturedArgs[0]).toEqual(['get', 'text', '@e2']);
+    expect(capturedArgs[0]).toEqual(['get', '--headed', 'false', 'text', '@e2']);
   });
 
   it('surfaces CLI errors as structured error results', async () => {
@@ -333,7 +333,7 @@ describe('browser_pdf', () => {
     mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
       if (args[0] === 'pdf') {
-        fs.writeFileSync(args[1], 'pdf-bytes');
+        fs.writeFileSync(args.at(-1)!, 'pdf-bytes');
       }
       callback(null, '', '');
     }));
@@ -366,7 +366,7 @@ describe('browser_pdf', () => {
     expect(fs.readFileSync(dest, 'utf8')).toBe('pdf-bytes');
     // The CLI wrote into a private staging dir — never the destination —
     // carrying over only the requested basename.
-    const staged = capturedArgs[0][1];
+    const staged = capturedArgs[0].at(-1)!;
     expect(staged).not.toBe(dest);
     expect(path.basename(staged)).toBe('page.pdf');
     expect(staged.startsWith(workspace + path.sep)).toBe(true);
@@ -502,7 +502,7 @@ describe('browser_pdf', () => {
     mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
       capturedArgs.push(args);
       if (args[0] === 'pdf') {
-        fs.writeFileSync(args[1], 'pdf-bytes');
+        fs.writeFileSync(args.at(-1)!, 'pdf-bytes');
         // Simulate an attacker (or another process) planting the destination
         // in the window between validation and install.
         fs.writeFileSync(dest, 'planted');
@@ -535,7 +535,7 @@ describe('browser_pdf', () => {
       mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
         capturedArgs.push(args);
         if (args[0] === 'pdf') {
-          fs.writeFileSync(args[1], 'pdf-bytes');
+          fs.writeFileSync(args.at(-1)!, 'pdf-bytes');
           // Swap the validated parent directory for a symlink to an outside
           // directory in the window between validation and install.
           fs.rmSync(reportsDir, { recursive: true, force: true });
@@ -578,7 +578,7 @@ describe('browser_pdf', () => {
       mockExecFile.mockImplementation(viaStdin((_cmd: string, args: string[], _opts: unknown, callback: Function) => {
         capturedArgs.push(args);
         if (args[0] === 'pdf') {
-          fs.writeFileSync(args[1], 'pdf-bytes');
+          fs.writeFileSync(args.at(-1)!, 'pdf-bytes');
           // Replace the validated parent with a symlink whose target holds a
           // same-named file: the overwrite must not reach it.
           fs.rmSync(reportsDir, { recursive: true, force: true });
@@ -641,7 +641,7 @@ describe('browser_pdf', () => {
     expect(parsed.ok).toBe(false);
     expect(result.isError).toBe(true);
     expect(parsed.code).toBe('CLI_ERROR');
-    const staged = capturedArgs[0][1];
+    const staged = capturedArgs[0].at(-1)!;
     expect(fs.existsSync(path.dirname(staged))).toBe(false);
   });
 });

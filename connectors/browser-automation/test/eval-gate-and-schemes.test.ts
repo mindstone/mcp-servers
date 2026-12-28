@@ -211,6 +211,7 @@ const BLOCKED_AUTHENTICATE_CASES: ReadonlyArray<{ id: string; url: string }> = [
 ];
 
 describe('M3.12 — browser_authenticate scheme deny-list (VAL-BROWSER-121..130)', () => {
+  beforeEach(() => vi.stubEnv('DISPLAY', ':1'));
   let testClient: McpTestClient | undefined;
   let mockExecFile: ReturnType<typeof vi.fn>;
 
@@ -281,7 +282,7 @@ describe('M3.12 — browser_authenticate scheme deny-list (VAL-BROWSER-121..130)
     expect(parsed.ok).toBe(true);
     expect(mockExecFile.mock.calls.length).toBeGreaterThan(0);
     // --headed is one of the CLI's own options, so it is on the command line.
-    const firstCallArgs = mockExecFile.mock.calls[0][1] as string[];
+    const firstCallArgs = mockExecFile.mock.calls.at(-1)![1] as string[];
     expect(firstCallArgs).toContain('--headed');
   });
 });
