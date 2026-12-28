@@ -105,12 +105,19 @@ No API keys or credentials are required. The server communicates with the browse
 
 | Variable | Required | Description |
 |---|---|---|
+| `BROWSER_AUTOMATION_SIGN_IN_KEY` | No | Host-supplied secret (64 lower-case hex characters) for encrypted sign-ins. Use `locked` if the key is temporarily unavailable. Keep the key out of configuration files. |
 | `AGENT_BROWSER_SESSION_NAME` | No | Session name for browser persistence (default: `mcp`) |
 | `BROWSER_AUTOMATION_SHOW_WINDOW` | No | The browser starts hidden. Set to `true` or `1` to watch it next time it starts. Hosts can override this per request with `browser/showWindow` in `_meta` (string `true` or `false`). |
 | `AGENT_BROWSER_SHOW_WINDOW` | No | Older name, used when the new setting is absent or blank. |
 | `AGENT_BROWSER_AUTOSAVE_INTERVAL_MS` | No | Periodic session autosave interval in milliseconds (needs `agent-browser` 0.31.2 or later). Default `0` (off), because each periodic save briefly opens a tab that brings a visible browser window in front of other apps. The session is still saved when the browser closes (`browser_close`). Any value you set is passed through as-is; an empty or non-numeric value gets the CLI's 30-second default. The `agent-browser` daemon reads it when it starts, so an already-running daemon keeps its previous setting until it exits (for example after `browser_close`). |
 | `AGENT_BROWSER_IDLE_TIMEOUT_MS` | No | Daemon idle timeout in ms (default: 0, off). Read when the agent-browser daemon starts. |
 | `MCP_WORKSPACE_PATH` | No | Workspace directory that `browser_pdf` writes into and `browser_upload` reads from. Defaults to the system temp directory. See [Security notes](#security-notes). |
+
+### Upgrading from 0.4.3
+
+- **The browser starts hidden.** To see its window, set `BROWSER_AUTOMATION_SHOW_WINDOW=true`. If you already have `AGENT_BROWSER_SHOW_WINDOW=true`, the window stays visible. Signing in still opens a window.
+- **The one-hour idle limit is off.** A hidden browser used to close after an hour without use. Now it stays open until the server stops. To set a one-hour limit, for a hidden or a visible browser, set `AGENT_BROWSER_IDLE_TIMEOUT_MS=3600000`.
+- **A browser on another computer no longer works**, for example one set with `AGENT_BROWSER_CDP`. Use Chrome or Brave on the same computer, or stay on version 0.4.3.
 
 ### MCP Host Configuration
 
@@ -192,7 +199,11 @@ The `agent-browser` CLI this connector drives now runs in the connector's own fo
 
 ### Cookie and session persistence
 
-The connector tells `agent-browser` to use a **named, persistent session** via `AGENT_BROWSER_SESSION_NAME` (default value: `mcp`). All cookies, `localStorage` data, and any logins performed via `browser_authenticate` are stored on disk under that session name and reused across runs. Anyone who can read the session storage — the local user, other tools running as the same user, or backups — can also use those logged-in sessions.
+The connector tells `agent-browser` to use a **named, persistent session** via `AGENT_BROWSER_SESSION_NAME` (default value: `mcp`). All cookies, `localStorage` data, and any logins performed via `browser_authenticate` are stored on disk under that session name and reused across runs. By default, anyone who can read the session storage — the local user, other tools running as the same user, or backups — can also use those logged-in sessions.
+
+With a sign-in key, the connector uses the `mcp` namespace. At startup it waits up to 12 seconds for an older browser to finish saving, then combines saved sign-ins from both versions. If a browser is already running in the encrypted session, the connector uses that session and waits until the next start to combine the files. The unencrypted file wins for matching cookies and sites. It is removed only after the encrypted copy is flushed to disk, checked and installed. If the move fails, the connector uses the original session and tries again next start. A broken original file stays untouched. An encrypted file that fails authentication is set aside for recovery.
+
+With `locked` or a malformed key, the connector disables saving for this run once the older browser is gone. If that browser is still running after 12 seconds, it keeps its existing saving settings. Without a key, or with your own namespace, session, session name or encryption key, the connector keeps your existing settings.
 
 To override the session name (for example, to keep separate profiles per project) set `AGENT_BROWSER_SESSION_NAME` explicitly in the host's MCP server config. To wipe state, close the browser via `browser_close` and remove the session directory managed by `agent-browser`.
 

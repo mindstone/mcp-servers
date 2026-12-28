@@ -24,8 +24,10 @@ import './installGracefulFs.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { createServer } from './server.js';
 import { closeBrowserWhenHostStops } from './stop.js';
+import { useEncryptedSignIns } from './saved-sign-ins.js';
 
 async function main() {
+  void useEncryptedSignIns();
   const server = createServer();
   const transport = new StdioServerTransport();
   await server.connect(transport);

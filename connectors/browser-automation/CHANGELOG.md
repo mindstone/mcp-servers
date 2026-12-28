@@ -15,8 +15,9 @@ are maintained manually as part of the PR review checklist.
 
 - **Changed default behaviour:** the browser now starts hidden. Earlier versions showed a window unless you turned it off. To keep the window, set `BROWSER_AUTOMATION_SHOW_WINDOW=true`. An existing `AGENT_BROWSER_SHOW_WINDOW` setting still works.
 - Signing in still opens a window. If a hidden browser is already open, `browser_authenticate` no longer replaces it: it lists the open pages and asks for `browser_close` first.
-- The browser, with its sign-ins and local debugging connection, stays open until the server stops unless you close it first or set a limit with `AGENT_BROWSER_IDLE_TIMEOUT_MS`.
+- The one-hour idle limit is off. A hidden browser used to close after an hour without use, losing its open pages. Now the browser, with its sign-ins and local debugging connection, stays open until the server stops, unless you close it first or set a limit with `AGENT_BROWSER_IDLE_TIMEOUT_MS`.
 - The server now checks whether the browser window is showing before each command, which needs a Chrome-family browser on the same computer. A remote browser, for example one set with `AGENT_BROWSER_CDP`, no longer works: the first step may still run there, and later steps are refused. Use a browser on the same computer, or stay on version 0.4.3.
+- Hosts can now supply a key to encrypt saved browser sign-ins and bring existing sign-ins across automatically.
 
 ## [0.4.3] - 2026-12-17
 

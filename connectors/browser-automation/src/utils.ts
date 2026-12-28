@@ -1,3 +1,6 @@
+import { readFileSync } from 'node:fs';
+import { homedir } from 'node:os';
+import { join } from 'node:path';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { z } from 'zod';
 import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
@@ -141,4 +144,30 @@ export function withErrorHandlingRaw<T>(
       return errorResult(error);
     }
   };
+}
+
+// Aborted once the host is stopping this server: commands still running end,
+// and no new ones start.
+export const stopping = new AbortController();
+
+/**
+ * The daemon's pid, read from the file it removes when it exits. Asking the
+ * daemon would queue behind whatever it is stuck on. Follows the CLI's own
+ * lookup for the settings a host can use.
+ */
+export function runningDaemonPid(): number | null {
+  const { AGENT_BROWSER_NAMESPACE, AGENT_BROWSER_SESSION, AGENT_BROWSER_SOCKET_DIR, XDG_RUNTIME_DIR } = process.env;
+  const base = AGENT_BROWSER_SOCKET_DIR
+    || (XDG_RUNTIME_DIR ? join(XDG_RUNTIME_DIR, 'agent-browser') : join(homedir(), '.agent-browser'));
+  const dir = AGENT_BROWSER_NAMESPACE ? join(base, 'namespaces', AGENT_BROWSER_NAMESPACE, 'run') : base;
+  try {
+    const text = readFileSync(join(dir, `${AGENT_BROWSER_SESSION || 'default'}.pid`), 'utf8').trim();
+    const pid = Number(text);
+    // 0 and negative pids would signal whole process groups.
+    if (!/^\d+$/.test(text) || pid <= 1) return null;
+    process.kill(pid, 0);
+    return pid;
+  } catch {
+    return null;
+  }
 }

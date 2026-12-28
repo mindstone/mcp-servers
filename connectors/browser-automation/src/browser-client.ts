@@ -1,10 +1,10 @@
 import http from 'node:http';
 import { z } from 'zod';
-import { windowChoice } from './utils.js';
+import { useEncryptedSignIns } from './saved-sign-ins.js';
+import { runningDaemonPid, stopping, windowChoice } from './utils.js';
 import { execFile, spawn, type ExecFileException, type ExecFileOptions } from 'node:child_process';
-import { chmodSync, readFileSync } from 'node:fs';
+import { chmodSync } from 'node:fs';
 import { createRequire } from 'node:module';
-import { homedir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
@@ -83,10 +83,6 @@ function heldForConfirmation(stdout: string, commands: string[][], direct: boole
 // Whether this process has run an agent-browser command, so it may have started
 // (or picked up) the background agent-browser daemon. See closeBrowserOnStop.
 let ranBrowserCommand = false;
-// Aborted once the host is stopping this server: commands still running end,
-// and no new ones start.
-const stopping = new AbortController();
-
 // How long a close gets before the daemon is force-stopped. `agent-browser
 // close` normally takes well under a second, but it queues behind any command
 // the daemon is stuck on, and saving the session from a stuck page is slow.
@@ -104,6 +100,8 @@ const DAEMON_ADDRESS_ENV = new Set([
   'AGENT_BROWSER_SESSION_NAME',
   'AGENT_BROWSER_SOCKET_DIR',
   'AGENT_BROWSER_NAMESPACE',
+  'AGENT_BROWSER_ENCRYPTION_KEY',
+  'AGENT_BROWSER_RESTORE_SAVE',
 ]);
 
 // The folder this module is in; see runAgentBrowser.
@@ -152,7 +150,10 @@ function withoutLaunchSettings(env: Record<string, string>): Record<string, stri
   );
 }
 
-function buildEnv(): Record<string, string> {
+async function buildEnv(): Promise<Record<string, string>> {
+  await useEncryptedSignIns();
+  stopping.signal.throwIfAborted();
+  ranBrowserCommand = true;
   const env: Record<string, string> = { ...process.env as Record<string, string> };
 
   // Which daemon to use is decided here, never by an agent-browser config file
@@ -192,10 +193,9 @@ async function browserMode(timeoutMs = DEFAULT_TIMEOUT_MS) {
   try {
     const binary = resolveBundledBinary();
     hasProbed = true;
-    ranBrowserCommand = true;
     const deadline = Date.now() + timeoutMs;
     const { stdout } = await execFileAsync(binary, ['get', 'cdp-url', '--json'], {
-      env: buildEnv(), cwd: CONNECTOR_DIR, windowsHide: true, timeout: timeoutMs, signal: stopping.signal,
+      env: await buildEnv(), cwd: CONNECTOR_DIR, windowsHide: true, timeout: timeoutMs, signal: stopping.signal,
     }).catch((error: ExecFileException) => {
       // The CLI returns its JSON on stdout even when there is no browser (exit 1).
       if (!error.stdout && typeof error.code === 'number' && !error.killed && !stopping.signal.aborted) {
@@ -412,9 +412,8 @@ async function runAgentBrowser(
   const command = commands.length === 1 ? commands[0][0] : 'batch';
   const closing = command === 'close';
   const direct = !json && DIRECT_COMMANDS.has(command);
-  const env = closing ? withoutLaunchSettings(buildEnv()) : buildEnv();
-  if (stopping.signal.aborted && !closing) throw new Error('The browser is stopping.');
-  ranBrowserCommand = true;
+  const settings = await buildEnv();
+  const env = closing ? withoutLaunchSettings(settings) : settings;
 
   // A daemon can retain its last mode. Pass a flag only when starting Chrome.
   const headed = closing || options?.headed === undefined ? [] : options.headed ? ['--headed'] : ['--headed', 'false'];
@@ -562,28 +561,6 @@ export async function closeBrowserForGood(): Promise<void> {
     await new Promise((resolve) => setTimeout(resolve, 100));
   }
   if (runningDaemonPid() === daemon) await forceStop(daemon);
-}
-
-/**
- * The daemon's pid, read from the file it removes when it exits. Asking the
- * daemon would queue behind whatever it is stuck on. Follows the CLI's own
- * lookup for the settings a host can use.
- */
-function runningDaemonPid(): number | null {
-  const { AGENT_BROWSER_NAMESPACE, AGENT_BROWSER_SESSION, AGENT_BROWSER_SOCKET_DIR, XDG_RUNTIME_DIR } = process.env;
-  const base = AGENT_BROWSER_SOCKET_DIR
-    || (XDG_RUNTIME_DIR ? join(XDG_RUNTIME_DIR, 'agent-browser') : join(homedir(), '.agent-browser'));
-  const dir = AGENT_BROWSER_NAMESPACE ? join(base, 'namespaces', AGENT_BROWSER_NAMESPACE, 'run') : base;
-  try {
-    const text = readFileSync(join(dir, `${AGENT_BROWSER_SESSION || 'default'}.pid`), 'utf8').trim();
-    const pid = Number(text);
-    // 0 and negative pids would signal whole process groups.
-    if (!/^\d+$/.test(text) || pid <= 1) return null;
-    process.kill(pid, 0);
-    return pid;
-  } catch {
-    return null;
-  }
 }
 
 /** Stop the daemon and its children: Chrome and, on Linux, a display server. */
