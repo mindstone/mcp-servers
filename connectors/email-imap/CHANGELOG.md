@@ -16,6 +16,12 @@ to end the label early.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-29
+
+### Changed
+
+- Report when search has more results and reject searches the mail server did not complete.
+
 ### Added
 
 - Successful email searches always include `hasMore` to show whether another page exists.
