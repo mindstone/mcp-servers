@@ -174,7 +174,7 @@ Until the host has written `${MS_CONFIG_DIR}/credentials/<account>.token.json` a
 | Tool | Description |
 | ---- | ----------- |
 | `authenticate_microsoft_account` | Emit the structured `auth_required` handoff so the host runs the Microsoft 365 OAuth flow. |
-| `list_emails` | List emails in a folder, ordered by most recent (see ordering note below). |
+| `list_emails` | List emails in a folder, ordered by most recent (see ordering note below). `hasMore` indicates whether the listing has another page. |
 | `get_email` | Read a single email by message ID. |
 | `list_attachments` | List attachment metadata (ID, name, type, size) for a message across all pages. |
 | `download_attachment` | Save a file attachment into the workspace (or OS temp directory). |

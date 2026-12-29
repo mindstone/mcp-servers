@@ -424,6 +424,21 @@ describe('microsoft-mail request targets', () => {
       expect(pathOf(graphUrls[0]!)).toBe(`/v1.0/me/mailFolders/${wellKnown}/messages`);
     });
 
+    it.each([
+      [{ value: [] }, false],
+      [{ value: [], '@odata.nextLink': 'https://graph.microsoft.com/example' }, true],
+      [{ value: [], '@odata.nextLink': '' }, null],
+      [{}, null],
+    ])('reports Sent Items completeness without exposing a page link (%j)', async (page, hasMore) => {
+      mswServer.use(http.get('https://graph.microsoft.com/v1.0/me/mailFolders/sentitems/messages', () => HttpResponse.json(page)));
+      const result = await client.callTool('list_emails', { folder: 'sentitems' });
+      if (hasMore === null) {
+        expect(result.isError).toBe(true);
+      } else {
+        expect(result.json).toEqual({ count: 0, folder: 'sentitems', emails: [], hasMore });
+      }
+    });
+
     it('list_emails encodes a folder ID', async () => {
       await client.callTool('list_emails', { folder: 'AAMkAGI2folder=' });
       expect(decodeURIComponent(pathOf(graphUrls[0]!))).toBe(

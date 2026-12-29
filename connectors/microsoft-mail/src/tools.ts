@@ -148,7 +148,7 @@ sign-in, Microsoft 365 tools become available.`,
     'list_emails',
     {
       description:
-        'List emails from inbox or a specific folder. Returns subject, sender, date, and preview.',
+        'List emails from inbox or a specific folder. Returns subject, sender, date, preview, and whether more results exist.',
       inputSchema: z.object({
         folder: z
           .string()

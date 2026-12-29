@@ -96,6 +96,11 @@ const GraphConversationListSchema = z
   .object({ value: z.array(GraphConversationMessageSchema).default([]) })
   .passthrough();
 
+const GraphMailFolderPageSchema = z.object({
+  value: z.array(z.unknown()),
+  '@odata.nextLink': z.string().min(1).optional(),
+});
+
 const AutomaticRepliesSettingSchema = z
   .object({
     status: z.enum(['disabled', 'alwaysEnabled', 'scheduled']).optional(),
@@ -170,8 +175,10 @@ export async function listEmails(
 
   endpoint += '?' + queryParams.join('&');
 
-  const response = await client.api(endpoint).options({ signal }).get();
-  const emails: EmailMessage[] = response.value ?? [];
+  const { value, '@odata.nextLink': nextPage } = GraphMailFolderPageSchema.parse(
+    await client.api(endpoint).options({ signal }).get(),
+  );
+  const emails = value as EmailMessage[];
   if (args.filter) {
     // Newest first, matching the $orderby the unfiltered path sends.
     emails.sort((a, b) => b.receivedDateTime.localeCompare(a.receivedDateTime));
@@ -193,6 +200,7 @@ export async function listEmails(
     count: formatted.length,
     folder,
     emails: formatted,
+    hasMore: nextPage !== undefined,
   };
 }
 
