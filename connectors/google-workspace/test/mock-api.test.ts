@@ -57,6 +57,7 @@ const mockedEndpoints = [
   endpoint('POST', 'https://tasks.googleapis.com/tasks/v1/lists/{taskListId}/tasks'),
   endpoint('GET', 'https://forms.googleapis.com/v1/forms/{formId}'),
   endpoint('GET', 'https://forms.googleapis.com/v1/forms/{formId}/responses'),
+  endpoint('GET', 'https://forms.googleapis.com/v1/forms/{formId}/responses/{responseId}'),
   endpoint('GET', 'https://www.googleapis.com/drive/v3/files/{fileId}/comments'),
   endpoint('POST', 'https://www.googleapis.com/drive/v3/files/{fileId}/comments'),
 ] as const;
@@ -292,6 +293,9 @@ function installHappyPathGoogleApiMocks(): void {
     })),
     http.get('https://forms.googleapis.com/v1/forms/form-1/responses', () => HttpResponse.json({
       responses: [{ responseId: 'response-1', createTime: '2026-05-19T12:00:00Z', answers: {} }],
+    })),
+    http.get('https://forms.googleapis.com/v1/forms/form-1/responses/response-1', () => HttpResponse.json({
+      responseId: 'response-1', createTime: '2026-05-19T12:00:00Z', answers: {},
     })),
 
     http.get('https://www.googleapis.com/drive/v3/files/file-1/comments', () => HttpResponse.json({
@@ -545,6 +549,25 @@ describe('Google Workspace mock API happy paths', () => {
       requests: [{ createSlide: { objectId: 'slide-created-1' } }],
     });
     expect(String(batch)).toContain('Changes applied: 1');
+  });
+
+  it('reads Forms and responses with full Drive access alone', async () => {
+    installHappyPathGoogleApiMocks();
+    const handlers = await loadHandlers({}, 'https://www.googleapis.com/auth/drive');
+    const params = { form_id: 'form-1' };
+    expect(String(await handlers.handleGetForm(params))).toContain('Mock Form');
+    expect(String(await handlers.handleListFormResponses(params))).toContain('response-1');
+    expect(String(await handlers.handleGetFormResponse({ ...params, response_id: 'response-1' })))
+      .toContain('response-1');
+  });
+
+  it('keeps form responses unavailable with read-only Drive access', async () => {
+    installHappyPathGoogleApiMocks();
+    const handlers = await loadHandlers({}, 'https://www.googleapis.com/auth/drive.readonly');
+    await expect(handlers.handleListFormResponses({ form_id: 'form-1' })).rejects.toThrow(/Google Forms Responses/);
+    await expect(handlers.handleGetFormResponse({
+      form_id: 'form-1', response_id: 'response-1',
+    })).rejects.toThrow(/Google Forms Responses/);
   });
 
   it('covers Contacts, Tasks, Forms, and Comments tools', async () => {

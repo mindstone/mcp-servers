@@ -242,7 +242,7 @@ The full list lives under [`src/tools/definitions/`](./src/tools/definitions/) a
 | Comments | 5 | List/create/reply/resolve/delete Drive comments. |
 | Account | 3 | List, authenticate, and remove workspace accounts. |
 | Tasks | 6 | List task lists, and list/create/update/complete/delete tasks. |
-| Forms | 4 | Read-only access to forms and their responses. |
+| Forms | 4 | Read forms and responses. Full Drive access covers both. Read-only Drive access does not cover responses. |
 
 ### Gmail message dates
 

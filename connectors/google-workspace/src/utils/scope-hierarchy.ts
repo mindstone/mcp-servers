@@ -25,6 +25,9 @@ const SCOPE_HIERARCHY: Record<string, string[]> = {
     `${SCOPE_BASE}drive.metadata`,
     `${SCOPE_BASE}drive.metadata.readonly`,
     `${SCOPE_BASE}drive.appdata`,
+    // Forms accepts full Drive access for both form structure and responses.
+    `${SCOPE_BASE}forms.body.readonly`,
+    `${SCOPE_BASE}forms.responses.readonly`,
   ],
   // Calendar: full access includes all other calendar scopes
   [`${SCOPE_BASE}calendar`]: [
