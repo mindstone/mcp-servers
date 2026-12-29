@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.3] - 2026-12-29
+
+### Changed
+
+- Include the Gmail arrival time in search and thread results when the first Received header has a readable timestamp.
+
 ### Added
 
 - Gmail search and thread reads include `receivedAt` from Gmail's first `Received` header when available.
