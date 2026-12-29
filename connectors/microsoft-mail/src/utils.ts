@@ -194,22 +194,65 @@ function isInefficientFilterError(err: unknown): boolean {
 }
 
 /**
+ * Graph answers an ID that is cut short or altered, or a folder name it does
+ * not know, with HTTP 400 ErrorInvalidIdMalformed, without saying which value
+ * it refused. The same value can never work. A streamed request carries the
+ * code in the error body only.
+ */
+function isMalformedIdError(err: unknown): boolean {
+  if (!(err instanceof Error)) return false;
+  const code = (err as Error & { code?: string }).code ?? readGraphErrorBody(err)?.code;
+  return code === 'ErrorInvalidIdMalformed';
+}
+
+/** The inputs that can carry an ID, in the order to check them, and where to get a good value. */
+const ID_INPUT_ADVICE: Record<string, string> = {
+  id: 'List or search the emails again and copy the whole id of the same email. For a draft, use the draftId from create_draft or create_reply_draft, or list_emails with folder "drafts".',
+  attachmentId: 'Once the email id is right, use the whole id of the same attachment from list_attachments as attachmentId.',
+  folder: 'For the folder, use a well-known name or an ID from list_folders, which lists top-level folders only.',
+  destinationFolder:
+    'For the destination, use a well-known name or an ID from list_folders, which lists top-level folders only.',
+  filter: 'If the filter contains an ID, copy the whole ID from an earlier result or by listing or reading that item again, and keep every other condition.',
+  conversationId:
+    'Leave out conversationId and pass the whole id of an email in that conversation as id. If you have none, find the email with list_emails or search_emails.',
+};
+
+/** Says which inputs arrived and how long they were, in our own words: Graph's text could repeat the value. */
+function malformedIdErrorResponse(args: unknown): CallToolResult {
+  const values = (args ?? {}) as Record<string, unknown>;
+  // get_conversation ignores id when it also gets a conversationId.
+  const candidates = values.conversationId ? ['conversationId'] : Object.keys(ID_INPUT_ADVICE);
+  const received = candidates.filter((input) => typeof values[input] === 'string' && values[input] !== '');
+  const lengths = received.map((input) => `"${input}" (${(values[input] as string).length} characters)`);
+  return errorResponse({
+    error: `Microsoft refused an ID in this call as malformed. Received: ${lengths.join(', ') || 'no ID'}.`,
+    action_required: [
+      'Do not send the same value again, and do not use a different item instead. Change only the value that is wrong.',
+      ...received.map((input) => ID_INPUT_ADVICE[input]),
+      'If the whole ID is refused too, stop and say that this could not be done.',
+    ].join(' '),
+  });
+}
+
+/** Graph's error object from the response body, when the body is JSON text. */
+function readGraphErrorBody(err: Error): { code?: unknown; message?: unknown } | undefined {
+  const { body } = err as Error & { body?: unknown };
+  if (typeof body !== 'string') return undefined;
+  try {
+    return (JSON.parse(body) as { error?: { code?: unknown; message?: unknown } } | null)?.error;
+  } catch {
+    return undefined; // not JSON: the caller uses the top-level message
+  }
+}
+
+/**
  * Extract the upstream Graph error-body message, mirroring the shared
  * formatGraphError() body parsing. Kept local because the 403 text below must
  * drop the shared package's reconnect advice without forking the formatter.
  */
 function extractUpstreamErrorMessage(err: Error): string {
-  const graphErr = err as Error & { body?: string };
-  if (graphErr.body) {
-    try {
-      const inner = (JSON.parse(graphErr.body) as { error?: { message?: unknown } })?.error
-        ?.message;
-      if (typeof inner === 'string' && inner.length > 0) return inner;
-    } catch {
-      // body is not JSON — fall back to the top-level message
-    }
-  }
-  return err.message;
+  const message = readGraphErrorBody(err)?.message;
+  return typeof message === 'string' && message.length > 0 ? message : err.message;
 }
 
 /**
@@ -265,7 +308,7 @@ export function formatGenericGraphError(err: unknown): string {
  * tool response. Returns `auth_required` for token-related failures, the
  * generic recovery-guidance envelope otherwise.
  */
-export function buildErrorResponse(err: unknown): CallToolResult {
+export function buildErrorResponse(err: unknown, args?: unknown): CallToolResult {
   // A refused ID, path or query value: the message names the field only,
   // never the value, and re-authenticating cannot help.
   if (err instanceof GraphRequestTargetError) {
@@ -331,6 +374,9 @@ export function buildErrorResponse(err: unknown): CallToolResult {
       next_step: 'list_emails',
     });
   }
+  if (isMalformedIdError(err)) {
+    return malformedIdErrorResponse(args);
+  }
   // Generic non-auth failure: re-authentication cannot fix filesystem,
   // validation, permission, or unexpected Graph failures, so the guidance
   // must not send the user (or the model) down that path at all — the
@@ -369,7 +415,7 @@ export function withErrorHandling<T>(
       }
       return result;
     } catch (err) {
-      return buildErrorResponse(err);
+      return buildErrorResponse(err, args);
     }
   };
 }

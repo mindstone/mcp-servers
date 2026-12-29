@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Fixed
+
+- When Microsoft rejects an ID as malformed, the error names the inputs that could be the cause, with their lengths instead of their values, and says how to get a good one instead of asking for a plain retry.
+
 ## [0.4.8] - 2026-12-29
 
 ### Changed

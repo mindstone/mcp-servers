@@ -808,6 +808,86 @@ describe('microsoft-mail mock-API integration', () => {
     });
   });
 
+  // Graph answers a shortened or altered ID with "Id is malformed." The same
+  // value can never work, so the guidance must not invite a plain retry.
+  describe('an ID Graph calls malformed', () => {
+    const GRAPH_BASE = 'https://graph.microsoft.com/v1.0';
+    const SHORTENED = 'AAMkAGI2SHORTENED';
+    // Graph's own text repeats the value here, to prove that ours never does.
+    const malformed = () =>
+      HttpResponse.json(
+        { error: { code: 'ErrorInvalidIdMalformed', message: `Id ${SHORTENED} or Receipts is malformed.` } },
+        { status: 400 },
+      );
+    const callRefused = async (tool: string, args: Record<string, unknown>) => {
+      const result = await client.callTool(tool, args);
+      expect(result.isError).toBe(true);
+      expect(JSON.stringify(result.json)).not.toMatch(/SHORTENED|Receipts/);
+      return result.json as { error: string; action_required: string };
+    };
+
+    it('names the id and its length, and the whole id then works', async () => {
+      mswServer.use(http.get(`${GRAPH_BASE}/me/messages/${SHORTENED}`, malformed));
+      const json = await callRefused('get_conversation', { id: SHORTENED });
+
+      expect(json.error).toBe('Microsoft refused an ID in this call as malformed. Received: "id" (17 characters).');
+      expect(json.action_required).toContain('Do not send the same value again');
+      expect(json.action_required).toContain('copy the whole id of the same email');
+      expect(json.action_required).toMatch(/stop and say that this could not be done\.$/);
+      const retried = await client.callTool('get_conversation', { id: 'AAMkAGI2' });
+      expect(retried.isError).not.toBe(true);
+    });
+
+    it('blames only the conversationId when both are sent, because the id was not used', async () => {
+      mswServer.use(http.get(`${GRAPH_BASE}/me/messages`, malformed));
+      const json = await callRefused('get_conversation', { id: 'AAMkAGI2', conversationId: SHORTENED });
+
+      expect(json.error).toMatch(/Received: "conversationId" \(17 characters\)\.$/);
+      expect(json.action_required).toContain('Leave out conversationId');
+      expect(json.action_required).toContain('find the email with list_emails or search_emails');
+    });
+
+    it('names every ID it received when either could be the bad one', async () => {
+      mswServer.use(http.post(`${GRAPH_BASE}/me/messages/:id/move`, malformed));
+      const json = await callRefused('move_email', { id: SHORTENED, destinationFolder: 'Receipts' });
+
+      expect(json.error).toContain('"id" (17 characters), "destinationFolder" (8 characters)');
+      expect(json.action_required).toContain('list_folders');
+    });
+
+    it('keeps the rest of a filter, because an unfiltered list can miss the email', async () => {
+      mswServer.use(http.get(`${GRAPH_BASE}/me/mailFolders/:folder/messages`, malformed));
+      const json = await callRefused('list_emails', { folder: 'inbox', filter: `conversationId eq '${SHORTENED}'` });
+
+      expect(json.error).toContain('"folder" (5 characters), "filter" (37 characters)');
+      expect(json.action_required).toMatch(/copy the whole ID from an earlier result .* and keep every other condition/);
+    });
+
+    it('does not claim an ID in a filter without one when the folder is refused', async () => {
+      mswServer.use(http.get(`${GRAPH_BASE}/me/mailFolders/:folder/messages`, malformed));
+      const json = await callRefused('list_emails', { folder: 'Receipts', filter: 'isRead eq false' });
+
+      expect(json.action_required).toContain('list_folders');
+      expect(json.action_required).toContain('If the filter contains an ID');
+      expect(json.action_required).toContain('Change only the value that is wrong');
+    });
+
+    it('sends a refused draft back to the drafts, not the inbox', async () => {
+      mswServer.use(http.post(`${GRAPH_BASE}/me/messages/:id/send`, malformed));
+      const json = await callRefused('send_draft', { id: SHORTENED });
+
+      expect(json.action_required).toContain('list_emails with folder "drafts"');
+    });
+
+    it('recognises the refusal when a download streams the error', async () => {
+      mswServer.use(http.get(`${GRAPH_BASE}/me/messages/:id/attachments/:attachmentId`, malformed));
+      const json = await callRefused('download_attachment', { id: 'AAMkAGI2', attachmentId: SHORTENED });
+
+      expect(json.error).toContain('"id" (8 characters), "attachmentId" (17 characters)');
+      expect(json.action_required).toContain('from list_attachments as attachmentId');
+    });
+  });
+
   // Generic non-auth failures must (a) carry any upstream-authored error text
   // inside an untrusted-content envelope and (b) never point at
   // re-authentication, which cannot repair them.
