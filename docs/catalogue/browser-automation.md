@@ -13,7 +13,7 @@ Browser control that works in the background: open pages, sign in, click around,
 
 | Field | Value |
 |-------|-------|
-| Version | 0.4.3 |
+| Version | 0.5.0 |
 | Auth | None (—) |
 | Tools | 21 (navigation, observation, interaction, sessions, files) |
 | Surface | browser automation |

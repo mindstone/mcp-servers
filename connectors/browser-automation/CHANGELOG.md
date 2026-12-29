@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-29
+
+### Changed
+
+- Starts the browser hidden instead of showing a window; one opens for sign-in. Encrypts saved sign-ins when the host supplies a key. No default idle limit. Drops browsers on another computer.
+
 ### Changed
 
 - **Changed default behaviour:** the browser now starts hidden. Earlier versions showed a window unless you turned it off. To keep the window, set `BROWSER_AUTOMATION_SHOW_WINDOW=true`. An existing `AGENT_BROWSER_SHOW_WINDOW` setting still works.
