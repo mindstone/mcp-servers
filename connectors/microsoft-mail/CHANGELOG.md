@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.4.8] - 2026-12-29
+
+### Changed
+
+- Report whether Outlook email searches have more results in Microsoft Search query mode.
+
 ### Added
 
 - Email search includes `hasMore` to show whether another page exists.
