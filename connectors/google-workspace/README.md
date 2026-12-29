@@ -68,6 +68,8 @@ Response (trimmed):
 }
 ```
 
+The Gmail subject watch checks message metadata and returns the subject and sender when available.
+
 ## Requirements
 
 - Node.js 20+ (`engines.node` is `>=18`, but the build and tests are exercised on 20 and 22)

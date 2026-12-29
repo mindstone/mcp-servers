@@ -119,7 +119,7 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
     const page = await Promise.all((data.messages ?? []).map(async ({ id }) => {
       if (!id) throw new Error('Gmail returned a watch message without an ID.');
       const { data: message } = await messages.get({
-        userId: 'me', id, format: 'metadata', metadataHeaders: ['Subject'],
+        userId: 'me', id, format: 'metadata', metadataHeaders: ['Subject', 'From'],
         fields: 'id,threadId,labelIds,payload(headers)',
       });
       if (message.id !== id) throw new Error('Gmail returned an unexpected watch message ID.');
@@ -128,8 +128,10 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
       if (labels.includes('DRAFT') || (labels.includes('SENT') && !labels.includes('INBOX'))) {
         return [];
       }
-      const subject = message.payload?.headers?.find(header => header.name?.toLowerCase() === 'subject')?.value ?? '';
-      return [{ id, threadId: message.threadId, subject }];
+      const headers = message.payload?.headers;
+      const subject = headers?.find(header => header.name?.toLowerCase() === 'subject')?.value ?? '';
+      const from = headers?.find(header => header.name?.toLowerCase() === 'from')?.value;
+      return [{ id, threadId: message.threadId, subject, ...(from ? { from } : {}) }];
     }));
     return { emails: page.flat(), nextPageToken: data.nextPageToken ?? undefined };
   }

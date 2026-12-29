@@ -179,8 +179,9 @@ describe('Google SDK request-scoped file read metadata', () => {
       }],
     });
     const subject = 'Project "launch" update';
+    const sender = 'Office desk <dispatch@example.com>';
     const fixtures = [
-      { id: 'filed', labelIds: ['Label_1'], subject },
+      { id: 'filed', labelIds: ['Label_1'], subject, sender },
       { id: 'archived', subject: 'Side project' },
       { id: 'self-delivery', labelIds: ['SENT', 'INBOX'], subject },
       { id: 'sent-copy', labelIds: ['SENT'], subject },
@@ -198,12 +199,19 @@ describe('Google SDK request-scoped file read metadata', () => {
       http.get(/\/gmail\/v1\/users\/me\/messages\/[^/]+$/, ({ request }) => {
         const url = new URL(request.url);
         const id = url.pathname.split('/').at(-1);
-        details(id, Object.fromEntries(url.searchParams));
+        const headers = url.searchParams.getAll('metadataHeaders');
+        details(id, {
+          ...Object.fromEntries(url.searchParams),
+          ...(headers.length ? { metadataHeaders: headers } : {}),
+        });
         const fixture = fixtures.find(message => message.id === id);
         return HttpResponse.json({
           id, threadId: 'thread-1',
           labelIds: fixture && 'labelIds' in fixture ? fixture.labelIds : undefined,
-          payload: { headers: [{ name: 'Subject', value: fixture?.subject }] },
+          payload: { headers: [
+            { name: 'Subject', value: fixture?.subject },
+            ...(fixture?.sender ? [{ name: 'From', value: fixture.sender }] : []),
+          ] },
         });
       }),
     );
@@ -219,8 +227,11 @@ describe('Google SDK request-scoped file read metadata', () => {
     expect(unwrapUntrusted(checkedPage.emails[0].subject)).toBe('Project "launch" update');
     expect(unwrapUntrusted(checkedPage.emails[1].subject)).toBe('Side project');
     expect(unwrapUntrusted(checkedPage.emails.at(-1).subject)).toBe('Other mail');
+    expect(unwrapUntrusted(checkedPage.emails[0].from)).toBe(sender);
+    expect(checkedPage.emails[1]).not.toHaveProperty('from');
     expect(checkedPage.emails[0]).toEqual({
       id: 'filed', threadId: 'thread-1', subject: expect.stringContaining(subject),
+      from: expect.stringMatching(/^<untrusted-content [^>]+>.*<\/untrusted-content>$/),
     });
     expect(list.mock.calls).toEqual([[{
       q: '-in:drafts', maxResults: '25', fields: 'messages(id),nextPageToken',
@@ -228,7 +239,7 @@ describe('Google SDK request-scoped file read metadata', () => {
     expect(details).toHaveBeenCalledTimes(25);
     for (const { id } of fixtures) {
       expect(details).toHaveBeenCalledWith(id, {
-        format: 'metadata', metadataHeaders: 'Subject', fields: 'id,threadId,labelIds,payload(headers)',
+        format: 'metadata', metadataHeaders: ['Subject', 'From'], fields: 'id,threadId,labelIds,payload(headers)',
       });
     }
 

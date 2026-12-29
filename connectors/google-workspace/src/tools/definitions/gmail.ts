@@ -211,7 +211,7 @@ Each result shows its id (message id) and thread_id. Use get_workspace_email_thr
         },
         watch_received: {
           type: 'boolean',
-          description: 'Return a recent received-mail page as JSON with subject and IDs only. Use only email, watch_received, return_json, and max_results.'
+          description: 'Return a recent received-mail page as JSON with the subject, sender when available, and IDs. Use only email, watch_received, return_json, and max_results.'
         },
         limit: {
           type: 'number',

@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Gmail subject watches include the sender when Gmail provides it.
+
 ## [0.6.3] - 2026-12-29
 
 ### Changed
