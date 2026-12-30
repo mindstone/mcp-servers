@@ -1,6 +1,7 @@
 export const TOKEN_REFRESH_BUFFER_MS = 5 * 60 * 1000; // 5 minutes
 export const REQUEST_TIMEOUT_MS = 30_000;
-export const SUBDOMAIN_RE = /^[a-z0-9]([a-z0-9-]*[a-z0-9])?$/i;
+// JSON Schema publishes the pattern without JavaScript's case-insensitive flag.
+export const SUBDOMAIN_RE = /^[a-zA-Z0-9]([a-zA-Z0-9-]*[a-zA-Z0-9])?$/;
 
 export const MAX_TICKETS_WITH_COMMENTS = 200;
 export const MAX_IDS_IN_CONTEXT = 100;
@@ -57,6 +58,7 @@ export interface FormatOptions {
 export interface ZendeskTicket {
   id: number;
   subject: string;
+  raw_subject?: string | null;
   description?: string;
   status: 'new' | 'open' | 'pending' | 'hold' | 'solved' | 'closed';
   priority?: 'low' | 'normal' | 'high' | 'urgent';
@@ -177,13 +179,16 @@ export interface ZendeskMacroApplyResult {
 
 export interface ZendeskFetchOptions extends RequestInit {
   params?: Record<string, string | number | boolean | undefined>;
+  expectedStatus?: number;
+  retryOnUnauthorized?: boolean;
 }
 
 export class ZendeskError extends Error {
   constructor(
     message: string,
     public readonly code: string,
-    public readonly resolution: string
+    public readonly resolution: string,
+    public readonly httpStatus?: number,
   ) {
     super(message);
     this.name = 'ZendeskError';

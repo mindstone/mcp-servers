@@ -123,6 +123,34 @@ describe('Validation order — invalid input is rejected before account resoluti
     expect(getAccountSpy).not.toHaveBeenCalled();
   });
 
+  it.each([
+    ['missing subdomain', { subdomain: undefined }],
+    ['empty subdomain', { subdomain: '' }],
+    ['hostname instead of subdomain', { subdomain: 'testcorp.zendesk.com' }],
+    ['subdomain longer than a DNS label', { subdomain: 'a'.repeat(64) }],
+    ['missing ID', { ticket_id: undefined }],
+    ['non-positive ID', { ticket_id: 0 }],
+    ['fractional ID', { ticket_id: 1.5 }],
+    ['unsafe ID', { ticket_id: Number.MAX_SAFE_INTEGER + 1 }],
+    ['string ID', { ticket_id: '1' }],
+    ['missing subject', { expected_subject: undefined }],
+    ['plain subject', { expected_subject: 'Test' }],
+    ['foreign envelope', { expected_subject: '<untrusted-content source="other">Test</untrusted-content>' }],
+    ['truncated envelope', { expected_subject: '<untrusted-content source="external-ticket">Test' }],
+    ['blank wrapped subject', { expected_subject: '<untrusted-content source="external-ticket">  </untrusted-content>' }],
+    ['invisible subject', { expected_subject: '<untrusted-content source="external-ticket">\u0000\u200b\u202e\ufe0f</untrusted-content>' }],
+  ])('delete_zendesk_ticket rejects %s before resolving the account', async (_, overrides) => {
+    getAccountSpy.mockClear();
+    const result = await testClient.callTool('delete_zendesk_ticket', {
+      subdomain: API_TOKEN_ACCOUNT.subdomain,
+      ticket_id: 1,
+      expected_subject: '<untrusted-content source="external-ticket">Test</untrusted-content>',
+      ...overrides,
+    });
+    expect(result.isError).toBe(true);
+    expect(getAccountSpy).not.toHaveBeenCalled();
+  });
+
   it('apply_zendesk_macro rejects a missing macro without resolving an account', async () => {
     getAccountSpy.mockClear();
     const result = await testClient.callTool('apply_zendesk_macro', { ticket_id: 1, macro_id: 0 });

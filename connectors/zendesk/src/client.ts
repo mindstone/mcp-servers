@@ -1,3 +1,4 @@
+import { setTimeout as delay } from 'node:timers/promises';
 import {
   type AuthIssue,
   type ZendeskAccount,
@@ -45,7 +46,17 @@ function describeRetryAfter(header: string | null): string {
  * influenced) body; never let that propagate into model-visible output or
  * logs. Fail closed with a sanitised error instead.
  */
-async function parseJsonResponse<T>(response: Response): Promise<T> {
+async function parseSuccessResponse<T>(response: Response, expectedStatus?: number): Promise<T> {
+  if (expectedStatus !== undefined && response.status !== expectedStatus) {
+    throw new ZendeskError(
+      'Zendesk returned an unexpected HTTP status',
+      'UNEXPECTED_STATUS',
+      'Check the ticket in Zendesk.',
+      response.status,
+    );
+  }
+  if (response.status === 204) return {} as T;
+
   try {
     return (await response.json()) as T;
   } catch {
@@ -86,7 +97,7 @@ export async function zendeskFetch<T>(
   endpoint: string,
   options: ZendeskFetchOptions = {}
 ): Promise<T> {
-  const { params, ...fetchOptions } = options;
+  const { params, expectedStatus, retryOnUnauthorized = true, signal, ...fetchOptions } = options;
   const method = (options.method ?? 'GET').toUpperCase();
   assertValidSubdomain(account.subdomain);
 
@@ -113,21 +124,26 @@ export async function zendeskFetch<T>(
   const logTarget = `${method} /api/v2${endpoint.split('?')[0]}`;
   const maxRetries = 2;
 
-  for (let attempt = 0; attempt <= maxRetries; attempt++) {
-    const accessToken = account.accessToken;
-    const authHeader = getAuthHeader(account);
-    console.error(`[Zendesk API] Calling ${logTarget}`);
-
-    const response = await fetch(url, {
+  const send = () => {
+    const timeout = AbortSignal.timeout(REQUEST_TIMEOUT_MS);
+    const requestSignal = signal ? AbortSignal.any([signal, timeout]) : timeout;
+    requestSignal.throwIfAborted();
+    return fetch(url, {
       ...fetchOptions,
-      signal: fetchOptions.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+      signal: requestSignal,
       headers: {
-        Authorization: authHeader,
+        Authorization: getAuthHeader(account),
         'Content-Type': 'application/json',
         Accept: 'application/json',
         ...fetchOptions.headers,
       },
     });
+  };
+
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
+    const accessToken = account.accessToken;
+    console.error(`[Zendesk API] Calling ${logTarget}`);
+    const response = await send();
 
     if (response.status === 429) {
       if (method !== 'GET' || attempt >= maxRetries) {
@@ -135,22 +151,26 @@ export async function zendeskFetch<T>(
         throw new ZendeskError(
           `Rate limited. Please wait ${waitTime} before retrying.`,
           'RATE_LIMITED',
-          `Wait ${waitTime} and try again. Zendesk limits vary by plan (~400 req/min typical).`
+          `Wait ${waitTime} and try again. Zendesk limits vary by plan (~400 req/min typical).`,
+          response.status,
         );
       }
       const waitMs = parseRetryAfterMs(response.headers.get('Retry-After'));
       const jitter = Math.floor(Math.random() * 500);
       console.error(`[Zendesk API] Rate limited, retrying in ${waitMs + jitter}ms (attempt ${attempt + 1}/${maxRetries})`);
-      await new Promise(resolve => setTimeout(resolve, waitMs + jitter));
+      await delay(waitMs + jitter, undefined, { signal: signal ?? undefined });
       continue;
     }
 
     if (response.status === 401) {
-      if (account.authType === 'api-token') {
+      if (account.authType === 'api-token' || !retryOnUnauthorized) {
         throw new ZendeskError(
           'Authentication failed',
           'AUTH_FAILED',
-          'API token is invalid or revoked. Check your Zendesk API token and email, or reconnect in your MCP host app settings.'
+          account.authType === 'api-token'
+            ? 'API token is invalid or revoked. Check your Zendesk API token and email, or reconnect in your MCP host app settings.'
+            : 'Reconnect Zendesk by signing in again from your app\'s connector settings.',
+          response.status,
         );
       }
 
@@ -166,20 +186,9 @@ export async function zendeskFetch<T>(
       account.expiresAt = result.expiresAt;
       delete account.authIssue;
 
-      const retryResponse = await fetch(url, {
-        ...fetchOptions,
-        signal: fetchOptions.signal ?? AbortSignal.timeout(REQUEST_TIMEOUT_MS),
-        headers: {
-          Authorization: getAuthHeader(account),
-          'Content-Type': 'application/json',
-          Accept: 'application/json',
-          ...fetchOptions.headers,
-        },
-      });
-
-      if (retryResponse.ok || retryResponse.status === 204) {
-        if (retryResponse.status === 204) return {} as T;
-        return parseJsonResponse<T>(retryResponse);
+      const retryResponse = await send();
+      if (retryResponse.ok) {
+        return parseSuccessResponse<T>(retryResponse, expectedStatus);
       }
 
       if (retryResponse.status === 401) {
@@ -218,7 +227,8 @@ export async function zendeskFetch<T>(
       throw new ZendeskError(
         'Resource not found',
         'NOT_FOUND',
-        'The requested resource does not exist or you do not have permission to access it.'
+        'The requested resource does not exist or you do not have permission to access it.',
+        response.status,
       );
     }
 
@@ -233,12 +243,12 @@ export async function zendeskFetch<T>(
       throw new ZendeskError(
         `Zendesk API error (${response.status}): ${statusMessage}`,
         'API_ERROR',
-        'Check the request parameters and try again. If the problem persists, reconnect your Zendesk account in your MCP host app settings.'
+        'Check the request parameters and try again. If the problem persists, reconnect your Zendesk account in your MCP host app settings.',
+        response.status,
       );
     }
 
-    if (response.status === 204) return {} as T;
-    return parseJsonResponse<T>(response);
+    return parseSuccessResponse<T>(response, expectedStatus);
   }
 
   throw new ZendeskError(

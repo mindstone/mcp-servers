@@ -205,6 +205,66 @@ describe('Client — zendeskFetch', () => {
     vi.restoreAllMocks();
   });
 
+  it('can disable reactive OAuth renewal and resends for the verification GET and DELETE', async () => {
+    const auth = await import('../src/auth.js');
+    const refresh = vi.spyOn(auth, 'refreshToken').mockResolvedValue({
+      ok: true, accessToken: 'synthetic-fresh-token', expiresAt: Number.MAX_SAFE_INTEGER,
+    });
+    const account: ZendeskAccount = {
+      ...apiTokenAccount,
+      authType: 'oauth',
+      accessToken: 'synthetic-stale-token',
+    };
+    const requests: string[] = [];
+    mswServer.use(http.all(`${base}/tickets/1`, ({ request }) => {
+      requests.push(request.method);
+      return request.headers.get('authorization') === 'Bearer synthetic-fresh-token'
+        ? HttpResponse.json({ ticket: { id: 1 } })
+        : new HttpResponse(null, { status: 401 });
+    }));
+
+    try {
+      const { zendeskFetch } = await import('../src/client.js');
+      for (const method of ['GET', 'DELETE']) {
+        await expect(zendeskFetch(account, '/tickets/1', { method, retryOnUnauthorized: false }))
+          .rejects.toMatchObject({ code: 'AUTH_FAILED', httpStatus: 401 });
+      }
+      expect(requests).toEqual(['GET', 'DELETE']);
+      expect(refresh).not.toHaveBeenCalled();
+
+      await expect(zendeskFetch(account, '/tickets/1')).resolves.toEqual({ ticket: { id: 1 } });
+      expect(requests).toEqual(['GET', 'DELETE', 'GET', 'GET']);
+      expect(refresh).toHaveBeenCalledOnce();
+    } finally {
+      refresh.mockRestore();
+    }
+  });
+
+  it('retains the request timeout when a caller supplies a cancellation signal', async () => {
+    const { REQUEST_TIMEOUT_MS } = await import('../src/types.js');
+    const timeout = new AbortController();
+    const caller = new AbortController();
+    const timeoutSpy = vi.spyOn(AbortSignal, 'timeout').mockReturnValue(timeout.signal);
+    const fetchSpy = vi.spyOn(globalThis, 'fetch').mockImplementation(async (_url, options) => {
+      const reason = new DOMException('Synthetic timeout', 'TimeoutError');
+      timeout.abort(reason);
+      options?.signal?.throwIfAborted();
+      return new Response(null, { status: 204 });
+    });
+    try {
+      const { zendeskFetch } = await import('../src/client.js');
+      await expect(zendeskFetch(apiTokenAccount, '/tickets/1', {
+        method: 'DELETE', signal: caller.signal, expectedStatus: 204, retryOnUnauthorized: false,
+      })).rejects.toMatchObject({ name: 'TimeoutError' });
+      expect(timeoutSpy).toHaveBeenCalledWith(REQUEST_TIMEOUT_MS);
+      expect(fetchSpy).toHaveBeenCalledOnce();
+      expect(caller.signal.aborted).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+      timeoutSpy.mockRestore();
+    }
+  });
+
   it('should NOT retry on 429 for POST requests', async () => {
     mswServer.use(
       http.post(`${base}/tickets.json`, () => {

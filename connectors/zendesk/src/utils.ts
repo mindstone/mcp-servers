@@ -130,7 +130,8 @@ export async function createExclusiveFileWriter(requestedPath: string): Promise<
   };
 }
 
-type ToolHandler<T> = (args: T, extra: unknown) => Promise<CallToolResult>;
+type ToolContext = { signal: AbortSignal };
+type ToolHandler<T> = (args: T, extra: ToolContext) => Promise<CallToolResult>;
 
 /**
  * A log-safe description of an error: its name and code, then its cause's,
@@ -152,7 +153,7 @@ export function describeErrorForLog(error: unknown): string {
 }
 
 export function withErrorHandling<T>(
-  fn: (args: T, extra: unknown) => Promise<string>
+  fn: (args: T, extra: ToolContext) => Promise<string>
 ): ToolHandler<T> {
   return async (args, extra) => {
     try {

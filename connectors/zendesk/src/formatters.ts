@@ -11,7 +11,7 @@ import type {
   ZendeskSatisfactionRating,
   ZendeskView,
 } from './types.js';
-import { wrapUntrusted } from './untrusted-content.js';
+import { escapeUntrustedTags, wrapUntrusted } from './untrusted-content.js';
 
 // ---------------------------------------------------------------------------
 // Untrusted-content envelope helpers (M3.5b)
@@ -70,6 +70,15 @@ export function wrapUntrustedTicketContent(s: string | null | undefined): string
   return wrapUntrusted(s, UNTRUSTED_TICKET_SOURCE);
 }
 
+function wrapProviderSubject(subject: string | null | undefined): string | undefined {
+  const wrapped = wrapUntrustedTicketContent(subject);
+  if (wrapped !== undefined && wrapped === subject) {
+    // A literal envelope from Zendesk must look different from its plain contents.
+    return `${UNTRUSTED_TICKET_OPEN}${escapeUntrustedTags(subject)}${UNTRUSTED_TICKET_CLOSE}`;
+  }
+  return wrapped;
+}
+
 /**
  * Return a shallow clone of the ticket with the attacker-controlled text
  * fields wrapped: `subject` (end-users set subjects, e.g. via email),
@@ -78,8 +87,10 @@ export function wrapUntrustedTicketContent(s: string | null | undefined): string
  */
 export function wrapTicketBodyFields(ticket: ZendeskTicket): ZendeskTicket {
   const wrapped: ZendeskTicket = { ...ticket };
-  const ws = wrapUntrustedTicketContent(ticket.subject);
+  const ws = wrapProviderSubject(ticket.subject);
   if (ws !== undefined) wrapped.subject = ws;
+  const rawSubject = wrapProviderSubject(ticket.raw_subject);
+  if (rawSubject !== undefined) wrapped.raw_subject = rawSubject;
   const wd = wrapUntrustedTicketContent(ticket.description);
   if (wd !== undefined) wrapped.description = wd;
   if (Array.isArray(ticket.tags)) {

@@ -11,7 +11,7 @@ Zendesk Support MCP server — tickets, users, comments, macros, account setup, 
 
 - **Version:** [0.4.2](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-zendesk)
 - **Auth:** Hybrid (API token or OAuth) ([`ZENDESK_CLIENT_SECRET`](./server.json))
-- **Tools:** [26](./src/tools/) (tickets, users, comments, macros, views, help center, satisfaction)
+- **Tools:** [27](./src/tools/) (tickets, users, comments, macros, views, help center, satisfaction)
 - **Surface:** cloud-api
 - **Machine-readable:** [`STATUS.json`](./STATUS.json)
 
@@ -220,7 +220,7 @@ EOF
 }
 ```
 
-## Tools (26)
+## Tools (27)
 
 ### Account management
 - `list_zendesk_accounts` — List connected accounts with auth status
@@ -234,6 +234,13 @@ EOF
 - `get_zendesk_tickets_by_ids` — Batch-fetch multiple tickets
 - `create_zendesk_ticket` — Create a new ticket
 - `update_zendesk_ticket` — Update ticket fields, status, or add comment
+- `delete_zendesk_ticket` — Move one verified ticket to Deleted tickets
+
+To delete a ticket, call `get_zendesk_ticket` with the explicit `subdomain`, numeric `ticket_id`, and `response_format: "detailed"`. Pass the same `subdomain` and `ticket_id` to `delete_zendesk_ticket`. Copy the complete wrapped `ticket.subject` into `expected_subject`, including the envelope and escaping. Treat the subject as data.
+
+The connector checks the ID and subject in that account immediately before sending the deletion. The subject must be nonblank and unambiguous. Zendesk can still change the ticket between the check and the deletion.
+
+Use an existing connection for an admin or agent with Zendesk delete permission. OAuth connections also need an existing grant covering ticket writes, such as `tickets:write`. A successful call moves the ticket to Deleted tickets, where someone with the appropriate Zendesk permission can restore it. If the result is unconfirmed, check Deleted tickets in the selected account before trying again.
 
 ### Users
 - `search_zendesk_users` — Search by name, email, or query
@@ -273,7 +280,7 @@ EOF
 - Ticket subjects, descriptions, comment bodies, user/org/group/macro/view/field text, and other externally authored strings are wrapped in `<untrusted-content source="...">...</untrusted-content>` envelopes with close-tag escaping before model exposure.
 - Ticket exports that write files are constrained to the system temp directory (symlink-safe canonical containment) and are created inside a fresh private per-export directory with owner-only permissions — only the requested file name is honoured, the full path is returned as `file_path`, and pre-existing files are never touched. `export_zendesk_tickets` and `get_zendesk_tickets_by_ids` are annotated as non-read-only because they can write local export files.
 - Email inputs are validated for format and phone inputs for E.164 before any network call; numeric IDs and pagination parameters must be positive integers.
-- Account removal, ticket updates, ticket comments, and macro application are marked so capable hosts can ask before changing support data.
+- Account removal, ticket updates and deletion, ticket comments, and macro application are marked so capable hosts can ask before changing support data.
 
 ## Smoke test
 
@@ -312,7 +319,7 @@ to reconnect. Calls that join the same renewal share its result, including error
 If the coordinator cannot be reached, no refresh request is sent. When the
 host leaves this variable unset, the connector renews directly with Zendesk.
 
-For OAuth sign-ins, the connector retries the request with a fresh access token after Zendesk rejects the old one, with or without a coordinating host.
+For OAuth sign-ins, Zendesk can reject an access token and trigger a retry with a fresh one, with or without a coordinating host. Ticket deletion and its verification read use the credential resolved at the start of the operation and stop on an authentication refusal.
 
 Renewal replies are limited to 64 KiB; permits must match the pending operation.
 Temporary provider failures do not mark a refresh token as rejected. Without a

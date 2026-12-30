@@ -18,7 +18,7 @@ describe('Smoke test — infrastructure verification', () => {
     if (cleanup) cleanup();
   });
 
-  it('should list all 26 tools via MCP protocol', async () => {
+  it('should list all 27 tools via MCP protocol', async () => {
     // 1. Create temp config directory with a test account
     const tempConfig = createTempConfig({
       accounts: [API_TOKEN_ACCOUNT],
@@ -42,8 +42,8 @@ describe('Smoke test — infrastructure verification', () => {
     const toolsResult = await testClient.client.listTools();
     const toolNames = toolsResult.tools.map(t => t.name).sort();
 
-    // 5. Assert we get all 26 tools
-    expect(toolsResult.tools).toHaveLength(26);
+    // 5. Assert we get all 27 tools
+    expect(toolsResult.tools).toHaveLength(27);
 
     // Verify the expected tool names are present
     expect(toolNames).toEqual([
@@ -52,6 +52,7 @@ describe('Smoke test — infrastructure verification', () => {
       'authenticate_zendesk_account',
       'create_or_update_zendesk_user',
       'create_zendesk_ticket',
+      'delete_zendesk_ticket',
       'export_zendesk_tickets',
       'get_zendesk_help_center_article',
       'get_zendesk_macro',
@@ -74,5 +75,16 @@ describe('Smoke test — infrastructure verification', () => {
       'search_zendesk_users',
       'update_zendesk_ticket',
     ]);
+
+    const deletion = toolsResult.tools.find(tool => tool.name === 'delete_zendesk_ticket');
+    expect(deletion).toMatchObject({
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+      inputSchema: { required: ['subdomain', 'ticket_id', 'expected_subject'] },
+    });
+    const label = deletion?.inputSchema.properties?.subdomain as { pattern: string };
+    expect(label.pattern).toEqual(expect.any(String));
+    const pattern = new RegExp(label.pattern);
+    expect(pattern.test('Acme-Support2')).toBe(true);
+    expect(pattern.test('Acme.Support')).toBe(false);
   });
 });
