@@ -217,16 +217,57 @@ function deleteOutcomeUnknown(): ConnectorError {
   return new ConnectorError(
     'Salesforce did not confirm whether the record was deleted.',
     'DELETE_OUTCOME_UNKNOWN',
-    'The record may have been deleted. Look it up by ID before trying again.',
+    'The record may have been deleted. Look it up by ID in the same Salesforce account before trying again.',
   );
 }
 
 class DeleteSessionRejected extends Error {}
 
-class DeleteHttpApi extends HttpApi<Schema> {
+const recordName = z.string().regex(/\S/, 'Use the exact, non-blank Name.');
+// Reject directional embeddings, overrides and isolates while allowing shaping characters.
+const unsafeNameCharacter = /[\p{Cc}\p{Cs}\p{Zl}\p{Zp}\u202a-\u202e\u2066-\u2069]/u;
+const visibleNameBase = /[^\p{White_Space}\p{Mark}\p{Default_Ignorable_Code_Point}\u2800]/u;
+
+const currentName = recordName.refine(
+  name => visibleNameBase.test(name) && !unsafeNameCharacter.test(name),
+  'Use the exact Name with visible text and no unsafe formatting, such as control characters or directional overrides.',
+);
+
+const recordIdentity = z.object({
+  Id: z.string().regex(SALESFORCE_ID_SHAPE),
+  attributes: z.object({ type: z.string() }).optional(),
+  Name: z.unknown().optional(),
+});
+
+function recordCheckFailed(): ConnectorError {
+  return new ConnectorError(
+    'Could not verify the Salesforce record. Nothing was deleted.',
+    'RECORD_CHECK_FAILED',
+    'Check the object, ID and read access before trying again.',
+  );
+}
+
+function nameUnavailable(): ConnectorError {
+  return new ConnectorError(
+    'The record has no readable Name. Nothing was deleted.',
+    'RECORD_NAME_UNAVAILABLE',
+    'This tool requires a non-blank Name field visible to the signed-in user.',
+  );
+}
+
+class RecordHttpApi extends HttpApi<Schema> {
+  constructor(conn: Connection, private readonly method: 'GET' | 'DELETE', noContentResponse?: object) {
+    super(conn, { followRedirect: false, retry: { maxRetries: 0, methods: [] }, noContentResponse });
+  }
+
   // JSforce's automatic 401 resend is separate from the transport retry policy.
   override getRefreshDelegate() {
     return undefined;
+  }
+
+  // JSforce normally treats most redirects as response bodies.
+  override isErrorResponse(response: HttpResponse): boolean {
+    return response.statusCode !== (this.method === 'GET' ? 200 : 204);
   }
 
   override async getError(response: HttpResponse): Promise<Error> {
@@ -235,6 +276,9 @@ class DeleteHttpApi extends HttpApi<Schema> {
     const status = response.statusCode;
     if (status === 401 && code === 'INVALID_SESSION_ID' && this.isSessionExpired(response)) {
       return new DeleteSessionRejected('INVALID_SESSION_ID');
+    }
+    if (this.method === 'GET') {
+      return status === 400 && code === 'INVALID_FIELD' ? nameUnavailable() : recordCheckFailed();
     }
     if (status === 401 || (status >= 400 && status < 500 && typeof code === 'string' && DELETE_REFUSAL_CODES.has(code))) {
       return new ConnectorError(
@@ -247,15 +291,47 @@ class DeleteHttpApi extends HttpApi<Schema> {
   }
 }
 
-async function deleteRecord(conn: Connection, path: string): Promise<ConnectorError | undefined> {
+async function deleteRecord(
+  conn: Connection,
+  args: { current_name: string; object_name: string; id: string },
+): Promise<ConnectorError | undefined> {
+  const path = `/sobjects/${args.object_name}/${args.id}`;
+  const read = new RecordHttpApi(conn, 'GET');
   // Only JSforce's HTTP 204 path returns this exact object.
   const deleted = {};
-  const api = new DeleteHttpApi(conn, {
-    followRedirect: false, retry: { maxRetries: 0, methods: [] }, noContentResponse: deleted,
-  });
-  const send = async () => {
+  const write = new RecordHttpApi(conn, 'DELETE', deleted);
+  const refresh = conn._refreshDelegate;
+  const attempt = async () => {
+    const url = conn._normalizeUrl(path);
+    const token = conn.accessToken;
+    let body: unknown;
     try {
-      const response = await api.request<unknown>({ method: 'DELETE', url: conn._normalizeUrl(path) });
+      body = await read.request({ method: 'GET', url: `${url}?fields=Id,Name` });
+    } catch (error) {
+      if (error instanceof DeleteSessionRejected || error instanceof ConnectorError) return error;
+      return recordCheckFailed();
+    }
+    const record = recordIdentity.safeParse(body);
+    // Salesforce can return an 18-character ID for a case-sensitive 15-character request.
+    if (!record.success || record.data.Id.slice(0, args.id.length) !== args.id ||
+        (record.data.attributes && record.data.attributes.type !== args.object_name)) {
+      return recordCheckFailed();
+    }
+    if (!recordName.safeParse(record.data.Name).success) return nameUnavailable();
+    if (record.data.Name !== args.current_name) {
+      return new ConnectorError(
+        'The record’s Name differs from current_name. Nothing was deleted.',
+        'RECORD_NAME_MISMATCH',
+        'Read the Id and Name fields for this ID. Use the exact Name without any wrapper.',
+      );
+    }
+    // JSforce reads the connection's token at dispatch. A concurrent renewal
+    // must not move this write to a different grant or instance.
+    if (!token || conn.accessToken !== token || conn._normalizeUrl(path) !== url || refresh?.isRefreshing()) {
+      return recordCheckFailed();
+    }
+    try {
+      const response = await write.request({ method: 'DELETE', url });
       return response === deleted ? undefined : deleteOutcomeUnknown();
     } catch (error) {
       if (error instanceof DeleteSessionRejected || error instanceof ConnectorError) return error;
@@ -263,13 +339,12 @@ async function deleteRecord(conn: Connection, path: string): Promise<ConnectorEr
     }
   };
 
-  const refresh = conn._refreshDelegate;
   await refresh?.waitRefresh();
   const sentAt = Date.now();
-  let outcome = await send();
+  let outcome = await attempt();
   if (outcome instanceof DeleteSessionRejected && refresh) {
     await refresh.refresh(sentAt);
-    outcome = await send();
+    outcome = await attempt();
   }
   // Reuse shared reconnect guidance and cache handling for rejected sessions.
   if (outcome instanceof DeleteSessionRejected) throw outcome;
@@ -427,9 +502,10 @@ export function registerQueryTools(server: McpServer): void {
   server.registerTool(
     'salesforce_delete_record',
     {
-      description: 'Delete one Salesforce record by object API name and exact record ID. Related records may also be deleted, and restoration is not always possible.',
+      description: 'Delete one Salesforce record by object API name and exact record ID only if its readable Name matches current_name. Objects without a readable Name are unsupported. Related records may also be deleted, and restoration is not always possible.',
       inputSchema: z.strictObject({
-        object_name: z.string().min(1).describe('sObject API name (e.g., Account, Invoice__c)'),
+        current_name: currentName.describe('Exact value of the record’s Name field, without the untrusted-content wrapper. Preserve all characters, including spaces at either end. The name must contain visible text and cannot contain control characters, invalid Unicode, line or paragraph separators, or directional embeddings, overrides or isolates.'),
+        object_name: z.string().regex(/^[A-Za-z][A-Za-z0-9_]*$/).describe('sObject API name in exact API case (e.g., Account, Invoice__c)'),
         id: z.string().regex(SALESFORCE_ID_SHAPE).describe('Exact 15- or 18-character Salesforce record ID'),
       }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
@@ -438,12 +514,12 @@ export function registerQueryTools(server: McpServer): void {
       validateObjectName(args.object_name);
       try {
         // A concurrent renewal failure must not replace a classified DELETE outcome.
-        const outcome = await withConnection(undefined, conn => deleteRecord(conn, `/sobjects/${args.object_name}/${args.id}`));
+        const outcome = await withConnection(undefined, conn => deleteRecord(conn, args));
         if (outcome) throw outcome;
         return JSON.stringify({ ok: true, status: 'success', object: args.object_name, id: args.id });
       } catch (error) {
         if (error instanceof ConnectorError) throw error;
-        throw deleteOutcomeUnknown();
+        throw recordCheckFailed();
       }
     }),
   );

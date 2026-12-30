@@ -202,10 +202,16 @@ Then call `salesforce_connect_account` to start the OAuth flow.
 ### Generic CRUD
 - `salesforce_create_record` — Create any Salesforce record
 - `salesforce_update_record` — Update any Salesforce record
-- `salesforce_delete_record` — Delete one known Salesforce record by `object_name` and exact `id` (15 or 18 alphanumeric characters). Requires the signed-in user's Salesforce Delete permission for the object and record. Related records may also be deleted, and restoration is not always possible.
+- `salesforce_delete_record` — Delete one known Salesforce record with `current_name`, `object_name` and exact `id` (15 or 18 alphanumeric characters). Use the exact object API casing (for example, `Account` or `Invoice__c`). Pass the original value of the record's `Name` field without the untrusted-content wrapper. The signed-in user needs read access to the record and its name, plus Salesforce Delete permission. Related records may also be deleted, and restoration is not always possible.
 - `salesforce_get_records` — Query any Salesforce object
 
-Deletion uses Salesforce's standard single-record REST DELETE. A successful response means Salesforce confirmed deletion. `DELETE_REFUSED` means Salesforce explicitly refused the operation. `DELETE_OUTCOME_UNKNOWN` means the deletion may have happened. Look up the record by ID before attempting another delete. The connector does not retry uncertain deletion requests.
+The name must contain visible text. The connector refuses control characters, invalid Unicode, line or paragraph separators, and directional embeddings, overrides or isolates before sending a request. It compares accepted names exactly, preserving spaces at either end, characters that shape letters or emoji, and placeholder-like text when it is part of the actual name.
+
+The connector reads only `Id` and `Name` for that record before each DELETE, including after session renewal. A mismatch or failed check stops the deletion. Objects without a readable, non-blank `Name` are unsupported. For example, a Case number or a Task or Event subject cannot substitute for `Name`.
+
+The ID selects the record within the account active when the call starts. Records can share a name, and different organisations can share an ID and name. A rename between the read and DELETE can go undetected.
+
+Deletion uses Salesforce's standard single-record REST DELETE. A successful response means Salesforce confirmed deletion. `DELETE_REFUSED` means Salesforce explicitly refused the operation. `DELETE_OUTCOME_UNKNOWN` means the deletion may have happened. Look up the record by ID in the same Salesforce account before attempting another delete. The connector does not retry uncertain deletion requests.
 
 ## Security notes
 

@@ -13,7 +13,7 @@ are maintained manually as part of the PR review checklist.
 
 ### Added
 
-- `salesforce_delete_record` deletes one known record within the signed-in user's Salesforce permissions, with explicit refusal and unknown-outcome messages.
+- `salesforce_delete_record` checks the record ID and exact `current_name` against Salesforce before each deletion attempt. It preserves spelling and spacing, requires visible text, and refuses control characters, invalid Unicode, line or paragraph separators, and directional embeddings, overrides or isolates. Mismatches and records without a readable `Name` stop the deletion. If the outcome is uncertain, look up the ID in the same Salesforce account.
 
 ## [0.4.2] - 2026-12-16
 
