@@ -16,11 +16,16 @@ export const mockMe = {
   employmentEndDate: null,
   timezone: 'Europe/London',
   jobRole: { jobTitle: 'Senior Engineer', department: 'Engineering' },
-  // Sensitive fields that should be stripped
+  // Personal fields returned to the signed-in person
   taxId: 'SENSITIVE-TAX-ID',
   personalEmail: 'alice.personal@gmail.com',
   birthday: '1990-03-15',
   address: '123 Secret St',
+  personalPhoneNumber: '+15550100100',
+  gender: 'female',
+  dietaryPreference: 'vegetarian',
+  // Secret that must be omitted from the profile response
+  calendarFeedToken: 'mock-calendar-feed-token',
 };
 
 export const mockPeople = [

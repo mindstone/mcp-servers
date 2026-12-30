@@ -144,7 +144,7 @@ The token is read only from this variable. No tool accepts it, so it never passe
 
 ## Data handling
 
-- Person list responses are field-allowlisted; person detail responses strip sensitive fields (tax ID, personal email/phone, home address, birthday, profile photo).
+- `get_humaans_me` returns the signed-in person's full profile as supplied by Humaans, excluding the calendar feed token. Person list responses are field-allowlisted. `get_humaans_person` strips sensitive fields (such as tax ID, personal email/phone, home address, birthday, profile photo).
 - Every string in a Humaans response, at any depth and including fields this connector does not know about, is returned inside an `<untrusted-content>` envelope so the model treats it as data, not instructions. The only exceptions are structured tokens the model passes back as tool inputs (resource ids, dates and timestamps, work email, time zone, and the closed status/period/type enums), and only when the value has the expected shape; the list is `RAW_FIELDS` in [`src/sanitize.ts`](./src/sanitize.ts). Company-authored labels such as `contractType` and `employeeId` stay enveloped.
 - Response shapes are validated before use: a list without a numeric `total`/`limit`/`skip` and an array `data`, or a cancellation without a boolean `deleted`, yields a fixed `INVALID_RESPONSE` error.
 - Humaans API error bodies are enveloped (and non-JSON bodies capped) before they reach the model; `Retry-After` reaches rate-limit messages only as a parsed integer, and a malformed 2xx body yields a static error rather than a parser message embedding a body snippet. Network failures and any unexpected error reach the model only as fixed messages (`NETWORK_ERROR`, `INTERNAL_ERROR`), never their raw text.

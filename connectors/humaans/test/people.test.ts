@@ -3,6 +3,7 @@ import { http, HttpResponse } from 'msw';
 import { mswServer } from './helpers/setup.js';
 import { createHumaansHandlers, createHumaansUnauthorizedHandlers, createHumaansTimeoutHandlers } from './helpers/humaans-mock-server.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
+import { mockMe } from './fixtures/humaans-data.js';
 
 const API_KEY = 'test-humaans-key';
 
@@ -100,7 +101,7 @@ describe('Humaans people tools', () => {
     );
   });
 
-  it('get_humaans_me returns sanitized profile', async () => {
+  it('get_humaans_me returns the signed-in person’s own profile except the calendar feed token', async () => {
     await setup();
     const result = await testClient.callTool('get_humaans_me', {});
     const json = result.json as {
@@ -115,15 +116,17 @@ describe('Humaans people tools', () => {
     // Structured tokens (email, id, status) stay raw so they remain usable
     // as filter / parameter values
     expect(json.person.email).toBe('alice@example.com');
-    // Sensitive fields should be stripped
-    expect(json.person.taxId).toBeUndefined();
-    expect(json.person.personalEmail).toBeUndefined();
-    expect(json.person.birthday).toBeUndefined();
-    expect(json.person.address).toBeUndefined();
+    for (const field of ['taxId', 'personalEmail', 'birthday', 'address', 'personalPhoneNumber', 'gender', 'dietaryPreference'] as const) {
+      expect(json.person[field]).toBe(
+        `<untrusted-content source="humaans:get_humaans_me:${field}">${mockMe[field]}</untrusted-content>`,
+      );
+    }
+    expect(Object.hasOwn(json.person, 'calendarFeedToken')).toBe(false);
+    expect(result.text.includes(mockMe.calendarFeedToken)).toBe(false);
   });
 
-  it('get_humaans_person strips shortBirthday', async () => {
-    servePerson({ id: 'person001', firstName: 'Alice', birthday: '1990-07-28', shortBirthday: '07-28' });
+  it('get_humaans_person strips a colleague’s sensitive fields', async () => {
+    servePerson({ ...mockMe, id: 'person001', birthday: '1990-07-28', shortBirthday: '07-28' });
     testClient = await createTestClient({ env: { HUMAANS_API_KEY: API_KEY } });
 
     const result = await testClient.callTool('get_humaans_person', { personId: 'person001' });
@@ -131,7 +134,15 @@ describe('Humaans people tools', () => {
     expect(json.ok).toBe(true);
     expect(json.person.shortBirthday).toBeUndefined();
     expect(json.person.birthday).toBeUndefined();
+    expect(json.person.taxId).toBeUndefined();
+    expect(json.person.personalEmail).toBeUndefined();
+    expect(json.person.address).toBeUndefined();
+    expect(json.person.personalPhoneNumber).toBeUndefined();
+    expect(json.person.gender).toBeUndefined();
+    expect(json.person.dietaryPreference).toBeUndefined();
+    expect(Object.hasOwn(json.person, 'calendarFeedToken')).toBe(false);
     expect(result.text).not.toContain('07-28');
+    expect(result.text.includes(mockMe.calendarFeedToken)).toBe(false);
   });
 
   it('get_humaans_person returns full sanitized profile', async () => {

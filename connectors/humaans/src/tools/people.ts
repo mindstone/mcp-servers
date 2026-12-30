@@ -13,7 +13,7 @@ const PERSON_LIST_FIELDS = [
   'employmentStartDate', 'employmentEndDate', 'timezone',
 ] as const;
 
-// Fields to strip from full person responses (sensitive data)
+// Sensitive fields to strip from employee profiles fetched by ID
 const PERSON_SENSITIVE_FIELDS = [
   'calendarFeedToken', 'taxId', 'taxCode',
   'personalEmail', 'personalPhoneNumber', 'formattedPersonalPhoneNumber',
@@ -58,7 +58,8 @@ export function registerPeopleTools(server: McpServer): void {
       description:
         `Get the current authenticated user's profile from Humaans.
 
-Returns: name, email, job title, department, teams, location, status.
+Returns the full profile available from Humaans, including personal and employment details
+such as home address, birthday, personal email, phone and tax details. The calendar feed token is omitted.
 Use this to get your own personId for other operations (e.g., creating time away).
 
 RELATED TOOLS:
@@ -71,7 +72,8 @@ RELATED TOOLS:
       if (!isConfigured()) return notConfiguredResult();
 
       const me = await humaansFetch('/me', resourceSchema);
-      return JSON.stringify({ ok: true, person: sanitizePerson(me, 'humaans:get_humaans_me') });
+      delete me.calendarFeedToken;
+      return JSON.stringify({ ok: true, person: envelopeStrings(me, 'humaans:get_humaans_me') });
     }),
   );
 
