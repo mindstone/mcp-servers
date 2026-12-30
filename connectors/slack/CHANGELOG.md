@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.19] - 2026-12-30
+
+### Changed
+
+- Send messages and thread replies as your own Slack app, and archive or restore channels.
+
 ### Added
 
 - Send Slack messages and thread replies as your own app.
