@@ -234,14 +234,14 @@ export async function getSlackClient(): Promise<WebClient | null> {
  * null so the read can use the bot instead.
  */
 export async function getSlackUserClient(
-  options: { forRead?: boolean; disableRetries?: boolean } = {},
+  options: { forRead?: boolean; forLiteralDelivery?: boolean } = {},
 ): Promise<WebClient | null> {
   if (tokenProvider) {
     try {
       const token = await tokenProvider.getUserToken({ forRead: options.forRead });
       if (!token) return null;
-      if (options.disableRetries) {
-        // A write can succeed even when its response is lost.
+      if (options.forLiteralDelivery) {
+        // A transport failure after a write may already have delivered the message.
         return new RateLimitAwareWebClient(token, { ...clientOpts, retryConfig: { ...SLACK_RETRY_CONFIG, retries: 0 } });
       }
       if (token !== _lastUserToken) {

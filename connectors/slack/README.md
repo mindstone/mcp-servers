@@ -263,6 +263,8 @@ Text sent as you (`post_slack_message`, `reply_to_slack_thread`, `schedule_slack
 
 A workspace record can describe a personal app: `appKind: "own"` with its own `appId`, `clientId`, `clientSecret` and `appName`. Then thread replies post as that app's bot, and token refresh uses the record's `clientId`/`clientSecret` pair instead of `SLACK_CLIENT_ID`/`SLACK_CLIENT_SECRET`. If Slack returns `not_in_channel` for the bot, the connector tries to post the reply as you, and the tool result says so, with a hint to invite the app; if that attempt also returns `not_in_channel`, nothing is posted and the tool says neither the app nor you are in the channel. If Slack returns `channel_not_found` for the bot, nothing is posted and the tool returns the reason. Records without `appKind` behave as before: replies are sent as you.
 
+Set `as_app: true` on `post_slack_message` or `reply_to_slack_thread` to send only as your own app. It can post in channels it can write to, message a person (by user ID or email), or reply in an existing thread. A shared app or group DM is refused, and a failed app send never falls back to your Slack sign-in.
+
 ### Verified literal delivery
 
 1. Read `tools/list` from the selected Slack connector instance. Check that the selected `post_slack_message` or `reply_to_slack_thread` tool exposes `inputSchema.properties.expected_user_id` with type `string`. If it is absent, skip verified delivery.

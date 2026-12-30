@@ -97,7 +97,7 @@ function channelRefusalGuidance(code: string): string {
 
 function changeChannelArchiveState(action: 'archive' | 'unarchive') {
   return withErrorHandling(async ({ channel }: { channel: string }) => {
-    const userClient = await getSlackUserClient({ disableRetries: true });
+    const userClient = await getSlackUserClient({ forLiteralDelivery: true });
     if (!userClient) {
       throw new ConnectorError('Managing channels requires a Slack user account.', 'NOT_CONNECTED',
         'Connect your Slack user account to manage channels.');

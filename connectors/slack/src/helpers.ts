@@ -465,7 +465,7 @@ function isOnePersonTarget(t: string): boolean {
  * undefined when it is not a list of two or more people. Any part that is not
  * a person makes the whole target not a list, so it is never half-read.
  */
-function peopleListTarget(target: string): string[] | undefined {
+export function peopleListTarget(target: string): string[] | undefined {
   if (!target.includes(',')) return undefined;
   const parts = target.split(',').map((p) => p.trim()).filter((p) => p.length > 0);
   if (parts.length < 2 || !parts.every(isOnePersonTarget)) return undefined;

@@ -26,6 +26,7 @@ import {
   DM_SAFETY_GUIDANCE,
   INTENDED_RECIPIENT_SCHEMA,
   isPersonTarget,
+  peopleListTarget,
   resolveChannelId,
   resolveSendTarget,
   SEND_TARGET_DESCRIPTION,
@@ -96,6 +97,18 @@ function unknownAuthedUserJson(channel: string): string {
 
 const EXPECTED_USER_ID = SLACK_USER_ID.optional()
   .describe('Require this exact posting user and send the supplied text unchanged.');
+const AS_APP = z.boolean().optional().describe('Send only as your own Slack app, never as you. Fails if the app cannot post. Not for group DMs. Editable drafts always send as you.');
+
+function appSendRefusal(appKind: 'own' | 'shared', target?: string): string | undefined {
+  if (appKind !== 'own') return errorJson({
+    error: 'Sending as the app requires your own Slack app connection.',
+    action_required: 'Select a workspace connected through your own Slack app.', next_step: 'list_slack_workspaces',
+  });
+  if (target && peopleListTarget(target)) return errorJson({
+    error: 'The Slack app cannot send group DMs.',
+    action_required: 'Use a channel or one recipient.', next_step: 'list_slack_channels',
+  });
+}
 
 function literalSendError(code: string, error: string): string {
   return errorJson({
@@ -1048,22 +1061,23 @@ PARAMETERS: target, text. For a direct message, target is the person: their user
   server.registerTool(
     'post_slack_message',
     {
-      description: `Post a message to a Slack channel as yourself.
+      description: `Post a message to a Slack channel or person. Set as_app to require sending as your own Slack app.
 
 PREVIEW FIRST: If the person, or instructions you are following, ask to see, preview or approve the message before it is sent, do not call this tool; show it as an editable draft instead, and post only when they send it.
 
 ${DM_SAFETY_GUIDANCE}
 
-PARAMETERS: channel, text, intended_recipient. Do not use channel_id or message —
+PARAMETERS: channel, text, intended_recipient, as_app. Do not use channel_id or message —
 these are not the parameter names.
 
-Posted as the user — messages are editable in Slack.`,
+By default, messages are posted as you and are editable in Slack.`,
       inputSchema: z
         .object({
           channel: z.string().min(1).describe(SEND_TARGET_DESCRIPTION),
           text: z.string().min(1).describe('Message text (supports Slack markdown)'),
           intended_recipient: INTENDED_RECIPIENT_SCHEMA,
           expected_user_id: EXPECTED_USER_ID,
+          as_app: AS_APP,
         })
         .strict(),
       annotations: {
@@ -1075,7 +1089,15 @@ Posted as the user — messages are editable in Slack.`,
     },
     withLiteralSend(async (args, markDispatched) => {
       const expectedUserId = args.expected_user_id;
-      const userClient = await getSlackUserClient({ disableRetries: expectedUserId !== undefined });
+      if (args.as_app && expectedUserId !== undefined) {
+        return literalSendError('sender_is_app', 'This message requests sending as the Slack app.');
+      }
+      const app = args.as_app ? await getSlackAppIdentity() : undefined;
+      if (app) {
+        const refusal = appSendRefusal(app.appKind, args.channel);
+        if (refusal) return refusal;
+      }
+      const userClient = await getSlackUserClient({ forLiteralDelivery: expectedUserId !== undefined });
       if (!userClient) {
         return errorJson({
           ...(expectedUserId !== undefined ? { code: 'sender_unverified' } : {}),
@@ -1101,8 +1123,13 @@ Posted as the user — messages are editable in Slack.`,
       }
 
       const text = expectedUserId === undefined ? await withOwnBotMentionsAsPlainText(args.text) : args.text;
+      const client = app ? await getSlackClient() : userClient;
+      if (!client) return errorJson({
+        error: 'Posting as the app requires bot authorization.',
+        action_required: 'Reconnect Slack to grant chat:write.', next_step: 'authenticate_slack_workspace',
+      });
       markDispatched();
-      const result = await userClient.chat.postMessage({ channel: channelId, text });
+      const result = await client.chat.postMessage({ channel: app && dmRecipient ? dmRecipient.user_id : channelId, text });
       if (expectedUserId !== undefined && !confirmsLiteralPost(result, channelId, expectedUserId)) {
         return literalPostUnconfirmed();
       }
@@ -1115,7 +1142,7 @@ Posted as the user — messages are editable in Slack.`,
         text: wrapUntrusted(result.message?.text, 'slack:post-message'),
         ...(dmRecipient ? { recipient: recipientJson(dmRecipient) } : {}),
         ...(groupRecipients ? { recipients: groupRecipients.map(recipientJson) } : {}),
-        note: dmRecipient
+        note: app ? wrapUntrusted(`Posted as ${app.appName ?? 'your app'}.`, 'slack:post-note') : dmRecipient
           ? `Message sent to ${wrapUntrusted(dmRecipient.display_name || dmRecipient.real_name, SLACK_USER_PROFILE_SOURCE) ?? 'DM recipient'}. Posted as you.`
           : groupRecipients
             ? `Message sent to one group DM with ${groupRecipients.length} people. Posted as you.`
@@ -1130,11 +1157,11 @@ Posted as the user — messages are editable in Slack.`,
   server.registerTool(
     'reply_to_slack_thread',
     {
-      description: `Reply to an existing message thread in Slack. A personal app replies as its bot; shared apps reply as you. If a personal app's bot is not in the channel, the reply is posted as you with a hint to invite the app. If the app can't see a private channel or DM, nothing is posted and the reason is returned.
+      description: `Reply to an existing message thread in Slack. By default, a personal app replies as its bot and falls back to replying as you if Slack returns not_in_channel. Shared apps reply as you. If the app can't see a private channel or DM, nothing is posted and the reason is returned. Set as_app to require sending as your own Slack app.
 
 PREVIEW FIRST: If the person, or instructions you are following, ask to see, preview or approve the reply before it is sent, do not call this tool; show it as an editable draft instead, and post only when they send it.
 
-PARAMETERS: channel, thread_ts, text. The thread_ts comes from ts_slack /
+PARAMETERS: channel, thread_ts, text, as_app. The thread_ts comes from ts_slack /
 thread_ts_slack on a message returned by get_slack_channel_history.`,
       inputSchema: z
         .object({
@@ -1147,6 +1174,7 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
             ),
           text: z.string().min(1).describe('Reply text'),
           expected_user_id: EXPECTED_USER_ID,
+          as_app: AS_APP,
         })
         .strict(),
       annotations: {
@@ -1158,14 +1186,21 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
     },
     withLiteralSend(async (args, markDispatched) => {
       const expectedUserId = args.expected_user_id;
+      if (args.as_app && expectedUserId !== undefined) {
+        return literalSendError('sender_is_app', 'This reply requests sending as the Slack app.');
+      }
       const app = await getSlackAppIdentity();
       const ownApp = app.appKind === 'own';
       if (expectedUserId !== undefined && ownApp) {
         return literalSendError('sender_is_app', 'This Slack connection replies to threads as the app.');
       }
+      if (args.as_app) {
+        const refusal = appSendRefusal(app.appKind);
+        if (refusal) return refusal;
+      }
       const client = ownApp
         ? await getSlackClient()
-        : await getSlackUserClient({ disableRetries: expectedUserId !== undefined });
+        : await getSlackUserClient({ forLiteralDelivery: expectedUserId !== undefined });
       if (!client) {
         return errorJson({
           ...(expectedUserId !== undefined ? { code: 'sender_unverified' } : {}),
@@ -1195,7 +1230,19 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
         markDispatched();
         result = await client.chat.postMessage(post);
       } catch (error) {
-        if (ownApp && expectedUserId === undefined && (error as { data?: { error?: string } })?.data?.error === 'channel_not_found') {
+        const code = (error as { data?: { error?: string } })?.data?.error;
+        if (args.as_app && (code === 'not_in_channel' || code === 'channel_not_found')) {
+          const reason = code === 'not_in_channel' ? "isn't in this channel" : "isn't in this channel or can't see it";
+          const invite = app.botUsername ? invitation : 'use /invite followed by the app’s @handle';
+          const hint = `To reply here, ${invite}. To message the person directly, use post_slack_message with as_app: true.`;
+          return errorJson({
+            code,
+            error: `Not sent: ${wrapUntrusted(appName, 'slack:reply-note')} ${reason}.`,
+            action_required: wrapUntrusted(hint, 'slack:reply-note') ?? hint,
+            next_step: 'invite_app_to_channel',
+          });
+        }
+        if (ownApp && expectedUserId === undefined && code === 'channel_not_found') {
           const hint = app.botUsername
             ? `In a private channel, ask the person to add it with /invite @${app.botUsername}. In a DM, or if they'd rather, ask whether to post it as them instead, as a new message and not in the thread.`
             : `In a private channel, ask the person to invite the app. In a DM, or if they'd rather, ask whether to post it as them instead, as a new message and not in the thread.`;
@@ -1206,7 +1253,7 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
             next_step: 'invite_app_to_channel',
           });
         }
-        if (expectedUserId !== undefined || !ownApp || (error as { data?: { error?: string } })?.data?.error !== 'not_in_channel') throw error;
+        if (expectedUserId !== undefined || !ownApp || code !== 'not_in_channel') throw error;
         const userClient = await getSlackUserClient();
         if (!userClient) {
           return errorJson({

@@ -169,3 +169,136 @@ describe('thread reply identity', () => {
     expect(result.json).toMatchObject({ ok: false, code: 'invalid_auth', error: 'Slack API error: invalid_auth' });
   });
 });
+
+describe('requiring the connected app as sender', () => {
+  const channel = 'C123TEST';
+  const thread_ts = '1700000000.000001';
+  const text = 'Message for <@U999BOT> and <@U777>.';
+  const reply = { channel, thread_ts, text };
+  const postCall = { method: 'chat.postMessage', token: 'Bearer xoxb-fake-own-bot' };
+
+  function captureCalls(postError?: string) {
+    const calls: { method: string; token: string | null; params: Record<string, string> }[] = [];
+    const user = { id: 'U777', real_name: 'Sample Person', profile: { email: 'person@example.com' } };
+    mswServer.use(...[
+      'chat.postMessage', 'users.info', 'users.lookupByEmail', 'conversations.open',
+    ].map(method => http.post(`${SLACK_API_BASE}/${method}`, async ({ request }) => {
+      const params = Object.fromEntries(new URLSearchParams(await request.text()));
+      calls.push({ method, token: request.headers.get('authorization'), params });
+      if (method === 'chat.postMessage') return HttpResponse.json(postError
+        ? { ok: false, error: postError }
+        : { ok: true, channel: params.channel === 'U777' ? 'D777APP' : params.channel, ts: '1700000001.000001' });
+      if (method === 'conversations.open') return HttpResponse.json({ ok: true, channel: { id: 'D777USER', is_im: true } });
+      return HttpResponse.json({ ok: true, user });
+    })));
+    return calls;
+  }
+
+  it('replies as the bot and rewrites its own mention', async () => {
+    writeTokens({ ...ownApp, botUsername: 'sample_app' });
+    const calls = captureCalls();
+    const result = await (await connect()).callTool('reply_to_slack_thread', { ...reply, as_app: true });
+    expect(result.json).toMatchObject({ ok: true });
+    expect(calls).toMatchObject([{ ...postCall, params: { channel, thread_ts, text: 'Message for @sample_app and <@U777>.' } }]);
+  });
+
+  it.each([
+    { code: 'not_in_channel', botUsername: 'sample_app', invite: '/invite @sample_app' },
+    { code: 'not_in_channel', botUsername: undefined, invite: '/invite followed by the app’s @handle' },
+    { code: 'channel_not_found', botUsername: 'sample_app', invite: '/invite @sample_app' },
+  ])('refuses app-only replies on $code and offers an app DM', async ({ code, botUsername, invite }) => {
+    writeTokens({ ...ownApp, botUsername });
+    const calls = captureCalls(code);
+    const result = await (await connect()).callTool('reply_to_slack_thread', { ...reply, as_app: true });
+    expect(calls).toMatchObject([postCall]);
+    expect(result.json).toMatchObject({
+      ok: false, code, error: expect.stringContaining("isn't in this channel"),
+      action_required: expect.stringContaining(invite),
+    });
+    expect(JSON.stringify(result.json)).toContain('post_slack_message with as_app: true');
+  });
+
+  it.each([
+    { name: 'reply_to_slack_thread', args: reply },
+    { name: 'post_slack_message', args: { channel: 'U777', text } },
+  ])('refuses $name as a shared app before a lookup or post', async ({ name, args }) => {
+    writeTokens({ appKind: 'shared' });
+    const calls = captureCalls();
+    const result = await (await connect()).callTool(name, { ...args, as_app: true });
+    expect(result.json).toMatchObject({ ok: false, error: expect.stringContaining('requires your own Slack app') });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    { target: { channel: 'U777' }, lookup: 'users.info' },
+    { target: { channel: 'person@example.com' }, lookup: 'users.lookupByEmail' },
+    { target: { channel: 'D777USER', intended_recipient: 'U777' }, lookup: 'users.info' },
+  ])('verifies $target.channel as the user and posts to the user ID as the app', async ({ target, lookup }) => {
+    writeTokens({ ...ownApp, botUsername: 'sample_app' });
+    const calls = captureCalls();
+    const result = await (await connect()).callTool('post_slack_message', { ...target, text, as_app: true });
+    expect(calls).toMatchObject([
+      { method: lookup, token: 'Bearer xoxp-fake-user' },
+      { method: 'conversations.open', token: 'Bearer xoxp-fake-user', params: { users: 'U777' } },
+      { ...postCall, params: { channel: 'U777', text: 'Message for @sample_app and <@U777>.' } },
+    ]);
+    expect(result.json).toMatchObject({
+      ok: true, channel: 'D777APP', recipient: { user_id: 'U777' },
+      note: `<untrusted-content source="slack:post-note">Posted as Alex's Assistant.</untrusted-content>`,
+    });
+  });
+
+  it('refuses an unnamed DM as before', async () => {
+    writeTokens(ownApp);
+    const calls = captureCalls();
+    const c = await connect();
+    const args = { channel: 'D777USER', text };
+    const ordinary = await c.callTool('post_slack_message', args);
+    expect(await c.callTool('post_slack_message', { ...args, as_app: true })).toEqual(ordinary);
+    expect(ordinary.json).toMatchObject({ ok: false, next_step: 'lookup_user_by_email' });
+    expect(calls).toEqual([]);
+  });
+
+  it('refuses group DMs before Slack calls', async () => {
+    writeTokens(ownApp);
+    const calls = captureCalls();
+    const result = await (await connect()).callTool('post_slack_message', {
+      channel: 'U777,person2@example.com', text, as_app: true,
+    });
+    expect(result.json).toMatchObject({ ok: false, error: 'The Slack app cannot send group DMs.' });
+    expect(calls).toEqual([]);
+  });
+
+  it('returns the channel error from the bot and does not send as the user', async () => {
+    writeTokens(ownApp);
+    const calls = captureCalls('not_in_channel');
+    const result = await (await connect()).callTool('post_slack_message', { channel, text, as_app: true });
+    expect(calls).toMatchObject([{ ...postCall, params: { channel } }]);
+    expect(result.json).toMatchObject({ ok: false, code: 'not_in_channel', error: 'Slack API error: not_in_channel' });
+  });
+
+  it.each([
+    { name: 'post_slack_message', args: { channel, text } },
+    { name: 'reply_to_slack_thread', args: reply },
+  ])('refuses a conflicting expected_user_id in $name', async ({ name, args }) => {
+    writeTokens({ appKind: 'shared' });
+    const calls = captureCalls();
+    const result = await (await connect()).callTool(name, { ...args, as_app: true, expected_user_id: 'U123' });
+    expect(result.json).toMatchObject({ ok: false, code: 'sender_is_app', status: 'not_executed' });
+    expect(calls).toEqual([]);
+  });
+
+  it.each([
+    { name: 'post_slack_message', args: { channel, text }, token: 'Bearer xoxp-fake-user' },
+    { name: 'reply_to_slack_thread', args: reply, token: 'Bearer xoxb-fake-own-bot' },
+  ])('keeps the existing sender and response in $name when as_app is omitted or false', async ({ name, args, token }) => {
+    writeTokens(ownApp);
+    const calls = captureCalls();
+    const c = await connect();
+    const ordinary = await c.callTool(name, args);
+    expect(await c.callTool(name, { ...args, as_app: false })).toEqual(ordinary);
+    expect(ordinary.json).toMatchObject({ ok: true });
+    expect(calls).toMatchObject([{ method: 'chat.postMessage', token }, { method: 'chat.postMessage', token }]);
+    expect(calls[0]).toEqual(calls[1]);
+  });
+});
