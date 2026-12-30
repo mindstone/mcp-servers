@@ -1,7 +1,6 @@
 import { getHubSpotClientAsync, SearchFilter, SearchRequest, HubSpotApiError, assertHubSpotObjectType, assertHubSpotObjectId } from '../api/hubspot-client.js';
 import { injectHostMetadata } from '../utils/user-context.js';
 import {
-  buildHubSpotCapabilityDeniedError,
   extractInvalidProperties,
   parseHubSpotError as parseSharedHubSpotError,
   summariseHubSpotApiError,
@@ -33,6 +32,7 @@ interface SearchArgs {
 }
 
 interface GetArgs {
+  propertiesWithHistory?: string[];
   properties?: string[];
   associations?: string[];
 }
@@ -137,15 +137,7 @@ function parseHubSpotError(
     
     // Permission error
     if (error.statusCode === 403) {
-      const capabilityDenied = buildHubSpotCapabilityDeniedError(context);
-
-      return {
-        error: capabilityDenied.error,
-        errorCode: 'PERMISSION_DENIED',
-        suggestion: capabilityDenied.suggestion,
-        // Carries any scope(s) HubSpot named (requiredScopes) for log-based diagnosis.
-        details: summariseHubSpotApiError(error, { operation: context.operation })
-      };
+      return { ...sharedParsed, errorCode: 'PERMISSION_DENIED' };
     }
     
     // Not found
@@ -256,8 +248,10 @@ async function getObject(objectType: string, objectId: string, args: GetArgs) {
     // parallel with the get. Unknown names ride along as a structured,
     // model-visible warning without failing the read.
     const [result, validation] = await Promise.all([
-      client.getObject(objectType, objectId, args.properties, args.associations),
-      validateRequestedProperties(objectType, args.properties),
+      client.getObject(objectType, objectId, args.properties, args.associations, args.propertiesWithHistory),
+      validateRequestedProperties(objectType, args.propertiesWithHistory?.length
+        ? [...(args.properties ?? []), ...args.propertiesWithHistory]
+        : args.properties),
     ]);
     return attachPropertyValidation(sanitizeHubSpotResponse(result, `hubspot:crm/${objectType}`), validation);
   } catch (error) {
@@ -306,7 +300,7 @@ async function deleteObject(objectType: string, objectId: string) {
     const client = await getHubSpotClientAsync();
     await client.deleteObject(objectType, objectId);
     logger.info(`Deleted ${objectType} ${objectId}`);
-    return { success: true, message: `${objectType} ${objectId} deleted` };
+    return { success: true, message: `${objectType} ${objectId} archived` };
   } catch (error) {
     const parsed = parseHubSpotError(error, { objectType, operation: 'delete', args: { objectId } });
     logger.error(`Delete ${objectType} ${objectId} failed:`, parsed);
@@ -1086,4 +1080,25 @@ export async function handleGetCustomObject(args: { objectType: string; objectId
 export async function handleCreateCustomObject(args: { objectType: string } & CreateArgs) {
   assertHubSpotObjectType(args.objectType, 'objectType');
   return createObject(args.objectType, args);
+}
+
+export async function handleListCustomSchemas() {
+  try {
+    const client = await getHubSpotClientAsync();
+    return sanitizeHubSpotResponse(await client.listCustomSchemas(), 'hubspot:schemas');
+  } catch (error) {
+    throw new Error(JSON.stringify(parseHubSpotError(error, { objectType: 'custom schemas', operation: 'list' })));
+  }
+}
+
+export async function handleUpdateCustomObject(args: { objectType: string; objectId: string } & UpdateArgs) {
+  assertHubSpotObjectType(args.objectType, 'objectType');
+  assertHubSpotObjectId(args.objectId, 'objectId');
+  return updateObject(args.objectType, args.objectId, args);
+}
+
+export async function handleArchiveCustomObject(args: { objectType: string; objectId: string }) {
+  assertHubSpotObjectType(args.objectType, 'objectType');
+  assertHubSpotObjectId(args.objectId, 'objectId');
+  return deleteObject(args.objectType, args.objectId);
 }

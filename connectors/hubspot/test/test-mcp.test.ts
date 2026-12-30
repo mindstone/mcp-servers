@@ -239,6 +239,10 @@ describe('HubSpot MCP - mock API tests', () => {
   let configDir: string;
   let client: McpTestClient;
   let mockApi: MockApiServer;
+  const threadPath = '/conversations/v3/conversations/threads/42';
+  const messagesPath = `${threadPath}/messages`;
+  const pinnedPath = `${messagesPath}/inbound-9`;
+  const sender = { actorId: 'V-17', deliveryIdentifier: { type: 'HS_EMAIL_ADDRESS', value: 'customer@example.com' } };
 
   beforeAll(async () => {
     configDir = createHubSpotConfigDir();
@@ -249,6 +253,24 @@ describe('HubSpot MCP - mock API tests', () => {
       interceptDomains: ['api.hubapi.com'],
       routes: [
         ...createStandardRoutes(),
+        {
+          path: threadPath,
+          handler: { body: {
+            id: '42', inboxId: '58', status: 'OPEN', archived: false, originalChannelId: '1002',
+            originalChannelAccountId: '63', threadAssociations: { associatedTicketId: '760' },
+          } },
+        },
+        {
+          path: pinnedPath,
+          handler: { body: {
+            id: 'inbound-9', type: 'MESSAGE', direction: 'INCOMING', conversationsThreadId: '42',
+            channelId: '1002', channelAccountId: '63', senders: [sender],
+          } },
+        },
+        {
+          method: 'POST', path: messagesPath,
+          handler: { status: 403, body: { category: 'MISSING_PERMISSIONS' } },
+        },
         createOwnerRoute(),
         createObjectRoute('contacts'),
         {
@@ -318,6 +340,28 @@ describe('HubSpot MCP - mock API tests', () => {
         /* ignore */
       }
     }
+  });
+
+  it('returns an unsent reply and verified ticket link over stdio after one forbidden POST', async () => {
+    mockApi.clearLog();
+    const subject = '  Synthetic subject  ';
+    const text = 'Here is an update.\r\nThe draft is unsent.\n';
+    const result = await client.callToolRaw('reply_to_hubspot_conversation', {
+      threadId: '42', messageId: 'inbound-9', senderActorId: 'A-1001', channelId: '1002', channelAccountId: '63',
+      recipientActorId: sender.actorId, recipientEmail: sender.deliveryIdentifier.value, subject, text,
+    });
+    expect(result.isError).toBe(true);
+    const item = result.content[0];
+    expect(item.type).toBe('text');
+    if (item.type !== 'text') throw new Error('Expected a JSON error payload');
+    expect(JSON.parse(item.text)).toMatchObject({
+      errorCode: 'SCOPE_MISSING', writeOutcome: 'rejected', draft: { subject, text },
+      ticketUrl: 'https://app.hubspot.com/contacts/12345678/record/0-5/760',
+      suggestion: expect.stringMatching(/copy.*ticket link.*Do not retry/),
+    });
+    expect(mockApi.requestLog.map(request => `${request.method} ${request.pathname}`)).toEqual([
+      `GET ${threadPath}`, `GET ${pinnedPath}`, 'GET /oauth/v1/access-tokens/fake-access-token-for-testing', `POST ${messagesPath}`,
+    ]);
   });
 
   it('search_hubspot_contacts returns matching contacts', async () => {

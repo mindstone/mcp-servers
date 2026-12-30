@@ -185,6 +185,7 @@ PREREQUISITE: Get contactId from search_hubspot_contacts first`,
       type: 'object',
       properties: {
         contactId: { type: 'string', description: 'HubSpot contact ID (numeric string)' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['contactId']
@@ -324,6 +325,7 @@ PREREQUISITE: Get companyId from search_hubspot_companies or get_hubspot_associa
       type: 'object',
       properties: {
         companyId: { type: 'string', description: 'HubSpot company ID (numeric string)' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['companyId']
@@ -452,6 +454,7 @@ PREREQUISITE: Get dealId from search_hubspot_deals or get_hubspot_associations`,
       type: 'object',
       properties: {
         dealId: { type: 'string', description: 'HubSpot deal ID (numeric string)' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['dealId']
@@ -572,6 +575,7 @@ export const ticketTools: ToolMetadata[] = [
       type: 'object',
       properties: {
         ticketId: { type: 'string', description: 'HubSpot ticket ID' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['ticketId']
@@ -676,6 +680,7 @@ PREREQUISITE: Get leadId from search_hubspot_leads first`,
       type: 'object',
       properties: {
         leadId: { type: 'string', description: 'HubSpot lead ID (numeric string)' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['leadId']
@@ -800,6 +805,7 @@ export const taskTools: ToolMetadata[] = [
       type: 'object',
       properties: {
         taskId: { type: 'string', description: 'HubSpot task ID' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['taskId']
@@ -888,6 +894,7 @@ record's associations via get_hubspot_associations with toObjectType "notes").`,
       type: 'object',
       properties: {
         noteId: { type: 'string', description: 'HubSpot note ID (numeric string)' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
         associations: { type: 'array', items: { type: 'string' }, description: 'Associated object types to include (e.g. ["contacts", "deals"])' }
       },
@@ -1553,8 +1560,7 @@ PROPERTIES to request:
 SCOPE NOTE: HubSpot silently redacts email BODIES unless the connected app holds
 the sales-email-read scope. Without it you still get subjects, senders, and
 timestamps, and the response carries a notes field warning that bodies are
-redacted. To unlock bodies, enable sales-email-read on the HubSpot app and
-reconnect the account.
+redacted. If this connection predates sales-email-read, reconnect once. If still missing, check account access.
 
 EXAMPLE FILTERS:
 1. Recent: filters=[{propertyName:"hs_timestamp", operator:"GT", value:"1704067200000"}]
@@ -1768,6 +1774,7 @@ RETURNS: Product object with all requested properties`,
       type: 'object',
       properties: {
         productId: { type: 'string', description: 'HubSpot product ID' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' }
       },
       required: ['productId']
@@ -1875,6 +1882,7 @@ RETURNS: Line item object. Includes \`associations\` only when the
       type: 'object',
       properties: {
         lineItemId: { type: 'string', description: 'HubSpot line item ID' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
         associations: {
           type: 'array',
@@ -1952,7 +1960,7 @@ objectType: the CRM object type name — standard plural names ("contacts") or c
 
 The query parameter uses HubSpot's native full-text search across the object's default searchable properties. Use filters for precise property matching.
 
-REQUIRES the crm.objects.custom.read OAuth scope for custom object types. On a 403 the account's plan or the connected app's scopes are the likely cause — reconnecting alone won't help unless the scope is enabled on the app.`,
+REQUIRES the crm.objects.custom.read OAuth scope for custom object types. On a 403 the account's plan or the connected app's scopes are the likely cause — reconnect once for older grants. If still denied, check the account plan and user permissions.`,
     aliases: ['search_hubspot_custom_objects', 'search_custom_objects'],
     _meta: completeSearchAnswer,
     annotations: { readOnlyHint: true },
@@ -1975,6 +1983,7 @@ REQUIRES the crm.objects.custom.read OAuth scope for custom object types.`,
       properties: {
         objectType: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$', description: 'Object type name (e.g. "p_widgets", "2-1234567")' },
         objectId: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,64}$', description: 'HubSpot record ID (numeric string)' },
+        propertiesWithHistory: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Internal property names whose previous values and timestamps to include' },
         properties: { ...PROPERTIES_ARRAY_SCHEMA, description: 'Properties to return' },
         associations: { type: 'array', items: { type: 'string' }, description: 'Associated object types to include (e.g. ["contacts", "deals"])' }
       },
@@ -2000,6 +2009,42 @@ REQUIRES the crm.objects.custom.write OAuth scope for custom object types.`,
         properties: { type: 'object', description: 'Record properties', additionalProperties: { type: 'string', maxLength: MAX_STRING_BODY_LENGTH } }
       },
       required: ['objectType', 'properties']
+    }
+  },
+  {
+    name: 'list_hubspot_custom_schemas',
+    category: 'Custom Objects',
+    description: 'Discover custom CRM object types and their objectTypeId values. Use an ID with list_hubspot_properties for field definitions and get_hubspot_object for records. Requires crm.schemas.custom.read for discovery and crm.objects.custom.read for records.',
+    annotations: { readOnlyHint: true },
+    inputSchema: { type: 'object', properties: {} }
+  },
+  {
+    name: 'update_hubspot_object',
+    category: 'Custom Objects',
+    description: 'Overwrite the specified properties of one CRM record by type and ID. An empty string clears a value. Custom types require crm.objects.custom.write.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        objectType: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$', description: 'Object type name (e.g. "p_widgets", "2-1234567")' },
+        objectId: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,64}$', description: 'HubSpot record ID (numeric string)' },
+        properties: { type: 'object', description: 'Record properties', additionalProperties: { type: 'string', maxLength: MAX_STRING_BODY_LENGTH } }
+      },
+      required: ['objectType', 'objectId', 'properties']
+    }
+  },
+  {
+    name: 'archive_hubspot_object',
+    category: 'Custom Objects',
+    description: 'Archive one CRM record by type and ID, removing it from active records. Custom types require crm.objects.custom.write.',
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        objectType: { type: 'string', pattern: '^[a-zA-Z0-9][a-zA-Z0-9_-]{0,63}$', description: 'Object type name (e.g. "p_widgets", "2-1234567")' },
+        objectId: { type: 'string', pattern: '^[a-zA-Z0-9_-]{1,64}$', description: 'HubSpot record ID (numeric string)' }
+      },
+      required: ['objectType', 'objectId']
     }
   }
 ];
@@ -2142,6 +2187,25 @@ RETURNS: {
 ];
 
 // Marketing Email Tools
+const marketingId = { type: 'string', pattern: '^[1-9][0-9]*$' };
+const marketingAudienceFlags = { suppressGraymail: { type: 'boolean' }, limitSendFrequency: { type: 'boolean' } };
+const marketingLists = {
+  type: 'object', additionalProperties: false, required: ['include', 'exclude'],
+  properties: {
+    include: { type: 'array', uniqueItems: true, items: marketingId, description: 'Exact included ILS list IDs.' },
+    exclude: { type: 'array', uniqueItems: true, items: marketingId, description: 'Exact excluded ILS list IDs, or an empty array.' },
+  },
+};
+const marketingSender = {
+  type: 'object', additionalProperties: false, required: ['fromName', 'replyTo'],
+  properties: {
+    fromName: { type: 'string' },
+    replyTo: { type: 'string', description: 'From address and default reply-to.' },
+    customReplyTo: { type: 'string', description: 'Custom reply-to address if present.' },
+  },
+};
+const marketingWriteAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true };
+
 export const marketingEmailTools: ToolMetadata[] = [
   {
     name: 'list_hubspot_marketing_emails',
@@ -2151,7 +2215,7 @@ export const marketingEmailTools: ToolMetadata[] = [
 RETURNS: Array of emails with:
 - id, name, subject
 - state: DRAFT, SCHEDULED, PUBLISHED, etc.
-- type: REGULAR, AB_EMAIL, BLOG_EMAIL, etc.
+- type: BATCH_EMAIL, AB_EMAIL, BLOG_EMAIL, etc.
 - createdAt, stats (if available)`,
     aliases: ['get_marketing_emails', 'list_emails'],
     annotations: { readOnlyHint: true },
@@ -2175,7 +2239,7 @@ USE THIS WHEN:
 RETURNS: Full email object including:
 - id, name, subject, previewText
 - state, type, templatePath
-- content/body (if available)
+- content/body and contentDigest (if available), updatedAt, from and to
 - stats summary`,
     aliases: ['get_email', 'show_email', 'get_email_details'],
     annotations: { readOnlyHint: true },
@@ -2186,6 +2250,51 @@ RETURNS: Full email object including:
       },
       required: ['emailId']
     }
+  },
+  {
+    name: 'send_hubspot_marketing_email',
+    category: 'Marketing Emails',
+    description: 'Publish an existing regular HubSpot marketing email draft for immediate bulk external delivery to contacts in the included ILS lists, honoring the specified exclusions. Read it with get_hubspot_marketing_email and review the content, sender, subject, lists and recipient flags. Copy the exact values without untrusted-content wrapper tags. Show and copy suppressGraymail and limitSendFrequency from to when present, including false. Requires the marketing-email grant and Marketing Hub Enterprise or the Transactional Email Add-On. HubSpot must explicitly return isTransactional: false for the draft. Acceptance does not verify delivery. Check unknown outcomes in HubSpot before taking further action.',
+    annotations: marketingWriteAnnotations,
+    inputSchema: {
+      type: 'object', additionalProperties: false,
+      properties: {
+        emailId: marketingId,
+        updatedAt: { type: 'string', format: 'date-time', description: 'Exact updatedAt from the reviewed draft.' },
+        contentDigest: { type: 'string', pattern: '^[0-9a-f]{64}$', description: 'Copy the contentDigest returned alongside the reviewed draft content.' },
+        subject: { type: 'string' },
+        from: marketingSender,
+        ...marketingAudienceFlags,
+        lists: { ...marketingLists, properties: { ...marketingLists.properties, include: { ...marketingLists.properties.include, minItems: 1 } } },
+      },
+      required: ['emailId', 'updatedAt', 'contentDigest', 'subject', 'from', 'lists'],
+    },
+  },
+  {
+    name: 'mutate_hubspot_marketing_email_draft',
+    category: 'Marketing Emails',
+    description: 'Create, update or delete an ordinary unsent HubSpot marketing email draft. Requires either the legacy content grant or the granular marketing.email.write grant. Create requires name, subject, from, content and audience. Update requires the email ID and at least one draft field. Supply an audience only to set exact ILS list inclusions and exclusions. For edits to widgets, flexAreas or widgetContainers, supply the complete map with the edit applied. Leave out untrusted-content wrapper tags when copying text and keep the original markup. Delete takes the email ID and removes the draft.',
+    annotations: marketingWriteAnnotations,
+    inputSchema: {
+      type: 'object', additionalProperties: false, required: ['operation'],
+      properties: {
+        operation: { type: 'string', enum: ['create', 'update', 'delete'] },
+        emailId: marketingId,
+        draft: { type: 'object', additionalProperties: false, properties: {
+          name: { type: 'string' }, subject: { type: 'string' }, from: marketingSender,
+          content: { type: 'object', additionalProperties: false, properties: {
+            templatePath: { type: 'string' }, plainTextVersion: { type: 'string' },
+            widgets: { type: 'object' }, flexAreas: { type: 'object' }, widgetContainers: { type: 'object' },
+          } },
+          audience: { type: 'object', additionalProperties: false, required: ['lists'], properties: {
+            lists: marketingLists, ...marketingAudienceFlags,
+          } },
+          subscriptionDetails: { type: 'object', additionalProperties: false, properties: {
+            subscriptionId: marketingId, officeLocationId: marketingId,
+          } },
+        } },
+      },
+    },
   },
   {
     name: 'get_hubspot_email_statistics',
@@ -2903,8 +3012,39 @@ enrollment endpoint.`,
   }
 ];
 
-// Conversations Inbox tools (read-only ticket thread access)
+const conversationWriteAnnotations = { readOnlyHint: false, destructiveHint: true, idempotentHint: false };
+const conversationThreadId = { type: 'string', maxLength: 64, pattern: '^[a-zA-Z0-9_-]+$', description: 'HubSpot conversation thread ID' };
+const conversationPage = {
+  limit: { type: 'integer', minimum: 1, maximum: 100, description: 'Maximum threads per page' },
+  after: { type: 'string', maxLength: 256, description: 'Cursor from paging.next.after of the previous page' },
+  archived: { type: 'boolean', description: 'List threads in the trash when true. Lists active threads by default.' },
+  threadStatus: { type: 'string', enum: ['OPEN', 'CLOSED'], description: 'Optional thread status filter' },
+};
+const conversationFileIds = {
+  type: 'array',
+  maxItems: MAX_FAN_OUT,
+  items: { type: 'string', pattern: '^[0-9]+$', maxLength: 64 },
+  description: 'Optional existing HubSpot file IDs to attach',
+};
+
+// Conversations Inbox and Help Desk tools
 export const conversationTools: ToolMetadata[] = [
+  {
+    name: 'list_hubspot_conversation_threads',
+    category: 'Conversations',
+    description: 'List HubSpot support conversation threads across inboxes, including associated ticket IDs when present. Optionally filter by inbox, ticket, status, archived state or latest message time. Results are ordered by ascending thread ID by default, or oldest to newest latest message timestamp when a time filter is supplied. Use paging.next.after for default ID order. With a time filter and no next cursor, continue from the last latestMessageTimestamp. Tied timestamps can leave gaps. Requires conversations.read.',
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: {
+        ...conversationPage,
+        inboxId: { ...conversationThreadId, description: 'Optional HubSpot inbox ID' },
+        ticketId: { ...conversationThreadId, description: 'Optional associated HubSpot ticket ID' },
+        latestMessageTimestampAfter: { type: 'string', format: 'date-time', description: 'Optional earliest latest-message timestamp (ISO 8601 with timezone)' },
+      },
+      additionalProperties: false,
+    },
+  },
   {
     name: 'list_hubspot_ticket_threads',
     category: 'Conversations',
@@ -2944,8 +3084,9 @@ RETURNS: { results: [{ id, status, latestMessageTimestamp, ... }], paging? }`,
     category: 'Conversations',
     description: `List messages on a conversation thread, in chronological order.
 
-Each message includes \`text\` and/or \`richText\` body, \`sender\`, \`recipients\`,
-\`createdAt\`, \`type\` (MESSAGE | COMMENT | WELCOME_MESSAGE), and \`truncationStatus\`.
+Messages can include \`text\`, \`richText\`, \`senders\`, \`recipients\`,
+\`createdAt\`, \`type\` and \`truncationStatus\`. Incoming email MESSAGE records
+also expose the sender actor, delivery identifier, channel ID and channel account ID.
 If \`truncationStatus\` indicates the body was truncated, call
 get_hubspot_thread_message_original_content with the same threadId/messageId to fetch
 the full body.
@@ -2960,7 +3101,7 @@ RETURNS: { results: [...messages], paging? }`,
     inputSchema: {
       type: 'object',
       properties: {
-        threadId: { type: 'string', maxLength: 64, pattern: '^[a-zA-Z0-9_-]+$', description: 'Conversation thread ID (from list_hubspot_ticket_threads)' },
+        threadId: conversationThreadId,
         limit: { type: 'number', minimum: 1, maximum: 100, description: 'Max messages to return (HubSpot default 20, max 100)' },
         after: { type: 'string', maxLength: 256, description: 'Pagination cursor from a previous response.paging.next.after' }
       },
@@ -2989,6 +3130,74 @@ help — the account's plan or the signed-in user's permissions are the likely c
       },
       required: ['threadId', 'messageId']
     }
+  },
+  {
+    name: 'get_hubspot_conversation_thread',
+    category: 'Conversations',
+    description: 'Read an active conversation thread, its verified inbox type, any associated ticket ID and the sender actor ID of the selected HubSpot connection when available. Requires conversations.read.',
+    annotations: { readOnlyHint: true },
+    inputSchema: {
+      type: 'object',
+      properties: { threadId: conversationThreadId },
+      required: ['threadId'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'reply_to_hubspot_conversation',
+    category: 'Conversations',
+    description: 'Email only. LiveChat and Facebook Messenger replies are unavailable here. HubSpot’s API does not support WhatsApp sending. Send one external email reply in an open HubSpot conversation to the specified recipient. The recipient actor and exact email address must both match the sender of the pinned incoming email. Uses the specified HubSpot email channel account and the verified sender actor of the selected connection. Any attached files are sent with the reply. Returns the accepted message ID; actual delivery may still be pending. Requires conversations.read and conversations.write.',
+    annotations: conversationWriteAnnotations,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        threadId: conversationThreadId,
+        messageId: { ...conversationThreadId, description: 'Pinned incoming MESSAGE ID from this thread' },
+        recipientActorId: { type: 'string', minLength: 1, description: 'Sender actor ID from the pinned incoming email' },
+        recipientEmail: { type: 'string', format: 'email', description: 'Exact email address of the one external recipient' },
+        senderActorId: { type: 'string', pattern: '^A-[0-9]+$', description: 'Sender actor ID from the selected HubSpot connection, as reported by thread details' },
+        channelId: { type: 'string', enum: ['1002'], description: 'Email channel (1002)' },
+        channelAccountId: { ...conversationThreadId, description: 'Email channel account ID from the pinned incoming email' },
+        subject: { type: 'string', minLength: 1, maxLength: MAX_STRING_BODY_LENGTH, description: 'Email subject' },
+        text: { type: 'string', minLength: 1, maxLength: MAX_STRING_BODY_LENGTH, description: 'Plain text sent to the recipient' },
+        fileIds: conversationFileIds,
+      },
+      required: ['threadId', 'messageId', 'recipientActorId', 'recipientEmail', 'senderActorId', 'channelId', 'channelAccountId', 'subject', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'add_hubspot_conversation_note',
+    category: 'Conversations',
+    description: 'Add one private staff note. For a Conversations Inbox thread, post an internal comment. For a Help Desk thread, create a CRM note on the verified associated ticket. Customers receive no message. Inbox comments require conversations.write, and Help Desk notes require CRM ticket write access.',
+    annotations: conversationWriteAnnotations,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        threadId: conversationThreadId,
+        ticketId: { type: 'string', pattern: '^[0-9]+$', maxLength: 64, description: 'Required only for Help Desk. Use the associated ticket ID from thread details.' },
+        text: { type: 'string', minLength: 1, maxLength: MAX_STRING_BODY_LENGTH, description: 'Internal note text' },
+        fileIds: conversationFileIds,
+      },
+      required: ['threadId', 'text'],
+      additionalProperties: false,
+    },
+  },
+  {
+    name: 'change_hubspot_conversation_thread',
+    category: 'Conversations',
+    description: 'Apply one state change to a HubSpot conversation thread. Close or reopen changes its status. Archive moves the thread to the trash, where HubSpot permanently deletes it after 30 days. Restore returns a thread from the trash before deletion. Assign replaces the assignee and unassign clears it. Requires conversations.write.',
+    annotations: conversationWriteAnnotations,
+    inputSchema: {
+      type: 'object',
+      properties: {
+        threadId: conversationThreadId,
+        operation: { type: 'string', enum: ['close', 'reopen', 'archive', 'restore', 'assign', 'unassign'], description: 'The one operation to apply' },
+        assigneeActorId: { type: 'string', pattern: '^[AL]-[0-9]+$', description: 'Required for assign only. Use a HubSpot user actor A-<userId> or customer agent actor L-<id>.' },
+      },
+      required: ['threadId', 'operation'],
+      additionalProperties: false,
+    },
   }
 ];
 

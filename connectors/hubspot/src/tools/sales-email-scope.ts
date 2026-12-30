@@ -30,10 +30,10 @@ import { parseHubSpotError } from '../utils/error-parser.js';
 const SALES_EMAIL_READ_SCOPE = 'sales-email-read';
 
 export const SALES_EMAIL_READ_NOTE =
-  'Email bodies are redacted by HubSpot because the connected app does not have the sales-email-read scope. Subjects, senders, and timestamps are complete. To read bodies, enable sales-email-read on the HubSpot app and reconnect the account.';
+  'Email bodies are redacted by HubSpot because the connected app does not have the sales-email-read scope. Subjects, senders, and timestamps are complete. For an older connection, reconnect once to request this permission. If still missing, check the signed-in user’s access and account eligibility.';
 
 export const SALES_EMAIL_SCOPE_UNKNOWN_NOTE =
-  'Could not verify whether the connected HubSpot app has the sales-email-read scope (token introspection failed or did not report scopes). If email body fields are empty, HubSpot may be redacting them: enable sales-email-read on the HubSpot app and reconnect the account to read bodies.';
+  'Could not verify whether the connected HubSpot app has the sales-email-read scope (token introspection failed or did not report scopes). If email body fields are empty, HubSpot may be redacting them. Retry the scope check before changing the connection.';
 
 interface TokenInfoClient {
   readonly tokenCacheKey: string;

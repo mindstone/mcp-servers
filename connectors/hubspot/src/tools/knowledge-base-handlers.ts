@@ -148,16 +148,17 @@ function parseKnowledgeBaseError(
 
     // Scope keyword, or a generic KB 403: honest multi-cause copy rather than
     // reconnect-first. The plan hint already names the Service Hub tier requirement.
+    const details = summariseHubSpotApiError(error, { operation });
     const kbDenied = buildHubSpotCapabilityDeniedError({
       objectType: 'knowledge_base_articles',
       operation,
       args,
-    });
+    }, details.requiredScopes);
     return {
       error: kbDenied.error,
       errorCode: hasScopeKeyword ? 'SCOPE_MISSING' : 'KB_ACCESS_DENIED',
       suggestion: kbDenied.suggestion,
-      details: summariseHubSpotApiError(error, { operation }),
+      details,
     };
   }
 

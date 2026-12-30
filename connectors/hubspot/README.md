@@ -11,7 +11,7 @@ HubSpot MCP server for CRM operations (contacts, companies, deals, tickets, lead
 
 - **Version:** [0.7.0](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-hubspot)
 - **Auth:** OAuth (host-orchestrated) ([`HUBSPOT_CLIENT_SECRET`](./server.json))
-- **Tools:** [106](./src/tools/) (crm-objects, associations, marketing, files, workflows, conversations)
+- **Tools:** [116](./src/tools/) (crm-objects, associations, marketing, files, workflows, conversations)
 - **Surface:** cloud-api
 - **Machine-readable:** [`STATUS.json`](./STATUS.json)
 
@@ -193,7 +193,7 @@ Until the host has written `${HUBSPOT_CONFIG_DIR}/credentials/you@example.com.to
 }
 ```
 
-## Tools (106)
+## Tools (116)
 
 Every record search takes `filters`, `properties`, `limit` and `after`, and all but the call, meeting and email searches take `query`; `search_hubspot_object` also needs `objectType`. Any other argument is refused, with what to send instead. For example, for `search_hubspot_deals`: `{ "filters": [{ "propertyName": "dealstage", "operator": "EQ", "value": "closedwon" }], "properties": ["dealname"], "limit": 50 }`. If you send fixed arguments, see the table in the [changelog](https://github.com/mindstone/mcp-servers/blob/main/connectors/hubspot/CHANGELOG.md).
 
@@ -252,7 +252,29 @@ Every record search takes `filters`, `properties`, `limit` and `after`, and all 
 - `update_hubspot_note` — Update a note's properties, e.g. edit its body (destructive).
 - `delete_hubspot_note` — Permanently delete a note (destructive).
 
+### Support conversations
+
+- `list_hubspot_conversation_threads` — Browse conversations across inboxes. For example, list open conversations in an inbox and follow `paging.next.after` in default ID order. With a time filter and no next cursor, continue from the final record’s `latestMessageTimestamp`. Equal timestamps can leave gaps.
+- `list_hubspot_ticket_threads` — Find the conversations linked to a ticket.
+- `get_hubspot_conversation_thread` — Check the current status and assignee.
+- `list_hubspot_thread_messages` — Read messages before replying.
+- `get_hubspot_thread_message_original_content` — Retrieve the original content of a truncated message.
+- `reply_to_hubspot_conversation` — Send one external email reply to the verified sender of the selected incoming message. LiveChat and Facebook Messenger replies are unavailable here. HubSpot’s API does not support WhatsApp sending. Check the thread before acting again if delivery is uncertain.
+- `add_hubspot_conversation_note` — Add a private note for teammates.
+- `change_hubspot_conversation_thread` — Close, reopen, archive, restore, assign or unassign a thread.
+
+Conversation reads require `conversations.read`. Replies and thread changes also need `conversations.write`. Help Desk notes require access to add notes on the linked ticket. If an older connection lacks a new optional grant, reconnect once with the intended access. If HubSpot still denies it, check the user’s permissions and plan. Read-only connections can read forms but cannot change them.
+
+If HubSpot rejects a reply with HTTP 403, the tool returns the original subject and text as an unsent draft you can copy, with a HubSpot ticket link when verified. The connector makes one send attempt. Help Desk requires Service Hub Professional or Enterprise and the signed-in person needs Service or Sales Access. Advanced Help Desk features require a Service Seat. Sending from paid Help Desk remains unverified.
+
 ### Custom objects
+
+- `list_hubspot_custom_schemas` — Discover object types with `crm.schemas.custom.read`. For example, take a returned `objectTypeId` to `list_hubspot_properties` to find field names.
+- `update_hubspot_object` — Overwrite selected field values on one record.
+- `archive_hubspot_object` — Remove one record from active records.
+
+Custom records require an eligible Enterprise account with `crm.objects.custom.read` for reads and `crm.objects.custom.write` for changes. For field history, pass `propertiesWithHistory: ["dealstage"]` to `get_hubspot_deal` or use the generic get with your object type and field names.
+
 - `search_hubspot_object` — Search records of any object type, incl. tenant-defined custom objects (native full-text query).
 - `get_hubspot_object` — Get a single record of any object type by ID.
 - `create_hubspot_object` — Create a record of any object type (destructive). Custom objects need the `crm.objects.custom.write` scope.
@@ -313,8 +335,16 @@ Every record search takes `filters`, `properties`, `limit` and `after`, and all 
 
 ### Marketing emails
 - `list_hubspot_marketing_emails` — List marketing emails.
-- `get_hubspot_marketing_email` — Get a marketing email's details.
+- `get_hubspot_marketing_email` — Get the content, sender, subject, recipients, revision and content digest for review.
+- `mutate_hubspot_marketing_email_draft` — Create, update or delete an ordinary unsent batch draft with either the legacy `content` grant or the granular `marketing.email.write` grant. Use the explicit draft fields for sender, subject, template, plaintext, widget content and subscription details. A content update carries forward the existing template, HTML and other content fields. Supply the complete map when editing widgets, flex areas or widget containers. Configure brand (`businessUnitId`), campaign, language and style settings directly in HubSpot.
+  If HubSpot verifies the draft but does not confirm the requested plain text, the tool reports the draft ID and an unknown write outcome. Check the draft in HubSpot before taking further action. Do not repeat the write automatically.
+- `send_hubspot_marketing_email` — Publish a reviewed draft for immediate bulk delivery to explicit ILS list IDs. Requires the `marketing-email` grant and Marketing Hub Enterprise or the Transactional Email Add-On. Review both `suppressGraymail` and `limitSendFrequency` and copy them when present, including `false`.
+  HubSpot must explicitly return `isTransactional: false` for the draft. If HubSpot omits the flag, the tool reports the email was not sent. Use HubSpot directly to send it.
 - `get_hubspot_email_statistics` — Get aggregated email performance statistics.
+
+Draft updates change lists only when given an explicit audience. Audience edits and sends require current ILS IDs (`contactIlsLists`). Use HubSpot directly for individual inclusions or exclusions, legacy or mixed lists, or other targeting. Use HubSpot directly for scheduling, automation, A/B tests and transactional email.
+
+The connector checks the current draft and sends one publish request. HubSpot can still apply an edit between the check and publish. Acceptance does not verify delivery. If the outcome is uncertain, check the email in HubSpot before taking further action.
 
 ### Lists & segments
 - `list_hubspot_lists` — List contact lists/segments.

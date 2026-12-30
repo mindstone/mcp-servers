@@ -112,8 +112,8 @@ export class TokenFileFutureSchemaError extends TokenFileError {
 }
 
 export class TokenFileMismatchError extends TokenFileError {
-  constructor(tokenPath: string) {
-    super('Token file user does not match requested account', 'TOKEN_FILE_MISMATCH', tokenPath);
+  constructor(tokenPath: string, identity: 'user' | 'portal' = 'user') {
+    super(`Token file ${identity} does not match requested account`, 'TOKEN_FILE_MISMATCH', tokenPath);
     this.name = 'TokenFileMismatchError';
   }
 }
@@ -605,6 +605,11 @@ class AccountManager {
       withHubSpotCredentialLock(this.getTokenPath(email), async () => fn()));
   }
   
+  async getAccountHubId(accountKey: string | undefined): Promise<number | undefined> {
+    const { accounts } = await this.readAccountsConfig();
+    return accounts.find(({ email }) => email === accountKey)?.hubId;
+  }
+
   async getAccounts(): Promise<HubSpotAccountInfo[]> {
     const config = await this.readAccountsConfig();
 
@@ -747,14 +752,16 @@ class AccountManager {
     const tokenPath = this.getTokenPath(email);
 
     const persist = async () => {
-      await this.writeTokenFile(tokenPath, normalizedTokenData);
-
       const { accounts } = await this.readAccountsConfig();
       const existing = accounts.find((account) => account.email === email);
       const hubId = normalizedTokenData.hub_id || 0;
+      // Explicit sign-in owns portal changes.
+      if (existing && existing.hubId > 0 && hubId !== 0 && existing.hubId !== hubId) {
+        throw new TokenFileMismatchError(tokenPath, 'portal');
+      }
+      await this.writeTokenFile(tokenPath, normalizedTokenData);
       if (existing) {
-        // Update hubId and grantedScopes, preserve other fields like scopeTier.
-        existing.hubId = hubId;
+        if (existing.hubId === 0 && hubId > 0) existing.hubId = hubId;
         if (normalizedTokenData.grantedScopes) {
           existing.grantedScopes = normalizedTokenData.grantedScopes;
         }

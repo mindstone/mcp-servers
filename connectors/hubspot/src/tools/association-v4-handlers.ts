@@ -40,19 +40,17 @@ function parseHubSpotError(
       };
     }
     if (error.statusCode === 403) {
-      // Honest multi-cause copy: an absent association/CRM scope isn't fixed by
-      // reconnecting alone — the account's plan or the user's permission are the
-      // likelier causes. Use the 'associations' label (feature is 'associations_v4').
+      const details = summariseHubSpotApiError(error, { operation: context.operation });
       const capabilityDenied = buildHubSpotCapabilityDeniedError({
         objectType: 'associations',
         operation: context.operation,
         args: context.args,
-      });
+      }, details.requiredScopes);
       return {
         error: capabilityDenied.error,
         errorCode: 'SCOPE_MISSING',
         suggestion: capabilityDenied.suggestion,
-        details: summariseHubSpotApiError(error, { operation: context.operation }),
+        details,
       };
     }
     if (error.statusCode === 404) {

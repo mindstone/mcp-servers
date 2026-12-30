@@ -53,6 +53,7 @@ type Obj = Record<string, unknown>;
  */
 const STRUCTURAL_EXACT_KEYS = new Set([
   'id',
+  'objectTypeId',
   'type',
   'state',
   'status',
@@ -220,7 +221,7 @@ function sanitizeValue(
   for (const [childKey, childValue] of Object.entries(value)) {
     // A `properties` object on a CRM record holds tenant-defined custom
     // property values: everything below it is untrusted regardless of key name.
-    const childInRecordProperties = inRecordProperties || childKey === 'properties';
+    const childInRecordProperties = inRecordProperties || childKey === 'properties' || childKey === 'propertiesWithHistory';
     // Keys are not enveloped (they must round-trip as identifiers), but a key
     // smuggling an untrusted-content tag would otherwise forge an envelope
     // boundary in model-visible output, so its tags are escaped.

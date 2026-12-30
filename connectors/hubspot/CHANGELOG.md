@@ -11,6 +11,17 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Added
+
+- Browse support conversations, reply by email, leave internal notes and manage thread status and assignment.
+- Discover custom schemas, update and archive CRM records, and request property history with record reads.
+- Create, edit or delete unsent marketing email drafts. A separate publish tool checks the reviewed draft and explicit list destinations before requesting bulk delivery.
+
+### Changed
+
+- Explain when an older grant needs a single reconnect for optional access, including logged email bodies.
+- When HubSpot rejects a conversation reply with HTTP 403, return its original subject and text as an unsent draft and include a ticket link when verified. The connector makes one send attempt. Sending from paid Help Desk remains unverified.
+
 ## [0.7.0] - 2026-12-26
 
 ### Changed

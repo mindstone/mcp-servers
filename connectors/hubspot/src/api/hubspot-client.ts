@@ -63,12 +63,14 @@ export const HUBSPOT_API_PREFIXES = {
   automationFlows: '/automation/v4/flows',
   marketingForms: '/marketing/v3/forms',
   marketingEmails: '/marketing/v3/emails',
+  marketingEmailPublish: '/marketing/emails/2026-09',
   analyticsReports: '/analytics/v2/reports',
   formSubmissions: '/form-integrations/v1/submissions/forms',
   cmsBlogSettings: '/cms/v3/blog-settings/settings',
   cmsBlogPosts: '/cms/v3/blogs/posts',
   cmsSiteSearch: '/cms/v3/site-search/search',
   files: '/files/v3/files',
+  conversations: '/conversations/v3/conversations',
   conversationThreads: '/conversations/v3/conversations/threads',
   oauthV1: '/oauth/v1',
   graphqlCollector: '/collector/graphql',
@@ -329,11 +331,45 @@ export class HubSpotAuthRequiredError extends Error {
   }
 }
 
+export class HubSpotWriteOutcomeUnknownError extends Error {
+  constructor() {
+    super('HubSpot did not confirm the write outcome');
+    this.name = 'HubSpotWriteOutcomeUnknownError';
+  }
+}
+
+interface HubSpotRequestOptions {
+  signal?: AbortSignal;
+  singleWrite?: boolean;
+  expectedStatus?: number;
+}
+
+type ConversationMessageWrite =
+  | { type: 'COMMENT'; text: string; attachments: Array<{ type: 'FILE'; fileId: string }> }
+  | {
+    type: 'MESSAGE';
+    text: string;
+    subject: string;
+    senderActorId: string;
+    channelId: '1002';
+    channelAccountId: string;
+    recipients: [{
+      actorId: string;
+      recipientField: 'TO';
+      deliveryIdentifiers: [{ type: 'HS_EMAIL_ADDRESS'; value: string }];
+    }];
+    attachments: Array<{ type: 'FILE'; fileId: string }>;
+  };
+
+export type ConversationThreadChange =
+  | { operation: 'close' | 'reopen' | 'archive' | 'restore' | 'unassign' }
+  | { operation: 'assign'; assigneeActorId: string };
+
 export class HubSpotClient {
   private accessToken: string;
   private accessTokenRejected = false;
 
-  constructor(accessToken: string) {
+  constructor(accessToken: string, readonly accountKey?: string) {
     this.accessToken = accessToken;
   }
 
@@ -360,15 +396,16 @@ export class HubSpotClient {
     endpoint: string,
     spec: HubSpotResponseSpec<T>,
     payload: { contentType: string; body?: BodyInit },
-    callerSignal?: AbortSignal,
+    options?: HubSpotRequestOptions,
   ): Promise<T> {
     const url = `${HUBSPOT_API_BASE}${endpoint}`;
-    const signal = composeHubSpotRequestSignal(callerSignal);
+    const signal = composeHubSpotRequestSignal(options?.signal);
     const logSafeEndpoint = this.redactAccessToken(endpoint);
 
     logger.debug(`HubSpot API ${method} ${logSafeEndpoint}`);
 
-    const response = await fetch(url, {
+    signal.throwIfAborted();
+    const reply = fetch(url, {
       method,
       headers: {
         'Authorization': `Bearer ${this.accessToken}`,
@@ -376,13 +413,34 @@ export class HubSpotClient {
       },
       body: payload.body,
       signal,
-    });
+      ...(options?.singleWrite ? { redirect: 'error' } : {}),
+    }).then(response => this.readResponse(response, method, logSafeEndpoint, spec, options));
 
+    if (!options?.singleWrite) return reply;
+    return reply.catch((error: unknown) => {
+      // A request timeout may come from an intermediary after a write was forwarded.
+      if (error instanceof HubSpotApiError && error.statusCode >= 400 && error.statusCode < 500 &&
+          error.statusCode !== 408) throw error;
+      throw new HubSpotWriteOutcomeUnknownError();
+    });
+  }
+
+  private async readResponse<T>(
+    response: Response,
+    method: string,
+    logSafeEndpoint: string,
+    spec: HubSpotResponseSpec<T>,
+    options?: HubSpotRequestOptions,
+  ): Promise<T> {
     if (!response.ok) {
       if (response.status === 401) this.accessTokenRejected = true;
       // A failed reply can echo the token (the token-info path carries it), and
       // the error keeps the body, so the token is redacted before parsing.
-      const errorText = this.redactAccessToken(await response.text());
+      const errorText = this.redactAccessToken(await response.text().catch((error: unknown) => {
+        // Keep the HTTP status even if its body is lost; send classifies the outcome.
+        if (options?.singleWrite && response.status >= 400 && response.status < 500) return '';
+        throw error;
+      }));
       let errorDetails: unknown = errorText;
       try {
         errorDetails = JSON.parse(errorText);
@@ -417,6 +475,9 @@ export class HubSpotClient {
       );
     }
 
+    if (options?.expectedStatus !== undefined && response.status !== options.expectedStatus) {
+      throw new HubSpotWriteOutcomeUnknownError();
+    }
     return readHubSpotResponse(response, spec, `${method} ${spec.label}`);
   }
 
@@ -425,14 +486,14 @@ export class HubSpotClient {
     endpoint: string,
     spec: HubSpotResponseSpec<T>,
     body?: unknown,
-    options?: { signal?: AbortSignal }
+    options?: HubSpotRequestOptions
   ): Promise<T> {
     return this.send(
       method,
       endpoint,
       spec,
       { contentType: 'application/json', body: body ? JSON.stringify(body) : undefined },
-      options?.signal,
+      options,
     );
   }
 
@@ -453,8 +514,8 @@ export class HubSpotClient {
   // HubSpot's token-info endpoint is addressed by the token itself, so the
   // secret sits in the request path. The wire format is HubSpot's choice, but
   // redactAccessToken keeps it out of every log line and error summary.
-  async getTokenInfo(): Promise<HubSpotReply<'tokenInfo'>> {
-    return this.request('GET', `${HUBSPOT_API_PREFIXES.oauthV1}/access-tokens/${this.accessToken}`, HubSpotResponses.tokenInfo);
+  async getTokenInfo(signal?: AbortSignal): Promise<HubSpotReply<'tokenInfo'>> {
+    return this.request('GET', `${HUBSPOT_API_PREFIXES.oauthV1}/access-tokens/${this.accessToken}`, HubSpotResponses.tokenInfo, undefined, { signal });
   }
 
   // Generic CRUD operations for any object type. objectType/objectId reach
@@ -465,16 +526,22 @@ export class HubSpotClient {
     return this.request('POST', `${HUBSPOT_API_PREFIXES.crmObjects}/${pathSegment(objectType)}`, HubSpotResponses.crmObject, { properties });
   }
 
+  async listCustomSchemas() {
+    return this.request('GET', '/crm/v3/schemas', HubSpotResponses.customSchemas);
+  }
+
   async getObject(
     objectType: string,
     objectId: string,
     properties?: string[],
-    associations?: string[]
+    associations?: string[],
+    propertiesWithHistory?: string[]
   ): Promise<CrmObject> {
     assertHubSpotObjectType(objectType, 'objectType');
     assertHubSpotObjectId(objectId, 'objectId');
     const search = new URLSearchParams();
     if (properties && properties.length > 0) search.set('properties', properties.join(','));
+    if (propertiesWithHistory?.length) search.set('propertiesWithHistory', propertiesWithHistory.join(','));
     if (associations && associations.length > 0) search.set('associations', associations.join(','));
     const qs = search.toString();
     const suffix = qs ? `?${qs}` : '';
@@ -718,14 +785,15 @@ export class HubSpotClient {
   async createObjectWithAssociations(
     objectType: string,
     properties: Record<string, string>,
-    associations?: Array<{ to: { id: string }; types: Array<{ associationCategory: string; associationTypeId: number }> }>
+    associations?: Array<{ to: { id: string }; types: Array<{ associationCategory: string; associationTypeId: number }> }>,
+    options?: HubSpotRequestOptions,
   ): Promise<CrmObject> {
     assertHubSpotObjectType(objectType, 'objectType');
     const body: { properties: Record<string, string>; associations?: typeof associations } = { properties };
     if (associations && associations.length > 0) {
       body.associations = associations;
     }
-    return this.request('POST', `${HUBSPOT_API_PREFIXES.crmObjects}/${pathSegment(objectType)}`, HubSpotResponses.crmObject, body);
+    return this.request('POST', `${HUBSPOT_API_PREFIXES.crmObjects}/${pathSegment(objectType)}`, HubSpotResponses.crmObject, body, options);
   }
 
   // Forms API - Marketing v3
@@ -771,8 +839,25 @@ export class HubSpotClient {
     return this.request('GET', `${HUBSPOT_API_PREFIXES.marketingEmails}?${params.toString()}`, HubSpotResponses.marketingEmailList);
   }
 
-  async getMarketingEmail(emailId: string): Promise<HubSpotReply<'marketingEmail'>> {
-    return this.request('GET', `${HUBSPOT_API_PREFIXES.marketingEmails}/${pathSegment(emailId)}`, HubSpotResponses.marketingEmail);
+  async getMarketingEmail(emailId: string, signal?: AbortSignal, includeWorkflowNames = false): Promise<HubSpotReply<'marketingEmail'>> {
+    const url = `${HUBSPOT_API_PREFIXES.marketingEmails}/${pathSegment(emailId)}${includeWorkflowNames ? '?workflowNames=true' : ''}`;
+    return this.request('GET', url, HubSpotResponses.marketingEmail, undefined, { signal });
+  }
+
+  async publishMarketingEmail(emailId: string, signal?: AbortSignal): Promise<void> {
+    await this.request('POST', `${HUBSPOT_API_PREFIXES.marketingEmailPublish}/${pathSegment(emailId)}/publish`,
+      NoContentResponse, undefined, { signal, singleWrite: true, expectedStatus: 204 });
+  }
+
+  async saveMarketingDraft(emailId: string | undefined, body: object, signal?: AbortSignal) {
+    const base = HUBSPOT_API_PREFIXES.marketingEmails;
+    return this.request(emailId ? 'PATCH' : 'POST', emailId ? `${base}/${pathSegment(emailId)}` : base,
+      HubSpotResponses.marketingEmail, body, { signal, singleWrite: true, expectedStatus: emailId ? 200 : 201 });
+  }
+
+  async deleteMarketingDraft(emailId: string, signal?: AbortSignal): Promise<void> {
+    await this.request('DELETE', `${HUBSPOT_API_PREFIXES.marketingEmails}/${pathSegment(emailId)}`,
+      NoContentResponse, undefined, { signal, singleWrite: true, expectedStatus: 204 });
   }
 
   async getEmailStatistics(
@@ -927,7 +1012,7 @@ export class HubSpotClient {
       HUBSPOT_API_PREFIXES.files,
       HubSpotResponses.fileUpload,
       { contentType: `multipart/form-data; boundary=${boundary}`, body: Buffer.concat(parts) },
-      options.signal,
+      { signal: options.signal },
     );
   }
 
@@ -975,8 +1060,8 @@ export class HubSpotClient {
     throw new HubSpotApiError(`File import timed out after ${maxWaitMs}ms (task ${task.id})`, 408);
   }
 
-  async getFile(fileId: string): Promise<HubSpotReply<'file'>> {
-    return this.request('GET', `${HUBSPOT_API_PREFIXES.files}/${pathSegment(fileId)}`, HubSpotResponses.file);
+  async getFile(fileId: string, signal?: AbortSignal): Promise<HubSpotReply<'file'>> {
+    return this.request('GET', `${HUBSPOT_API_PREFIXES.files}/${pathSegment(fileId)}`, HubSpotResponses.file, undefined, { signal });
   }
 
   async getFileSignedUrl(fileId: string): Promise<HubSpotReply<'fileSignedUrl'>> {
@@ -998,22 +1083,31 @@ export class HubSpotClient {
     return this.request('POST', `${HUBSPOT_API_PREFIXES.crmObjects}/contacts/batch/read`, HubSpotResponses.crmObjectBatch, body);
   }
 
-  // Conversations Inbox API v3 (read-only — requires `conversations.read` scope)
+  // Conversations Inbox and Help Desk API
   async listConversationThreads(params: {
     associatedTicketId?: string;
     associatedContactId?: string;
+    inboxId?: string;
     threadStatus?: 'OPEN' | 'CLOSED';
     limit?: number;
     after?: string;
     archived?: boolean;
+    latestMessageTimestampAfter?: string;
+    association?: 'TICKET';
   }): Promise<HubSpotReply<'conversationList'>> {
     const search = new URLSearchParams();
     if (params.associatedTicketId) search.set('associatedTicketId', params.associatedTicketId);
     if (params.associatedContactId) search.set('associatedContactId', params.associatedContactId);
+    if (params.inboxId) search.set('inboxId', params.inboxId);
     if (params.threadStatus) search.set('threadStatus', params.threadStatus);
     if (params.limit !== undefined) search.set('limit', String(params.limit));
     if (params.after) search.set('after', params.after);
     if (params.archived !== undefined) search.set('archived', String(params.archived));
+    if (params.latestMessageTimestampAfter) {
+      search.set('latestMessageTimestampAfter', params.latestMessageTimestampAfter);
+      search.set('sort', 'latestMessageTimestamp');
+    }
+    if (params.association) search.set('association', params.association);
     const qs = search.toString();
     return this.request('GET', `${HUBSPOT_API_PREFIXES.conversationThreads}${qs ? `?${qs}` : ''}`, HubSpotResponses.conversationList);
   }
@@ -1041,6 +1135,75 @@ export class HubSpotClient {
       `${HUBSPOT_API_PREFIXES.conversationThreads}/${pathSegment(threadId)}/messages/${pathSegment(messageId)}/original-content`, HubSpotResponses.conversationContent
     );
   }
+
+  async getConversationThread(threadId: string, signal?: AbortSignal) {
+    return this.request('GET', `${HUBSPOT_API_PREFIXES.conversationThreads}/${pathSegment(threadId)}?association=TICKET`,
+      HubSpotResponses.conversationThread, undefined, { signal });
+  }
+
+  async getIncomingConversationMessage(threadId: string, messageId: string, signal?: AbortSignal) {
+    return this.request('GET', `${HUBSPOT_API_PREFIXES.conversationThreads}/${pathSegment(threadId)}/messages/${pathSegment(messageId)}`,
+      HubSpotResponses.incomingConversationMessage, undefined, { signal });
+  }
+
+  async getConversationInbox(inboxId: string, signal?: AbortSignal) {
+    return this.request('GET', `${HUBSPOT_API_PREFIXES.conversations}/inboxes/${pathSegment(inboxId)}`,
+      HubSpotResponses.conversationInbox, undefined, { signal });
+  }
+
+  async createConversationMessage(threadId: string, body: ConversationMessageWrite, signal?: AbortSignal) {
+    const receipt = await this.request('POST', `${HUBSPOT_API_PREFIXES.conversationThreads}/${pathSegment(threadId)}/messages`,
+      HubSpotResponses.conversationMessageReceipt, body, { signal, singleWrite: true });
+    if (receipt.conversationsThreadId !== threadId || receipt.type !== body.type ||
+        receipt.status?.statusType === 'FAILED' || receipt.status?.failureDetails !== undefined) {
+      throw new HubSpotWriteOutcomeUnknownError();
+    }
+    if (receipt.type === 'MESSAGE' && body.type === 'MESSAGE') {
+      const [recipient] = receipt.recipients;
+      const [confirmed] = body.recipients;
+      const [sender] = receipt.senders;
+      if (receipt.channelId !== body.channelId || receipt.channelAccountId !== body.channelAccountId ||
+          (sender.actorId !== undefined && sender.actorId !== body.senderActorId) ||
+          (recipient.actorId !== undefined && recipient.actorId !== confirmed.actorId) ||
+          recipient.deliveryIdentifier.value !== confirmed.deliveryIdentifiers[0].value) {
+        throw new HubSpotWriteOutcomeUnknownError();
+      }
+    }
+    return receipt;
+  }
+
+  async changeConversationThread(threadId: string, change: ConversationThreadChange, signal?: AbortSignal) {
+    const thread = `${HUBSPOT_API_PREFIXES.conversationThreads}/${pathSegment(threadId)}`;
+    // The assignment endpoint's published reference uses the September API version.
+    const assignee = `/conversations/conversations/2026-09/threads/${pathSegment(threadId)}/assignee`;
+    const options = { signal, singleWrite: true };
+    switch (change.operation) {
+      case 'archive':
+        return this.request('DELETE', thread, HubSpotResponses.conversationWriteNoContent, undefined, options);
+      case 'unassign':
+        return this.request('DELETE', assignee, HubSpotResponses.conversationWriteNoContent, undefined, options);
+      case 'assign': {
+        const result = await this.request('PUT', assignee, HubSpotResponses.conversationThread,
+          { actorId: change.assigneeActorId }, options);
+        if (result.id !== threadId || result.assignedTo !== change.assigneeActorId) {
+          throw new HubSpotWriteOutcomeUnknownError();
+        }
+        return;
+      }
+      case 'restore': {
+        const result = await this.request('PATCH', `${thread}?archived=true`, HubSpotResponses.conversationThread,
+          { archived: false }, options);
+        if (result.id !== threadId || result.archived) throw new HubSpotWriteOutcomeUnknownError();
+        return;
+      }
+      case 'close':
+      case 'reopen': {
+        const status = change.operation === 'close' ? 'CLOSED' : 'OPEN';
+        const result = await this.request('PATCH', thread, HubSpotResponses.conversationThread, { status }, options);
+        if (result.id !== threadId || result.status !== status) throw new HubSpotWriteOutcomeUnknownError();
+      }
+    }
+  }
 }
 
 import {
@@ -1049,7 +1212,6 @@ import {
 } from '../modules/accounts/manager.js';
 
 let clientInstance: HubSpotClient | null = null;
-let currentEmail: string | null = null;
 
 /**
  * Check if token is expired or expiring soon
@@ -1095,7 +1257,7 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
     throw new HubSpotAuthRequiredError('token_missing');
   }
   
-  const getCurrentClient = () => currentEmail === targetEmail ? clientInstance : undefined;
+  const getCurrentClient = () => clientInstance?.accountKey === targetEmail ? clientInstance : undefined;
   const getRejectedAccessToken = () => getCurrentClient()?.rejectedAccessToken;
   if (token.access_token === getRejectedAccessToken() || isTokenExpired(token.expires_at) || hasPendingRenewalSave(targetEmail)) {
     const refreshResult = await refreshTokenForAccount(targetEmail, token, { getRejectedAccessToken });
@@ -1126,8 +1288,7 @@ export async function getHubSpotClientAsync(email?: string): Promise<HubSpotClie
     return currentClient;
   }
   
-  clientInstance = new HubSpotClient(token.access_token);
-  currentEmail = targetEmail;
+  clientInstance = new HubSpotClient(token.access_token, targetEmail);
   return clientInstance;
 }
 

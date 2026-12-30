@@ -76,7 +76,25 @@ describe('HubSpot MCP - custom object tools', () => {
         {
           method: 'GET' as const,
           path: '/crm/v3/objects/p_widgets/widget-1',
+          handler: () => ({ body: {
+            ...WIDGET,
+            propertiesWithHistory: { sku: [{ value: 'previous', timestamp: WIDGET.createdAt }] },
+          } }),
+        },
+        {
+          method: 'GET' as const,
+          path: '/crm/v3/schemas',
+          handler: () => ({ body: { results: [{ objectTypeId: '2-123', name: 'widgets' }] } }),
+        },
+        {
+          method: 'PATCH' as const,
+          path: '/crm/v3/objects/p_widgets/widget-1',
           handler: () => ({ body: WIDGET }),
+        },
+        {
+          method: 'DELETE' as const,
+          path: '/crm/v3/objects/p_widgets/widget-1',
+          handler: () => ({ status: 204, body: null }),
         },
         {
           method: 'POST' as const,
@@ -121,10 +139,10 @@ describe('HubSpot MCP - custom object tools', () => {
     if (configDir) rmSync(configDir, { recursive: true, force: true });
   });
 
-  it('registers the three generic object tools', async () => {
+  it('registers the generic object tools', async () => {
     const tools = await client.listTools();
     const names = tools.map((t) => t.name);
-    for (const name of ['search_hubspot_object', 'get_hubspot_object', 'create_hubspot_object']) {
+    for (const name of ['search_hubspot_object', 'get_hubspot_object', 'create_hubspot_object', 'list_hubspot_custom_schemas', 'update_hubspot_object', 'archive_hubspot_object']) {
       expect(names).toContain(name);
     }
 
@@ -168,6 +186,25 @@ describe('HubSpot MCP - custom object tools', () => {
 
     expect(result.id).toBe('widget-1');
     expect(result.properties.sku).toContain('W-100');
+  });
+
+  it('discovers schema IDs and fetches property history with external values enveloped', async () => {
+    const schemas = await client.callToolJson<{ results: { objectTypeId: string }[] }>('list_hubspot_custom_schemas', {});
+    expect(schemas.results[0].objectTypeId).toBe('2-123');
+    const result = await client.callToolJson<{ propertiesWithHistory: { sku: { value: string }[] } }>(
+      'get_hubspot_object', { objectType: 'p_widgets', objectId: 'widget-1', propertiesWithHistory: ['sku', 'widget_name'] });
+    expect(result.propertiesWithHistory.sku[0].value).toContain('<untrusted-content');
+    expect(mockApi.requestLog.some(req => req.searchParams.get('propertiesWithHistory') === 'sku,widget_name')).toBe(true);
+  });
+
+  it('patches the requested properties and archives that record', async () => {
+    const target = { objectType: 'p_widgets', objectId: 'widget-1' };
+    const properties = { sku: 'W-100' };
+    const updated = await client.callToolJson<{ id: string }>('update_hubspot_object', { ...target, properties });
+    expect(updated.id).toBe(target.objectId);
+    expect(mockApi.requestLog.find(req => req.method === 'PATCH')?.body).toEqual({ properties });
+    expect(await client.callToolJson('archive_hubspot_object', target)).toMatchObject({ success: true });
+    expect(mockApi.requestLog.some(req => req.method === 'DELETE' && req.pathname === '/crm/v3/objects/p_widgets/widget-1')).toBe(true);
   });
 
   it('create_hubspot_object posts the properties to the custom object type', async () => {

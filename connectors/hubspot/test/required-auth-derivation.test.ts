@@ -35,7 +35,7 @@ function parseHandlerImports(serverSource: string): Map<string, string> {
 
 function parseToolHandlers(serverSource: string): Map<string, string> {
   const map = new Map<string, string>();
-  const caseRegex = /case\s+'([^']+)':\s*[\s\S]*?result\s*=\s*await\s+([A-Za-z0-9_]+)\(/g;
+  const caseRegex = /case\s+'([^']+)':\s*(?:result\s*=\s*|return\s+\{\s*\.\.\.)await\s+([A-Za-z0-9_]+)\(/g;
 
   for (const match of serverSource.matchAll(caseRegex)) {
     map.set(match[1], match[2]);

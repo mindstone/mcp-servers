@@ -227,6 +227,7 @@ const HUBSPOT_CAPABILITY_LABELS: Record<string, string> = {
   associations: 'record associations',
   marketing_emails: 'marketing emails (Marketing Hub)',
   marketing_email: 'marketing emails (Marketing Hub)',
+  marketing_publish: 'marketing email publishing',
   analytics: 'marketing analytics (Marketing Hub)',
   workflows: 'workflows and automation',
   automation: 'workflows and automation',
@@ -238,8 +239,7 @@ const HUBSPOT_CAPABILITY_LABELS: Record<string, string> = {
 // scope. Used to give the plan-specific hint in the capability-denied copy.
 const HUBSPOT_PLAN_HINTS: Record<string, string> = {
   tickets: 'support tickets require Service Hub, for example',
-  marketing_emails: 'marketing emails require a paid Marketing Hub plan, for example',
-  marketing_email: 'marketing emails require a paid Marketing Hub plan, for example',
+  marketing_publish: 'publishing requires Marketing Hub Enterprise or the Transactional Email Add-On',
   analytics: 'marketing analytics requires a paid Marketing Hub plan, for example',
   workflows: 'workflows require Operations Hub or Marketing/Sales Hub Professional, for example',
   automation: 'workflows require Operations Hub or Marketing/Sales Hub Professional, for example',
@@ -305,24 +305,43 @@ export function describeHubSpotCapability(context: HubSpotErrorContext): string 
 }
 
 // Honest, multi-cause 403 copy shared by every capability-denied site (CRM,
-// files, marketing, workflow). A HubSpot optional scope can be absent for three
-// reasons, and none is fixed by reconnecting *alone* — so we name all three and
-// present reconnect only as the final step once the real cause is resolved.
+// files, marketing, workflow). An optional scope may be absent for several
+// reasons. Only a provider-reported missing scope warrants a specific grant hint.
 export function buildHubSpotCapabilityDeniedError(
   context: HubSpotErrorContext,
+  requiredScopes: readonly string[] = [],
 ): { error: string; suggestion: string } {
   const key = context.objectType?.trim().toLowerCase() ?? '';
-  const label = describeHubSpotCapability(context);
+  const listMutation = key === 'lists' && (context.operation === 'add_members' || context.operation === 'remove_members');
+  const label = listMutation ? 'list membership changes' : describeHubSpotCapability(context);
   const planHint = HUBSPOT_PLAN_HINTS[key];
   const planExample = planHint ? ` (${planHint})` : '';
-
+  const scopeAddedMonth = listMutation ? 'the December 2026 list membership scope update' : HUBSPOT_RECENTLY_ADDED_SCOPE_HINTS[key];
+  if (requiredScopes.length) {
+    const when = scopeAddedMonth ? `a connection made before ${scopeAddedMonth}` : 'an older connection';
+    const accessHint = listMutation || key === 'conversations_write' ? 'the selected access level is full' : `the selected access level allows ${label}`;
+    const conversationHint = key !== 'conversations_write' ? '' : context.operation === 'add_internal_note'
+      ? ' Inbox comments require conversations.write. For Help Desk notes, the signed-in HubSpot user needs access to add a CRM note to the associated ticket.'
+      : ' Conversation writes require conversations.write.';
+    return {
+      error: key === 'conversations_write' ? 'HubSpot denied this support conversation write.' : `Can't access ${label} on this HubSpot connection.`,
+      suggestion: `HubSpot reported missing permissions: ${requiredScopes.join(', ')}.${conversationHint} For ${when}, reconnect once to request available permissions. If you have already reconnected, check that ${accessHint}, that the account's plan includes the capability${planExample}, and that the signed-in HubSpot user has permission for it. A HubSpot administrator may need to authorise the capability for the app. Other HubSpot features are unaffected.`,
+    };
+  }
+  if (key === 'conversations_write') {
+    return {
+      error: 'HubSpot denied this support conversation write.',
+      suggestion: context.operation === 'add_internal_note'
+        ? 'Inbox comments require conversations.write. For Help Desk notes, the signed-in HubSpot user needs access to add a CRM note to the associated ticket. Check the grant and the signed-in user’s access. If the required grant is missing and available to the app, reconnect with full access to grant it.'
+        : 'Conversation writes require conversations.write. If that optional permission is missing and available to the app, reconnect with full access to grant it. If it is already granted, check the signed-in user’s access and the HubSpot plan.',
+    };
+  }
   // Recently-added scope: reconnect legitimately leads for the pre-add cohort,
   // then the honest plan/permission fallback so a reconnected account doesn't loop.
-  const scopeAddedMonth = HUBSPOT_RECENTLY_ADDED_SCOPE_HINTS[key];
   if (scopeAddedMonth) {
     return {
       error: `Can't access ${label} on this HubSpot connection.`,
-      suggestion: `If you connected HubSpot before ${scopeAddedMonth}, reconnect to grant this — the scope for ${label} was added to the app then, so older connections don't have it yet. If you have reconnected since, reconnecting again won't add ${label} on its own: the account's plan may not include it${planExample}, the signed-in HubSpot user may not have permission for it, or (less commonly) a HubSpot administrator may need to authorise ${label} for the app. Other HubSpot features are unaffected.`,
+      suggestion: `If you connected HubSpot before ${scopeAddedMonth}, reconnect to grant this${listMutation ? ' with full access (crm.lists.write)' : ''} — the scope for ${label} was added to the request then, so older connections may not have it yet. If you have reconnected since, reconnecting again won't add ${label} on its own: ${listMutation ? 'check that the selected access level is full, ' : ''}the account's plan may not include it${planExample}, the signed-in HubSpot user may not have permission for it, or (less commonly) a HubSpot administrator may need to authorise ${label} for the app. Other HubSpot features are unaffected.`,
     };
   }
 
@@ -335,6 +354,8 @@ export function buildHubSpotCapabilityDeniedError(
 /**
  * Parse HubSpot API error into AI-friendly structured error payload.
  */
+export function parseHubSpotError(error: HubSpotApiError, context: HubSpotErrorContext): ParsedStructuredHubSpotError;
+export function parseHubSpotError(error: unknown, context: HubSpotErrorContext): ParsedHubSpotError;
 export function parseHubSpotError(error: unknown, context: HubSpotErrorContext): ParsedHubSpotError {
   if (error instanceof HubSpotAuthRequiredError) {
     return buildAuthRequiredResponse();
@@ -396,7 +417,7 @@ export function parseHubSpotError(error: unknown, context: HubSpotErrorContext):
 
   if (error instanceof HubSpotApiError) {
     const details = error.details as Record<string, unknown> | undefined;
-    const message = (details?.message as string) || error.message;
+    const message = typeof details?.message === 'string' ? details.message : error.message;
     const category = details?.category as string | undefined;
     const objectType = context.objectType || 'resource';
     const apiErrorSummary = summariseHubSpotApiError(error, { operation: context.operation });
@@ -410,7 +431,7 @@ export function parseHubSpotError(error: unknown, context: HubSpotErrorContext):
     }
 
     if (error.statusCode === 403) {
-      const capabilityDenied = buildHubSpotCapabilityDeniedError(context);
+      const capabilityDenied = buildHubSpotCapabilityDeniedError(context, apiErrorSummary.requiredScopes);
 
       return {
         error: capabilityDenied.error,

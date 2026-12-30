@@ -1,6 +1,12 @@
-import { getHubSpotClientAsync, HubSpotApiError } from '../api/hubspot-client.js';
+import { createHash } from 'node:crypto';
+import { isDeepStrictEqual } from 'node:util';
+import { z } from 'zod';
+import { getHubSpotClientAsync, HubSpotApiError, HubSpotWriteOutcomeUnknownError } from '../api/hubspot-client.js';
 import {
-  buildHubSpotCapabilityDeniedError,
+  MarketingEmailContent, MarketingEmailId, MarketingEmailRecipients, MarketingEmailRevision,
+  MarketingEmailSender, MarketingListFields, UnsentMarketingDraft,
+} from '../api/response-schemas.js';
+import {
   parseHubSpotError as parseSharedHubSpotError,
   summariseHubSpotApiError,
   type ParsedHubSpotError,
@@ -20,7 +26,7 @@ function parseHubSpotError(
   context: { feature: string; operation: string; args?: unknown },
 ): ParsedHubSpotError {
   const sharedParsed = parseSharedHubSpotError(error, {
-    objectType: context.feature,
+    objectType: context.operation === 'publish' ? 'marketing_publish' : context.feature,
     operation: context.operation,
     args: context.args,
   });
@@ -36,60 +42,8 @@ function parseHubSpotError(
   }
 
   if (error instanceof HubSpotApiError) {
-    // Permission error - likely tier restriction or missing scope
-    if (error.statusCode === 403) {
-      // Note: the Lists feature (crm.lists.read, a recently-added scope) is handled
-      // by the generic branch below via the shared builder's recently-added-scope
-      // hybrid — no bespoke branch needed.
-      if (context.feature === 'contacts' && context.operation === 'batch_read') {
-        const capabilityDenied = buildHubSpotCapabilityDeniedError({
-          objectType: 'contacts',
-          operation: context.operation,
-          args: context.args,
-        });
-        return {
-          error: capabilityDenied.error,
-          errorCode: 'SCOPE_MISSING',
-          suggestion: capabilityDenied.suggestion,
-          details: summariseHubSpotApiError(error, { operation: context.operation }),
-        };
-      }
-      if (
-        context.feature === 'analytics' ||
-        context.feature === 'marketing_emails' ||
-        context.feature === 'marketing_email'
-      ) {
-        // Honest multi-cause copy (scope registration / plan / user permission),
-        // not the old single-cause "requires Marketing Hub" that sent users in
-        // circles reconnecting (FOX-3631). See error-parser helper.
-        const capabilityDenied = buildHubSpotCapabilityDeniedError({
-          objectType: context.feature,
-          operation: context.operation,
-          args: context.args,
-        });
-        return {
-          error: capabilityDenied.error,
-          errorCode: 'SCOPE_MISSING',
-          suggestion: capabilityDenied.suggestion,
-          details: summariseHubSpotApiError(error, { operation: context.operation }),
-        };
-      }
-      // Generic 403 capability gap: honest multi-cause copy rather than
-      // reconnect-first. Falls back to a neutral capability label for features
-      // without a specific one.
-      const capabilityDenied = buildHubSpotCapabilityDeniedError({
-        objectType: context.feature,
-        operation: context.operation,
-        args: context.args,
-      });
-      return {
-        error: capabilityDenied.error,
-        errorCode: 'SCOPE_MISSING',
-        suggestion: capabilityDenied.suggestion,
-        details: summariseHubSpotApiError(error, { operation: context.operation }),
-      };
-    }
-    
+    if (error.statusCode === 403) return sharedParsed;
+
     // Authentication error
     if (error.statusCode === 401) {
       return {
@@ -237,12 +191,218 @@ export async function handleGetMarketingEmail(args: { emailId: string }) {
     const result = await client.getMarketingEmail(args.emailId);
 
     logger.info(`Retrieved marketing email ${args.emailId}: ${result.name}`);
-    return sanitizeHubSpotResponse(result, 'hubspot:marketing/emails');
+    const sanitized = sanitizeHubSpotResponse(result, 'hubspot:marketing/emails');
+    const content = MarketingEmailContent.safeParse(result.content);
+    return content.success ? { ...sanitized, contentDigest: marketingContentDigest(result) } : sanitized;
   } catch (error) {
     const parsed = parseHubSpotError(error, { feature: 'marketing_email', operation: 'get', args });
     logger.error(`Get marketing email failed:`, parsed);
     throw new Error(JSON.stringify(parsed));
   }
+}
+
+function marketingContentDigest(email: Record<string, unknown>) {
+  const { content, previewText, templatePath, subscriptionDetails } = email;
+  const canonical = JSON.stringify({ content, previewText, templatePath, subscriptionDetails }, (_, value: unknown) =>
+    value && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0))
+      : value);
+  return createHash('sha256').update(canonical).digest('hex');
+}
+
+const audienceFlags = MarketingEmailRecipients.pick({ suppressGraymail: true, limitSendFrequency: true }).strip();
+const reviewedHeader = z.object({
+  updatedAt: MarketingEmailRevision,
+  subject: z.string().regex(/\S/u),
+  from: MarketingEmailSender,
+});
+const sendMarketingEmailArgs = reviewedHeader.merge(audienceFlags).extend({
+  emailId: MarketingEmailId,
+  contentDigest: z.string().regex(/^[0-9a-f]{64}$/u),
+  lists: MarketingListFields.refine(lists => lists.include.length > 0),
+}).strict();
+const providerSendFields = reviewedHeader.extend({
+  sendOnPublish: z.literal(true),
+  content: MarketingEmailContent.refine(content => Object.keys(content).length > 0),
+});
+
+function matchesMarketingLists(
+  selected: z.infer<typeof MarketingEmailRecipients>['contactIlsLists'],
+  lists: z.infer<typeof MarketingListFields>,
+) {
+  return isDeepStrictEqual([...(selected?.include ?? [])].sort(), [...lists.include].sort())
+    && isDeepStrictEqual([...(selected?.exclude ?? [])].sort(), [...lists.exclude].sort());
+}
+
+const draftFields = z.object({
+  name: z.string().regex(/\S/u),
+  subject: z.string().regex(/\S/u),
+  from: MarketingEmailSender,
+  content: z.object({
+    templatePath: z.string().min(1).optional(),
+    plainTextVersion: z.string().optional(),
+    widgets: z.record(MarketingEmailContent).optional(),
+    flexAreas: z.record(MarketingEmailContent).optional(),
+    widgetContainers: z.record(MarketingEmailContent).optional(),
+  }).strict().refine(content => Object.keys(content).length > 0),
+  audience: audienceFlags.extend({ lists: MarketingListFields }).strict(),
+  subscriptionDetails: z.object({ subscriptionId: MarketingEmailId.optional(), officeLocationId: MarketingEmailId.optional() }).strict().optional(),
+}).strict();
+const draftArgs = z.discriminatedUnion('operation', [
+  z.object({ operation: z.literal('create'), draft: draftFields }).strict(),
+  z.object({ operation: z.literal('update'), emailId: MarketingEmailId, draft: draftFields.partial() }).strict(),
+  z.object({ operation: z.literal('delete'), emailId: MarketingEmailId }).strict(),
+]);
+
+class MarketingPreflightError extends Error {}
+
+function readMarketingRecipients(to: unknown) {
+  const parsed = MarketingEmailRecipients.safeParse(to);
+  if (!parsed.success) {
+    throw new MarketingPreflightError('Use HubSpot for individual recipients or exclusions, legacy or mixed lists, and other targeting this tool cannot verify.');
+  }
+  return parsed.data;
+}
+
+function isUnsentDraft(email: unknown, emailId?: string) {
+  const draft = UnsentMarketingDraft.safeParse(email);
+  return draft.success && (emailId === undefined || draft.data.id === emailId);
+}
+
+function assertUnsentDraft(email: Record<string, unknown>, emailId: string) {
+  if (isUnsentDraft(email, emailId)) return;
+  throw new MarketingPreflightError('Use HubSpot for scheduled or other emails outside ordinary unsent batch drafts.');
+}
+
+async function marketingPreflight<T>(prepare: () => Promise<T>) {
+  try {
+    return await prepare();
+  } catch (error) {
+    const parsed = error instanceof MarketingPreflightError || error instanceof z.ZodError
+      ? {
+          errorCode: 'INVALID_ARGUMENTS',
+          error: error instanceof z.ZodError ? 'Invalid marketing email inputs.' : error.message,
+          suggestion: 'Use the tool schema for supported draft fields and exact ILS IDs as strings.',
+        }
+      : parseHubSpotError(error, { feature: 'marketing_email', operation: 'get' });
+    throw new Error(JSON.stringify({ ...parsed, writeOutcome: 'not_sent' }));
+  }
+}
+
+async function marketingWrite<T>(
+  operation: string, dispatch: () => Promise<T>, inspect?: () => Promise<string | undefined>,
+) {
+  try {
+    return await dispatch();
+  } catch (error) {
+    if (error instanceof HubSpotWriteOutcomeUnknownError) {
+      const currentStatus = await inspect?.().catch(() => 'Could not verify the current email status.');
+      throw new Error(JSON.stringify({
+        errorCode: 'SEND_OUTCOME_UNKNOWN',
+        error: `HubSpot may have applied the ${operation}. Its outcome is unknown.`,
+        currentStatus,
+        suggestion: operation === 'create'
+          ? 'Look in HubSpot for a draft with the requested name. Do not create another draft automatically.'
+          : 'Check the email in HubSpot before taking any further action. Do not repeat this action automatically.',
+        writeOutcome: 'unknown',
+      }));
+    }
+    const parsed = parseHubSpotError(error, { feature: 'marketing_email', operation });
+    const rejected = error instanceof HubSpotApiError;
+    throw new Error(JSON.stringify({ ...parsed, writeOutcome: rejected ? 'rejected' : 'not_sent' }));
+  }
+}
+
+export async function handleSendMarketingEmail(input: unknown, signal?: AbortSignal) {
+  const { client, emailId } = await marketingPreflight(async () => {
+    const reviewed = sendMarketingEmailArgs.parse(input);
+    const client = await getHubSpotClientAsync();
+    const email = await client.getMarketingEmail(reviewed.emailId, signal, true);
+    assertUnsentDraft(email, reviewed.emailId);
+    if (email.isTransactional !== false) {
+      throw new MarketingPreflightError('HubSpot did not confirm this is a non-transactional draft. Use HubSpot to send it.');
+    }
+    const current = providerSendFields.safeParse(email);
+    if (!current.success) {
+      throw new MarketingPreflightError('Read the draft again and check that it is configured for immediate sending with a complete sender and content.');
+    }
+    const to = readMarketingRecipients(email.to);
+    const { updatedAt, subject, from } = current.data;
+    if (updatedAt !== reviewed.updatedAt || subject !== reviewed.subject ||
+        !isDeepStrictEqual(from, reviewed.from) || marketingContentDigest(email) !== reviewed.contentDigest) {
+      throw new MarketingPreflightError('The current draft revision, subject, sender or content differs from what was reviewed. Read the draft again.');
+    }
+    if (!matchesMarketingLists(to.contactIlsLists, reviewed.lists) ||
+        to.suppressGraymail !== reviewed.suppressGraymail ||
+        to.limitSendFrequency !== reviewed.limitSendFrequency) {
+      throw new MarketingPreflightError('Read the draft again and review its current ILS list IDs and recipient flags.');
+    }
+    return { client, emailId: reviewed.emailId };
+  });
+  await marketingWrite('publish', () => client.publishMarketingEmail(emailId, signal), async () => {
+    const email = await client.getMarketingEmail(emailId);
+    if (email.id !== emailId) throw new Error('Different email returned');
+    if (email.isPublished === true) return 'HubSpot now reports the email as published. Delivery is unverified.';
+    if (email.state === 'DRAFT' && email.isPublished === false) return 'HubSpot still reports a draft. The write outcome remains unknown.';
+    return 'HubSpot no longer reports an ordinary draft. Inspect its status in HubSpot.';
+  });
+  return { emailId, publishAccepted: true, message: 'HubSpot accepted the publish request. Delivery is unverified.' };
+}
+
+export async function handleMutateMarketingDraft(input: unknown, signal?: AbortSignal) {
+  const { client, args, currentFlags, plainText } = await marketingPreflight(async () => {
+    const args = draftArgs.parse(input);
+    const plainText = args.operation === 'delete' ? undefined : args.draft.content?.plainTextVersion;
+    if (args.operation === 'update' && !Object.keys(args.draft).length) {
+      throw new MarketingPreflightError('Provide at least one draft field to update.');
+    }
+    const client = await getHubSpotClientAsync();
+    let currentFlags: z.infer<typeof audienceFlags> = {};
+    if (args.operation !== 'create') {
+      const current = await client.getMarketingEmail(args.emailId, signal, true);
+      assertUnsentDraft(current, args.emailId);
+      if (args.operation === 'update') {
+        if (args.draft.audience) {
+          currentFlags = audienceFlags.parse(readMarketingRecipients(current.to === undefined ? {} : current.to));
+        }
+        for (const field of ['content', 'subscriptionDetails'] as const) {
+          if (!args.draft[field]) continue;
+          const existing = MarketingEmailContent.safeParse(field === 'subscriptionDetails' && current[field] === undefined ? {} : current[field]);
+          if (!existing.success) throw new MarketingPreflightError(`Check the draft’s ${field} in HubSpot before editing it here.`);
+          args.draft[field] = { ...existing.data, ...args.draft[field] };
+        }
+      }
+    }
+    return { client, args, currentFlags, plainText };
+  });
+  let currentStatus: string | undefined;
+  return marketingWrite(args.operation, async () => {
+    if (args.operation === 'delete') {
+      await client.deleteMarketingDraft(args.emailId, signal);
+      return { emailId: args.emailId, deleted: true };
+    }
+    const { audience, ...fields } = args.draft;
+    const emailId = args.operation === 'update' ? args.emailId : undefined;
+    const to = audience && {
+      ...currentFlags, ...audienceFlags.parse(audience), contactIlsLists: audience.lists,
+    };
+    const draft = await client.saveMarketingDraft(emailId, {
+      ...fields, ...(to ? { to } : {}),
+      ...(args.operation === 'create' ? { state: 'DRAFT', subcategory: 'batch', sendOnPublish: true } : {}),
+    }, signal);
+    if (!isUnsentDraft(draft, emailId)) throw new HubSpotWriteOutcomeUnknownError();
+    if (audience) {
+      const recipients = MarketingEmailRecipients.safeParse(draft.to);
+      if (!recipients.success || !matchesMarketingLists(recipients.data.contactIlsLists, audience.lists)) {
+        throw new HubSpotWriteOutcomeUnknownError();
+      }
+    }
+    if (plainText !== undefined && MarketingEmailContent.catch({}).parse(draft.content).plainTextVersion !== plainText) {
+      currentStatus = `HubSpot returned draft ${draft.id}. Saving its plain text is unconfirmed.`;
+      throw new HubSpotWriteOutcomeUnknownError();
+    }
+    return { emailId: draft.id, operation: args.operation, state: 'DRAFT' };
+  }, async () => currentStatus);
 }
 
 export async function handleGetEmailStatistics(args: {

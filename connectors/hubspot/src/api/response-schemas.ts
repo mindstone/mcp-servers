@@ -32,6 +32,10 @@ const AssociationRefSchema = z.object({
 }).passthrough();
 
 export const CrmObjectSchema = z.object({
+  propertiesWithHistory: z.record(z.array(z.object({
+    value: z.string().nullable(),
+    timestamp: z.string(),
+  }).passthrough())).optional(),
   id: z.string(),
   properties: z.record(z.string().nullable()),
   createdAt: z.string().optional(),
@@ -177,6 +181,61 @@ const MarketingEmailSchema = z.object({
   updatedAt: z.string().optional(),
   stats: z.object({}).passthrough().optional(),
 }).passthrough();
+
+export const MarketingEmailId = z.string().regex(/^[1-9][0-9]*$/u);
+export const MarketingEmailRevision = z.string().datetime({ offset: true });
+export const MarketingEmailSender = z.object({
+  fromName: z.string().regex(/\S/u),
+  replyTo: z.string().regex(/\S/u),
+  customReplyTo: z.string().optional(),
+}).strict();
+export const MarketingEmailContent = z.object({}).passthrough();
+
+export const UnsentMarketingDraft = z.object({
+  id: MarketingEmailId,
+  state: z.literal('DRAFT'),
+  type: z.literal('BATCH_EMAIL'),
+  sendOnPublish: z.literal(true).optional(),
+  subcategory: z.literal('batch').optional(),
+  isPublished: z.literal(false),
+  isTransactional: z.literal(false).optional(),
+  archived: z.literal(false).optional(),
+  isAb: z.literal(false).optional(),
+  testing: z.never().optional(),
+  publishedAt: z.never().optional(),
+  publishedById: z.never().optional(),
+  publishedByEmail: z.never().optional(),
+  publishedByName: z.never().optional(),
+  unpublishedAt: z.never().optional(),
+  deletedAt: z.never().optional(),
+  workflowNames: z.array(z.never()).optional(),
+});
+
+export const MarketingListFields = z.object({
+  include: z.array(MarketingEmailId),
+  exclude: z.array(MarketingEmailId),
+}).strict().refine(({ include, exclude }) =>
+  new Set(include).size === include.length && new Set(exclude).size === exclude.length,
+'List IDs must not repeat within an inclusion or exclusion.');
+
+const WireListId = z.union([
+  MarketingEmailId,
+  z.number().refine(value => Number.isSafeInteger(value) && value > 0).transform(String),
+]);
+const WireRecipientIds = z.object({
+  include: z.array(WireListId).optional(),
+  exclude: z.array(WireListId).optional(),
+}).strict();
+const EmptyRecipientIds = z.object({ include: z.tuple([]).optional(), exclude: z.tuple([]).optional() }).strict().optional();
+
+export const MarketingEmailRecipients = z.object({
+  // Only empty individual and legacy targeting can accompany ILS lists.
+  contactIds: EmptyRecipientIds,
+  contactIlsLists: WireRecipientIds.optional(),
+  contactLists: EmptyRecipientIds,
+  limitSendFrequency: z.boolean().optional(),
+  suppressGraymail: z.boolean().optional(),
+}).strict();
 
 // One statistics aggregate: counters, ratios and breakdowns, all optional.
 const EmailStatisticsAggregateSchema = z.object({
@@ -360,6 +419,71 @@ const ConversationOriginalContentSchema = z.object({
 
 const ConversationListSchema = listOf(z.object({ id: z.string() }).passthrough());
 
+const ConversationId = z.string().regex(/^[a-zA-Z0-9_-]+$/);
+const ConversationThreadSchema = z.object({
+  id: ConversationId,
+  archived: z.boolean(),
+  status: z.enum(['OPEN', 'CLOSED']),
+  inboxId: ConversationId,
+  originalChannelId: ConversationId,
+  originalChannelAccountId: ConversationId,
+  threadAssociations: z.object({ associatedTicketId: ConversationId.optional() }).optional(),
+}).passthrough();
+
+const ConversationMessageIdentitySchema = z.object({
+  id: ConversationId,
+  conversationsThreadId: ConversationId,
+});
+
+const ConversationWriteReceiptSchema = ConversationMessageIdentitySchema.extend({
+  status: z.object({
+    statusType: z.enum(['FAILED', 'READ', 'RECEIVED', 'SENT']),
+    failureDetails: z.unknown().optional(),
+  }).optional(),
+});
+
+const ConversationMessageReceiptSchema = z.discriminatedUnion('type', [
+  ConversationWriteReceiptSchema.extend({
+    type: z.literal('COMMENT'),
+    // Comments have internal senders and may return an empty recipients array.
+    // The documented COMMENT variant has no channel or delivery fields.
+    recipients: z.tuple([]).optional(),
+    direction: z.never().optional(),
+    channelId: z.never().optional(),
+    channelAccountId: z.never().optional(),
+    subject: z.never().optional(),
+    inReplyToId: z.never().optional(),
+    status: z.never().optional(),
+  }),
+  ConversationWriteReceiptSchema.extend({
+    type: z.literal('MESSAGE'),
+    direction: z.literal('OUTGOING'),
+    channelId: ConversationId,
+    channelAccountId: ConversationId,
+    // HubSpot's PublicSender and PublicRecipient both allow missing actorId.
+    senders: z.tuple([z.object({
+      actorId: z.string().min(1).optional(),
+      deliveryIdentifier: z.object({ type: z.string().min(1), value: z.string().min(1) }).optional(),
+    })]),
+    recipients: z.tuple([z.object({
+      actorId: z.string().min(1).optional(),
+      recipientField: z.literal('TO').optional(),
+      deliveryIdentifier: z.object({ type: z.literal('HS_EMAIL_ADDRESS'), value: z.string().min(1) }),
+    })]),
+  }),
+]);
+
+const IncomingConversationMessageSchema = ConversationMessageIdentitySchema.extend({
+  type: z.literal('MESSAGE'),
+  direction: z.literal('INCOMING'),
+  channelId: ConversationId,
+  channelAccountId: ConversationId,
+  senders: z.array(z.object({
+    actorId: z.string().min(1),
+    deliveryIdentifier: z.object({ type: z.string(), value: z.string() }).optional(),
+  })),
+});
+
 export const TokenInfoSchema = z.object({
   hub_id: z.number(),
   user: z.string().optional(),
@@ -376,6 +500,9 @@ export const NoContentResponse = spec('no_content', z.unknown());
 
 export const HubSpotResponses = {
   tokenInfo: spec('token_info', TokenInfoSchema),
+  customSchemas: spec('custom_schemas', z.object({
+    results: z.array(z.object({ objectTypeId: z.string(), name: z.string() }).passthrough()),
+  }).passthrough()),
   crmObject: spec('crm_object', CrmObjectSchema),
   crmObjectList: spec('crm_object_list', CrmObjectListSchema),
   crmObjectBatch: spec('crm_object_batch', BatchCrmObjectSchema),
@@ -421,6 +548,13 @@ export const HubSpotResponses = {
   fileSignedUrl: spec('file_signed_url', SignedUrlSchema),
   conversationList: spec('conversation_list', ConversationListSchema),
   conversationContent: spec('conversation_content', ConversationOriginalContentSchema),
+  conversationThread: spec('conversation_thread', ConversationThreadSchema),
+  conversationInbox: spec('conversation_inbox', z.object({
+    id: ConversationId, type: z.enum(['INBOX', 'HELP_DESK']),
+  })),
+  incomingConversationMessage: spec('incoming_conversation_message', IncomingConversationMessageSchema),
+  conversationMessageReceipt: spec('conversation_message_receipt', ConversationMessageReceiptSchema),
+  conversationWriteNoContent: spec('conversation_write_no_content', z.undefined()),
 } as const;
 
 /** The parsed reply type of one HubSpotResponses entry. */

@@ -15,7 +15,7 @@ HubSpot MCP server for CRM operations &#40;contacts, companies, deals, tickets, 
 |-------|-------|
 | Version | 0.7.0 |
 | Auth | OAuth (host-orchestrated) (`HUBSPOT_CLIENT_SECRET`) |
-| Tools | 106 (crm-objects, associations, marketing, files, workflows, conversations) |
+| Tools | 116 (crm-objects, associations, marketing, files, workflows, conversations) |
 | Surface | cloud API |
 
 ## Evidence

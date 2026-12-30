@@ -2,15 +2,20 @@ import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'nod
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
+import type { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import {
   __resetAccountManagerForTests,
   getAccountManager,
   sanitizeEmail,
   TokenFileMismatchError,
+  TokenPersistFailedError,
 } from '../src/modules/accounts/manager.js';
 import { __resetRefreshStateForTests, refreshTokenForAccount } from '../src/modules/accounts/oauth.js';
 import { handleListAccounts } from '../src/tools/account-handlers.js';
 import { accountTools } from '../src/tools/definitions.js';
+import { HubSpotServer } from '../src/tools/server.js';
 
 const EMAIL = 'jane@example.com';
 const KEY = 'jane@example.com#12345';
@@ -19,12 +24,12 @@ const envelope = (text: string) => `<untrusted-content source="hubspot:accounts"
 
 let configDir: string;
 
-function writeToken(account: string, user: string, hubId: number): void {
+function writeToken(account: string, user: string, hubId?: number): void {
   writeFileSync(
     join(configDir, 'credentials', `${sanitizeEmail(account)}.token.json`),
     JSON.stringify({
-      access_token: 'old-access',
-      refresh_token: 'old-refresh',
+      access_token: 'test-key-1',
+      refresh_token: 'test-key-2',
       expires_at: Date.now() - 5_000,
       hub_id: hubId,
       user,
@@ -35,6 +40,15 @@ function writeToken(account: string, user: string, hubId: number): void {
 
 function storedAccounts(): Array<Record<string, unknown>> {
   return JSON.parse(readFileSync(join(configDir, 'accounts.json'), 'utf-8')).accounts;
+}
+
+function mockRenewal() {
+  const fetch = vi.fn(async () => Response.json({
+    access_token: 'test-key-3', refresh_token: 'test-key-4',
+    expires_in: 3600, token_type: 'bearer',
+  }));
+  vi.stubGlobal('fetch', fetch);
+  return fetch;
 }
 
 beforeEach(() => {
@@ -67,20 +81,50 @@ afterEach(() => {
 
 describe('a second HubSpot account under one email', () => {
   it.each([EMAIL, KEY])('keeps account names as they were when the token of %s is refreshed', async (account) => {
-    vi.stubGlobal('fetch', vi.fn(async () => new Response(
-      JSON.stringify({ access_token: 'new-access', refresh_token: 'new-refresh', expires_in: 3600, token_type: 'bearer' }),
-      { status: 200, headers: { 'content-type': 'application/json' } },
-    )));
+    mockRenewal();
     const manager = getAccountManager();
 
     const result = await refreshTokenForAccount(account, await manager.loadToken(account));
 
     expect(result.status).toBe('ok');
-    expect(await manager.loadToken(account)).toMatchObject({ access_token: 'new-access', user: account });
+    expect(await manager.loadToken(account)).toMatchObject({ access_token: 'test-key-3', user: account });
     const [first, second] = storedAccounts();
     expect(first).toMatchObject({ email: EMAIL, hubId: 11111 });
     expect(first).not.toHaveProperty('accountName');
     expect(second).toMatchObject({ email: KEY, hubId: 12345, accountName: 'acme.example.com' });
+  });
+
+  it('refuses renewal of a matching-key token from another portal before either file is written', async () => {
+    writeToken(KEY, KEY, 11111);
+    const fetch = mockRenewal();
+    const manager = getAccountManager();
+    const tokenPath = manager.getTokenPathForEmail(KEY);
+    const accountsPath = join(configDir, 'accounts.json');
+    const before = [tokenPath, accountsPath].map(file => readFileSync(file, 'utf8'));
+
+    await expect.soft(refreshTokenForAccount(KEY, await manager.loadToken(KEY)))
+      .rejects.toBeInstanceOf(TokenPersistFailedError);
+    expect(fetch).toHaveBeenCalledTimes(1);
+    expect.soft(await manager.getAccountHubId(KEY)).toBe(12345);
+    expect([tokenPath, accountsPath].map(file => readFileSync(file, 'utf8'))).toEqual(before);
+  });
+
+  it.each([
+    ['keeps the saved portal if token metadata is missing', 12345, undefined, 12345],
+    ['keeps the saved portal if token metadata is zero', 12345, 0, 12345],
+    ['fills a legacy zero from known token metadata', 0, 12345, 12345],
+    ['keeps a legacy zero if token metadata is missing', 0, undefined, 0],
+  ] as const)('%s', async (_label, savedHubId, tokenHubId, expectedHubId) => {
+    const accounts = storedAccounts();
+    accounts[1].hubId = savedHubId;
+    writeFileSync(join(configDir, 'accounts.json'), JSON.stringify({ accounts }));
+    writeToken(KEY, KEY, tokenHubId);
+    mockRenewal();
+    const manager = getAccountManager();
+
+    await expect(refreshTokenForAccount(KEY, await manager.loadToken(KEY))).resolves.toMatchObject({ status: 'ok' });
+    expect(await manager.loadToken(KEY)).toMatchObject({ access_token: 'test-key-3', user: KEY });
+    expect(storedAccounts()).toEqual([accounts[0], { ...accounts[1], hubId: expectedHubId }]);
   });
 
   it('ignores an account name that is not text', async () => {
@@ -131,5 +175,47 @@ describe('a second HubSpot account under one email', () => {
 
     writeToken(EMAIL, KEY, 12345);
     await expect(manager.loadToken(EMAIL)).rejects.toBeInstanceOf(TokenFileMismatchError);
+  });
+
+  it('uses the selected second portal’s token and read-only tier for custom records', async () => {
+    writeFileSync(join(configDir, 'accounts.json'), JSON.stringify({ accounts: [
+      { email: EMAIL, hubId: 11111, scopeTier: 'full' },
+      { email: KEY, hubId: 12345, scopeTier: 'readonly' },
+    ] }));
+    for (const [email, hubId] of [[EMAIL, 11111], [KEY, 12345]] as const) {
+      writeFileSync(join(configDir, 'credentials', `${sanitizeEmail(email)}.token.json`), JSON.stringify({
+        access_token: `access-${hubId}`, expires_at: Date.now() + 3_600_000, hub_id: hubId, user: email,
+      }));
+    }
+    vi.stubEnv('HUBSPOT_ACCOUNT_EMAIL', KEY);
+    const fetch = vi.fn(async (_url: string, _init?: RequestInit) => Response.json({
+      results: [{ objectTypeId: '2-123', name: 'widgets' }],
+    }));
+    vi.stubGlobal('fetch', fetch);
+    const server = (new HubSpotServer() as unknown as { server: Server }).server;
+    const client = new Client({ name: 'hubspot-second-account-test', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    try {
+      await Promise.all([client.connect(clientTransport), server.connect(serverTransport)]);
+      const schemas = await client.callTool({ name: 'list_hubspot_custom_schemas', arguments: {} });
+      expect(schemas.isError).not.toBe(true);
+      expect(fetch).toHaveBeenCalledTimes(1);
+      const [url, init] = fetch.mock.calls[0];
+      expect(new URL(url).pathname).toBe('/crm/v3/schemas');
+      expect(new Headers(init?.headers).get('authorization')).toBe('Bearer access-12345');
+
+      const record = { objectType: '2-123', objectId: '71' };
+      for (const [name, args] of [
+        ['update_hubspot_object', { ...record, properties: { sku: 'new' } }],
+        ['archive_hubspot_object', record],
+      ] as const) {
+        const result = await client.callTool({ name, arguments: args });
+        expect(result).toMatchObject({ isError: true, content: [{ text: expect.stringContaining('TOOL_NOT_AVAILABLE') }] });
+      }
+      expect(fetch).toHaveBeenCalledTimes(1);
+    } finally {
+      await client.close();
+      await server.close();
+    }
   });
 });

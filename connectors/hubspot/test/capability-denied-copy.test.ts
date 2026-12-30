@@ -24,6 +24,23 @@ function expectHonestCapabilityDeniedCopy(parsed: {
   expect(parsed.suggestion).not.toContain('Reconnect with full access');
 }
 
+function expectNamedScopeCopy(parsed: { error: string; suggestion: string }, capabilityLabel: string, scope: string): void {
+  expect(parsed.error).toBe(`Can't access ${capabilityLabel} on this HubSpot connection.`);
+  expect(parsed.suggestion).toContain(`HubSpot reported missing permissions: ${scope}.`);
+  expect(parsed.suggestion).toContain(`selected access level allows ${capabilityLabel}`);
+  expect(parsed.suggestion).toContain('For an older connection, reconnect once');
+  expect(parsed.suggestion).toContain('If you have already reconnected');
+  expect(parsed.suggestion).toContain("account's plan includes the capability");
+  expect(parsed.suggestion).toContain('signed-in HubSpot user has permission');
+  expect(parsed.suggestion).toContain('HubSpot administrator may need to authorise');
+  expect(parsed.suggestion).toContain('Other HubSpot features are unaffected');
+  expect(parsed.suggestion.match(/\breconnect\b/g)).toHaveLength(1);
+  expect(parsed.suggestion).not.toContain("reconnecting won't add it on its own");
+  expect(parsed.suggestion).not.toContain('grant the required scopes');
+  expect(parsed.suggestion).not.toContain('Reconnect HubSpot and grant');
+  expect(parsed.suggestion).not.toContain('Reconnect with full access');
+}
+
 async function parseStructuredThrownError(promise: Promise<unknown>): Promise<Record<string, unknown>> {
   try {
     await promise;
@@ -141,16 +158,19 @@ describe('HubSpot capability-denied copy', () => {
 
     expect('status' in parsed).toBe(false);
     expect(parsed.errorCode).toBe('SCOPE_MISSING');
-    expectHonestCapabilityDeniedCopy(
+    expectNamedScopeCopy(
       parsed as { error: string; suggestion: string },
       'marketing emails (Marketing Hub)',
+      'content',
     );
-    expect(parsed.suggestion).toContain('marketing emails require a paid Marketing Hub plan, for example');
+    expect(parsed.suggestion).not.toMatch(/paid Marketing Hub|publishing requires/);
     // The single-cause message that caused the reconnect loop must be gone.
     expect((parsed as { suggestion: string }).suggestion).not.toContain('requires a Marketing Hub subscription');
     // Diagnostic: the scope HubSpot named is surfaced for telemetry, not guessed.
     const details = (parsed as { details?: { requiredScopes?: string[]; category?: string } }).details;
     expect(details?.requiredScopes).toEqual(['content']);
+    expect(parsed.suggestion).toContain('missing permissions: content');
+    expect(parsed.suggestion).toContain('reconnect once');
     expect(details?.category).toBe('MISSING_SCOPES');
   });
 
@@ -168,9 +188,10 @@ describe('HubSpot capability-denied copy', () => {
     );
 
     expect(parsed.errorCode).toBe('SCOPE_MISSING');
-    expectHonestCapabilityDeniedCopy(
+    expectNamedScopeCopy(
       parsed as { error: string; suggestion: string },
       'workflows and automation',
+      'automation',
     );
     const details = (parsed as { details?: { requiredScopes?: string[] } }).details;
     expect(details?.requiredScopes).toEqual(['automation']);
@@ -224,14 +245,17 @@ describe('HubSpot capability-denied copy', () => {
     const parsed = await parseStructuredThrownError(handleGetMarketingEmail({ emailId: '356828319969' }));
 
     expect(parsed.errorCode).toBe('SCOPE_MISSING');
-    expectHonestCapabilityDeniedCopy(
+    expectNamedScopeCopy(
       parsed as { error: string; suggestion: string },
       'marketing emails (Marketing Hub)',
+      'content',
     );
     // Must NOT be the old circular copy.
     expect((parsed as { suggestion: string }).suggestion).not.toContain('reconnecting HubSpot to grant additional scopes');
     const details = (parsed as { details?: { requiredScopes?: string[] } }).details;
     expect(details?.requiredScopes).toEqual(['content']);
+    expect(parsed.suggestion).toContain('missing permissions: content');
+    expect(parsed.suggestion).toContain('reconnect once');
   });
 
   it('returns honest multi-cause copy for a knowledge-base 403 (whole-connector sweep)', async () => {
@@ -248,9 +272,10 @@ describe('HubSpot capability-denied copy', () => {
     );
 
     expect(parsed.errorCode).toBe('SCOPE_MISSING');
-    expectHonestCapabilityDeniedCopy(
+    expectNamedScopeCopy(
       parsed as { error: string; suggestion: string },
       'the knowledge base (Service Hub)',
+      'cms.knowledge_base.articles.read',
     );
     expect((parsed as { suggestion: string }).suggestion).toContain('the knowledge base requires Service Hub Professional or Enterprise, for example');
     const details = (parsed as { details?: { requiredScopes?: string[] } }).details;
@@ -428,6 +453,25 @@ describe('HubSpot capability-denied copy', () => {
     expect(suggestion).toContain("reconnecting again won't add lists on its own");
     expect(suggestion.toLowerCase()).toContain('permission');
     expect(suggestion).toContain('administrator may need to authorise');
+  });
+
+  it.each(['add_members', 'remove_members'])('uses the new membership write grant date for %s', async (operation) => {
+    const { HubSpotApiError } = await import('../src/api/hubspot-client.js');
+    const { parseHubSpotError } = await import('../src/utils/error-parser.js');
+    const context = { objectType: 'lists', operation };
+    const unnamed = parseHubSpotError(new HubSpotApiError('Forbidden', 403, { category: 'MISSING_SCOPES' }), context);
+    expect(unnamed.suggestion).toContain('December 2026 list membership scope update');
+    expect(unnamed.suggestion).toContain('full access (crm.lists.write)');
+    expect(unnamed.suggestion).toContain("reconnecting again won't add list membership changes on its own");
+    expect(unnamed.suggestion).not.toContain('January 2026');
+    const named = parseHubSpotError(new HubSpotApiError('Forbidden', 403, { context: { requiredScopes: ['crm.lists.write'] } }), context);
+    expect(named.errorCode).toBe('SCOPE_MISSING');
+    expect(named.suggestion).toContain('missing permissions: crm.lists.write');
+    expect(named.suggestion).toContain('December 2026 list membership scope update');
+    expect(named.suggestion).toContain('reconnect once');
+    expect(named.suggestion).toContain('selected access level is full');
+    expect(named.suggestion).not.toContain('January 2026');
+    expect(named.suggestion.match(/\breconnect\b/g)).toHaveLength(1);
   });
 
   it('gives conversations the same recently-added-scope hybrid (conversations.read, added May 2026)', async () => {

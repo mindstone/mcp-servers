@@ -88,18 +88,19 @@ function parseFileError(error: unknown, operation: string): ParsedHubSpotError {
       return { error: 'HubSpot authentication expired', errorCode: 'AUTH_EXPIRED', suggestion: 'Call list_hubspot_accounts then authenticate_hubspot_account.' };
     }
     if (error.statusCode === 403) {
+      const details = summariseHubSpotApiError(error, { operation });
       const capabilityDenied = buildHubSpotCapabilityDeniedError({
         objectType: 'files',
         operation,
         args: { operation },
-      });
+      }, details.requiredScopes);
 
       return {
         error: capabilityDenied.error,
         errorCode: 'PERMISSION_DENIED',
         suggestion: capabilityDenied.suggestion,
         // Carries any scope(s) HubSpot named (requiredScopes) for log-based diagnosis.
-        details: summariseHubSpotApiError(error, { operation })
+        details
       };
     }
     if (error.statusCode === 404) {

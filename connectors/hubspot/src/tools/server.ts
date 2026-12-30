@@ -82,6 +82,9 @@ import {
   handleCreateLineItem,
   handleSearchCustomObjects,
   handleGetCustomObject,
+  handleListCustomSchemas,
+  handleUpdateCustomObject,
+  handleArchiveCustomObject,
   handleCreateCustomObject
 } from './crm-handlers.js';
 import {
@@ -91,6 +94,8 @@ import {
   handleGetAnalyticsReport,
   handleListMarketingEmails,
   handleGetMarketingEmail,
+  handleSendMarketingEmail,
+  handleMutateMarketingDraft,
   handleGetEmailStatistics,
   handleListLists,
   handleGetList,
@@ -139,9 +144,15 @@ import {
   AttachFileToRecordArgs
 } from './file-handlers.js';
 import {
+  ConversationReplyRejectedError,
+  handleListConversationThreads,
   handleListTicketThreads,
   handleListThreadMessages,
   handleGetThreadMessageOriginalContent,
+  handleGetConversationThread,
+  handleReplyToConversation,
+  handleAddConversationNote,
+  handleChangeConversationThread,
   ListTicketThreadsArgs,
   ListThreadMessagesArgs,
   GetThreadMessageOriginalContentArgs
@@ -302,8 +313,7 @@ export class HubSpotServer {
         switch (toolName) {
           // Account Management
           case 'list_hubspot_accounts':
-            result = await handleListAccounts();
-            break;
+            return { ...await handleListAccounts(), _meta: {} };
           case 'authenticate_hubspot_account':
             result = await handleAuthenticateAccount(args as AuthenticateAccountArgs);
             break;
@@ -311,8 +321,7 @@ export class HubSpotServer {
             result = await handleCompleteAuth(args as CompleteAuthArgs);
             break;
           case 'remove_hubspot_account':
-            result = await handleRemoveAccount(args as unknown as RemoveAccountArgs);
-            break;
+            return { ...await handleRemoveAccount(args as unknown as RemoveAccountArgs), _meta: {} };
 
           // Contacts
           case 'search_hubspot_contacts':
@@ -584,6 +593,15 @@ export class HubSpotServer {
           case 'get_hubspot_object':
             result = await handleGetCustomObject(args as unknown as Parameters<typeof handleGetCustomObject>[0]);
             break;
+          case 'list_hubspot_custom_schemas':
+            result = await handleListCustomSchemas();
+            break;
+          case 'update_hubspot_object':
+            result = await handleUpdateCustomObject(args as unknown as Parameters<typeof handleUpdateCustomObject>[0]);
+            break;
+          case 'archive_hubspot_object':
+            result = await handleArchiveCustomObject(args as unknown as Parameters<typeof handleArchiveCustomObject>[0]);
+            break;
           case 'create_hubspot_object':
             result = await handleCreateCustomObject(args as unknown as Parameters<typeof handleCreateCustomObject>[0]);
             break;
@@ -610,6 +628,12 @@ export class HubSpotServer {
             break;
           case 'get_hubspot_marketing_email':
             result = await handleGetMarketingEmail(args as unknown as Parameters<typeof handleGetMarketingEmail>[0]);
+            break;
+          case 'send_hubspot_marketing_email':
+            result = await handleSendMarketingEmail(args, extra.signal);
+            break;
+          case 'mutate_hubspot_marketing_email_draft':
+            result = await handleMutateMarketingDraft(args, extra.signal);
             break;
           case 'get_hubspot_email_statistics':
             result = await handleGetEmailStatistics(args as unknown as Parameters<typeof handleGetEmailStatistics>[0]);
@@ -646,7 +670,10 @@ export class HubSpotServer {
             result = await handleGetKbArticle(args as unknown as Parameters<typeof handleGetKbArticle>[0]);
             break;
 
-          // Conversations (read-only)
+          // Conversations
+          case 'list_hubspot_conversation_threads':
+            result = await handleListConversationThreads(args);
+            break;
           case 'list_hubspot_ticket_threads':
             result = await handleListTicketThreads(args as unknown as ListTicketThreadsArgs);
             break;
@@ -655,6 +682,18 @@ export class HubSpotServer {
             break;
           case 'get_hubspot_thread_message_original_content':
             result = await handleGetThreadMessageOriginalContent(args as unknown as GetThreadMessageOriginalContentArgs);
+            break;
+          case 'get_hubspot_conversation_thread':
+            result = await handleGetConversationThread(args, extra.signal);
+            break;
+          case 'reply_to_hubspot_conversation':
+            result = await handleReplyToConversation(args, extra.signal);
+            break;
+          case 'add_hubspot_conversation_note':
+            result = await handleAddConversationNote(args, extra.signal);
+            break;
+          case 'change_hubspot_conversation_thread':
+            result = await handleChangeConversationThread(args, extra.signal);
             break;
 
           // Files
@@ -678,12 +717,6 @@ export class HubSpotServer {
             throw new Error(`Unknown tool: ${request.params.name}`);
         }
 
-        // Account handlers return MCP-formatted responses with content array
-        if (result && typeof result === 'object' && 'content' in result) {
-          return { ...result as object, _meta: {} };
-        }
-
-        // Other handlers return raw data to be wrapped
         return {
           content: [{
             type: 'text',
@@ -700,7 +733,9 @@ export class HubSpotServer {
         
         // Check if error message is already a structured JSON error from our handlers
         let errorPayload: object;
-        if (error instanceof Error) {
+        if (error instanceof ConversationReplyRejectedError) {
+          errorPayload = error.result;
+        } else if (error instanceof Error) {
           try {
             // Our handlers throw errors with JSON.stringify'd structured errors
             const parsed = JSON.parse(error.message);
