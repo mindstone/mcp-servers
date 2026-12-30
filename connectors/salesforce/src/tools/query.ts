@@ -7,6 +7,7 @@ import { withErrorHandling, validateObjectName, validateFields, isValidQueryFiel
 import { withConnection } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { ConnectorError, type SaveResult } from '../types.js';
+import { DeleteTransport } from './delete-transport.js';
 
 const FILTER_VALUE_DESCRIPTION = 'Filter value. A date (2026-01-31) or a datetime with a time zone (2026-01-31T09:00:00Z) is sent unquoted: use a date for date fields and a datetime for datetime fields such as CreatedDate. Use null, not "null", to match an empty field with = or !=. To compare a text field with text that looks like a date, use salesforce_query.';
 
@@ -256,8 +257,12 @@ function nameUnavailable(): ConnectorError {
 }
 
 class RecordHttpApi extends HttpApi<Schema> {
-  constructor(conn: Connection, private readonly method: 'GET' | 'DELETE', noContentResponse?: object) {
-    super(conn, { followRedirect: false, retry: { maxRetries: 0, methods: [] }, noContentResponse });
+  private readonly method: 'GET' | 'DELETE';
+
+  constructor(conn: Connection, options: { method: 'GET' } | { method: 'DELETE'; transport: DeleteTransport; noContentResponse: object }) {
+    const { method, ...transportOptions } = options;
+    super(conn, { followRedirect: false, retry: { maxRetries: 0, methods: [] }, ...transportOptions });
+    this.method = method;
   }
 
   // JSforce's automatic 401 resend is separate from the transport retry policy.
@@ -271,9 +276,10 @@ class RecordHttpApi extends HttpApi<Schema> {
   }
 
   override async getError(response: HttpResponse): Promise<Error> {
+    const status = response.statusCode;
+    if (this.method === 'DELETE' && status === 421) return deleteOutcomeUnknown();
     const error = await super.getError(response);
     const code = 'errorCode' in error ? error.errorCode : undefined;
-    const status = response.statusCode;
     if (status === 401 && code === 'INVALID_SESSION_ID' && this.isSessionExpired(response)) {
       return new DeleteSessionRejected('INVALID_SESSION_ID');
     }
@@ -297,10 +303,9 @@ async function deleteRecord(
   signal: AbortSignal,
 ): Promise<ConnectorError | undefined> {
   const path = `/sobjects/${args.object_name}/${args.id}`;
-  const read = new RecordHttpApi(conn, 'GET');
+  const read = new RecordHttpApi(conn, { method: 'GET' });
   // Only JSforce's HTTP 204 path returns this exact object.
   const deleted = {};
-  const write = new RecordHttpApi(conn, 'DELETE', deleted);
   const refresh = conn._refreshDelegate;
   const attempt = async () => {
     const url = conn._normalizeUrl(path);
@@ -326,13 +331,13 @@ async function deleteRecord(
         'Read the Id and Name fields for this ID. Use the exact Name without any wrapper.',
       );
     }
-    // Check cancellation at dispatch, including after renewal. JSforce reads
-    // the connection's token here, so renewal must not move the write to a
-    // different grant or instance.
-    if (signal.aborted || !token || conn.accessToken !== token ||
-        conn._normalizeUrl(path) !== url || refresh?.isRefreshing()) {
-      return recordCheckFailed();
-    }
+    const checkSend = () => signal.aborted || !token || conn.accessToken !== token ||
+      conn._normalizeUrl(path) !== url || refresh?.isRefreshing() ? recordCheckFailed() : undefined;
+    const failure = checkSend();
+    if (failure) return failure;
+    const write = new RecordHttpApi(conn, {
+      method: 'DELETE', transport: new DeleteTransport(signal, checkSend), noContentResponse: deleted,
+    });
     try {
       const response = await write.request({ method: 'DELETE', url });
       return response === deleted ? undefined : deleteOutcomeUnknown();

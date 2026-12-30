@@ -1,4 +1,5 @@
 import { writeFileSync } from 'node:fs';
+import https from 'node:https';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
@@ -8,8 +9,8 @@ import { createTempConfig, type TempConfigResult } from '@mindstone/mcp-test-har
 import { mswServer } from './helpers/setup.js';
 import { createTestClient, type McpTestClient } from './helpers/mcp-test-client.js';
 
-const INSTANCE = 'https://fixture.salesforce.com';
-const RENEWED_INSTANCE = 'https://renewed-fixture.salesforce.com';
+const INSTANCE = 'https://fixture.invalid';
+const RENEWED_INSTANCE = 'https://renewed-fixture.invalid';
 const TOKEN_URL = 'https://login.salesforce.com/services/oauth2/token';
 const TARGET = { current_name: 'Acme Corp', object_name: 'Account', id: '001000000000001' };
 const FULL_ID = `${TARGET.id}AAA`;
@@ -30,6 +31,19 @@ function record(overrides: Record<string, unknown> = {}): Response {
 
 function deleted(): Response {
   return new HttpResponse(null, { status: 204 });
+}
+
+function markMockDeleteSocketsReady(): void {
+  const request = https.request;
+  vi.spyOn(https, 'request').mockImplementation((...args) => {
+    const pending = request(...args);
+    if (pending.method === 'DELETE') {
+      // MSW normally emits this when it releases the response. A held reply
+      // models an origin that already received the write on a secure socket.
+      pending.once('socket', socket => queueMicrotask(() => socket.emit('secureConnect')));
+    }
+    return pending;
+  });
 }
 
 function readRequest(url = deleteUrl(), authorization = 'Bearer fixture-access') {
@@ -82,6 +96,8 @@ describe('salesforce_delete_record', () => {
   let respond: (request: Request) => Response | Promise<Response>;
 
   beforeEach(async () => {
+    for (const name of ['https_proxy', 'http_proxy', 'HTTPS_PROXY', 'HTTP_PROXY']) vi.stubEnv(name, '');
+    markMockDeleteSocketsReady();
     requests = [];
     respond = request => request.method === 'GET' ? record() : deleted();
     mswServer.use(http.all('*', ({ request }) => {
@@ -125,12 +141,25 @@ describe('salesforce_delete_record', () => {
   afterEach(async () => {
     if (client) await client.close();
     if (config) config.cleanup();
+    vi.restoreAllMocks();
     vi.unstubAllEnvs();
   });
 
   function expectOneDelete(objectName = TARGET.object_name, id = TARGET.id): void {
     const url = deleteUrl(objectName, id);
     expect(requests).toEqual([readRequest(url), { method: 'DELETE', url, authorization: 'Bearer fixture-access' }]);
+  }
+
+  async function observeDeleteTransport() {
+    // createTestClient resets the modules before registering the handler.
+    const { DeleteTransport } = await import('../src/tools/delete-transport.js');
+    const send = vi.spyOn(DeleteTransport.prototype, 'httpRequest');
+    return () => {
+      expect(send).toHaveBeenCalledTimes(1);
+      expect(send.mock.calls[0][0]).toMatchObject({
+        method: 'DELETE', url: deleteUrl(), headers: { Authorization: firstDelete.authorization },
+      });
+    };
   }
 
   async function cancelWhileHeld(held: ReturnType<typeof holdResponse>, whileCancelled?: () => Promise<void>) {
@@ -215,6 +244,31 @@ describe('salesforce_delete_record', () => {
     expect(result.content).toContainEqual({
       type: 'text', text: expect.stringContaining('DELETE_OUTCOME_UNKNOWN'),
     });
+  });
+
+  it('does not resend a held 421 after the registered handler receives cancellation', async () => {
+    const expectOneSend = await observeDeleteTransport();
+    const held = holdResponse();
+    respond = request => {
+      if (request.method === 'GET') return record();
+      return requests.length === 2 ? held.respond(() => vendorError(421, 'NOT_FOUND')) : deleted();
+    };
+    const result = await cancelWhileHeld(held);
+    expectOneSend();
+    expectOneDelete();
+    expect(result.isError).toBe(true);
+    expect(result.content).toContainEqual({
+      type: 'text', text: expect.stringMatching(/DELETE_OUTCOME_UNKNOWN.*Look it up by ID in the same Salesforce account/s),
+    });
+  });
+
+  it('preserves a confirmed 204 when cancellation arrives after dispatch', async () => {
+    const held = holdResponse();
+    respond = request => request.method === 'GET' ? record() : held.respond(deleted);
+    const result = await cancelWhileHeld(held);
+    expectOneDelete();
+    expect(result.isError).toBeFalsy();
+    expect(result.content).toContainEqual({ type: 'text', text: expect.stringContaining(TARGET.id) });
   });
 
   it('advertises exactly three required arguments, name first, and destructive, non-idempotent access', async () => {
@@ -455,6 +509,8 @@ describe('salesforce_delete_record', () => {
 
   it.each([
     [420, 'ERROR_HTTP_420'],
+    [421, 'NOT_FOUND'],
+    [421, 'INVALID_SESSION_ID'],
     [429, 'REQUEST_LIMIT_EXCEEDED'],
     [500, 'UNKNOWN_EXCEPTION'],
     [502, 'ERROR_HTTP_502'],
@@ -462,14 +518,27 @@ describe('salesforce_delete_record', () => {
     [503, 'INVALID_SESSION_ID'],
     [504, 'ERROR_HTTP_504'],
   ] as const)('does not retry HTTP %i %s even if the next response would succeed', async (status, code) => {
+    const expectOneSend = await observeDeleteTransport();
     respond = request => {
       if (request.method === 'GET') return record();
       return requests.length === 2 ? vendorError(status, code) : deleted();
     };
     const result = await client.callTool(TOOL, TARGET);
+    expectOneSend();
     expect(result.isError).toBe(true);
     expect(result.json).toMatchObject({ ok: false, code: 'DELETE_OUTCOME_UNKNOWN', resolution: expect.stringContaining('Look it up by ID in the same Salesforce account') });
     expect(result.text).not.toContain('retry using another account');
+    expectOneDelete();
+  });
+
+  it('reports an empty 421 as unknown without resending', async () => {
+    respond = request => {
+      if (request.method === 'GET') return record();
+      return requests.length === 2 ? new HttpResponse(null, { status: 421 }) : deleted();
+    };
+    const result = await client.callTool(TOOL, TARGET);
+    expect(result.isError).toBe(true);
+    expect(result.json).toMatchObject({ ok: false, code: 'DELETE_OUTCOME_UNKNOWN', resolution: expect.stringContaining('Look it up by ID in the same Salesforce account') });
     expectOneDelete();
   });
 

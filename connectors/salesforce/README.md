@@ -209,6 +209,8 @@ The name must contain visible text. The connector refuses control characters, in
 
 The connector reads only `Id` and `Name` for that record before each DELETE, including after session renewal. A mismatch or failed check stops the deletion. Objects without a readable, non-blank `Name` are unsupported. For example, a Case number or a Task or Event subject cannot substitute for `Name`.
 
+The connector sends one DELETE per verified attempt. Only an explicit `401 INVALID_SESSION_ID` from Salesforce permits one more attempt after session renewal and a fresh record check.
+
 The ID selects the record within the account active when the call starts. Records can share a name, and different organisations can share an ID and name. A rename between the read and DELETE can go undetected.
 
 Deletion uses Salesforce's standard single-record REST DELETE. A successful response means Salesforce confirmed deletion. `DELETE_REFUSED` means Salesforce explicitly refused the operation. `DELETE_OUTCOME_UNKNOWN` means the deletion may have happened. Look up the record by ID in the same Salesforce account before attempting another delete. The connector does not retry uncertain deletion requests.
