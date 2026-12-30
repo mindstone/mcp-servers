@@ -70,6 +70,7 @@ let stateDir = '';
 let stateFilePath = '';
 let lastFailureFilePath = '';
 let hooks: EnsureSidecarTestHooks;
+let sidecarExitListeners: NodeJS.ExitListener[];
 
 const cleanupChildren = new Set<ChildProcess>();
 const cleanupServers = new Set<HealthServer>();
@@ -199,10 +200,12 @@ beforeAll(async () => {
   stateFilePath = path.join(stateDir, 'sidecar-state.json');
   lastFailureFilePath = path.join(stateDir, 'sidecar-last-failure.json');
   process.env.MCP_OFFICE_SIDECAR_STATE = stateFilePath;
+  const existingExitListeners = process.listeners('exit');
   const serverModule = (await import('../src/index.js')) as unknown as {
     __test: EnsureSidecarTestHooks;
   };
   hooks = serverModule.__test;
+  sidecarExitListeners = process.listeners('exit').filter(listener => !existingExitListeners.includes(listener));
 });
 
 beforeEach(async () => {
@@ -760,5 +763,68 @@ describe('defaultSpawnSidecarAndWait (real default)', () => {
     expect(spawnOverride).toHaveBeenCalledTimes(1);
     expect(killSpy).not.toHaveBeenCalled();
     expect(() => process.kill(child!.pid!, 0)).not.toThrow();
+  });
+
+  it('keeps the replacement helper owned after the previous helper exits', async () => {
+    vi.stubEnv('MCP_OFFICE_CERT_OWNER', '');
+    let healthy = true;
+    const health = await startHealthServer((_req, res) => {
+      res.writeHead(healthy ? 200 : 500);
+      res.end();
+    });
+    const livePids = new Set<number>();
+    vi.spyOn(process, 'kill').mockImplementation((pid, signal) => {
+      if (signal === 0 && livePids.has(pid)) return true;
+      throw new Error('No live fixture process');
+    });
+
+    const helpers: ChildProcess[] = [];
+    const spawnOverride = vi.fn(() => {
+      const pid = 900_001 + helpers.length;
+      const state = { port: health.port, token: String(pid).repeat(8), pid };
+      const stdout = new PassThrough();
+      const helper = Object.assign(new EventEmitter(), {
+        pid, stdout, stderr: new PassThrough(), exitCode: null, signalCode: null,
+        kill: vi.fn(() => true),
+      }) as unknown as ChildProcess;
+      helpers.push(helper);
+      livePids.add(pid);
+      healthy = true;
+      syncFs.writeFileSync(stateFilePath, JSON.stringify(state));
+      queueMicrotask(() => stdout.write(JSON.stringify({ type: 'ready', ...state, stateFilePath }) + '\n'));
+      return helper;
+    });
+    sidecarSpawn.override = spawnOverride;
+    const exitHelper = (helper: ChildProcess): void => {
+      livePids.delete(helper.pid!);
+      Object.assign(helper, { exitCode: 0 });
+      helper.emit('exit', 0, null);
+    };
+
+    try {
+      expect(sidecarExitListeners).toHaveLength(1);
+      const shutdown = sidecarExitListeners[0]!;
+      await expect(hooks.ensureSidecar()).resolves.toMatchObject({ pid: 900_001 });
+      const first = helpers[0]!;
+      healthy = false;
+      const replacementState = await hooks.ensureSidecar();
+      const replacement = helpers[1]!;
+      expect(replacementState).toMatchObject({ pid: 900_002 });
+      expect(spawnOverride).toHaveBeenCalledTimes(2);
+
+      exitHelper(first);
+      await expect(hooks.ensureSidecar()).resolves.toEqual(replacementState);
+      expect(spawnOverride).toHaveBeenCalledTimes(2);
+      expect(replacement.kill).not.toHaveBeenCalled();
+      shutdown(0);
+      expect(replacement.kill).toHaveBeenCalledExactlyOnceWith('SIGTERM');
+      expect(first.kill).not.toHaveBeenCalled();
+
+      exitHelper(replacement);
+      shutdown(0);
+      expect(replacement.kill).toHaveBeenCalledTimes(1);
+      await expect(hooks.ensureSidecar()).resolves.toMatchObject({ pid: 900_003 });
+      expect(spawnOverride).toHaveBeenCalledTimes(3);
+    } finally { vi.unstubAllEnvs(); }
   });
 });
