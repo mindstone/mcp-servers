@@ -1,5 +1,6 @@
 import { ImapFlow, type MailboxLockObject } from 'imapflow';
 import type { ImapClientConfig } from './types.js';
+import { failedMailSignIn, runMailSignInProbe, type MailSignInCheck } from './mail-sign-in.js';
 
 let config: ImapClientConfig | null = null;
 let client: ImapFlow | null = null;
@@ -51,22 +52,42 @@ export async function initImap(nextConfig: ImapClientConfig): Promise<void> {
   config = { ...nextConfig };
 }
 
+function makeImapClient(settings: ImapClientConfig, requireEncryptedSignIn = false): ImapFlow {
+  return new ImapFlow({
+    host: settings.host,
+    port: settings.port,
+    secure: settings.tls,
+    doSTARTTLS: requireEncryptedSignIn && !settings.tls ? true : undefined,
+    tls: requireEncryptedSignIn ? { rejectUnauthorized: true } : undefined,
+    auth: {
+      user: settings.user,
+      pass: settings.pass,
+    },
+    logger: false,
+  });
+}
+
+export async function checkImapSignIn(): Promise<MailSignInCheck> {
+  const saved = config;
+  if (!saved) return failedMailSignIn('authentication_unavailable');
+  return runMailSignInProbe(() => makeImapClient(saved, true), (probe) => new Promise<MailSignInCheck>((resolve, reject) => {
+    probe.on('error', reject);
+    void probe.connect().then(() => {
+      // ImapFlow marks PREAUTH and password sessions as authenticated. Its
+      // mechanism map marks an entry true only after successful authentication.
+      const { authCapabilities } = probe as ImapFlow & { authCapabilities?: ReadonlyMap<string, boolean> };
+      resolve(authCapabilities instanceof Map && [...authCapabilities.values()].some(used => used === true)
+        ? { status: 'verified' }
+        : failedMailSignIn('authentication_unavailable'));
+    }, reject);
+  }));
+}
+
 async function createConnection(): Promise<ImapFlow> {
   if (!config) {
     throw new Error('IMAP client is not initialized');
   }
-
-  const nextClient = new ImapFlow({
-    host: config.host,
-    port: config.port,
-    secure: config.tls,
-    auth: {
-      user: config.user,
-      pass: config.pass,
-    },
-    logger: false,
-  });
-
+  const nextClient = makeImapClient(config);
   await nextClient.connect();
 
   nextClient.on('close', () => {

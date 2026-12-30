@@ -10,8 +10,9 @@
     ]
   },
   "tools": {
-    "count": 17,
+    "count": 18,
     "domains": [
+      "sign-in",
       "mailbox",
       "messages",
       "drafts",

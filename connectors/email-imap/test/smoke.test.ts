@@ -55,7 +55,7 @@ describe('Smoke test — tool registration', () => {
     }
   });
 
-  it('registers exactly 17 tools with correct names', async () => {
+  it('registers exactly 18 tools with correct names', async () => {
     const { createTestClient } = await import('./helpers/mcp-test-client.js');
 
     testClient = await createTestClient({
@@ -70,9 +70,10 @@ describe('Smoke test — tool registration', () => {
     const toolsResult = await testClient.client.listTools();
     const toolNames = toolsResult.tools.map((t) => t.name).sort();
 
-    expect(toolsResult.tools).toHaveLength(17);
+    expect(toolsResult.tools).toHaveLength(18);
     expect(toolNames).toEqual([
       'configure_email_imap',
+      'email_check_sign_in',
       'email_create_mailbox',
       'email_delete',
       'email_delete_draft',
@@ -95,7 +96,7 @@ describe('Smoke test — tool registration', () => {
 });
 
 describe('Spawned stdio smoke test', () => {
-  it('lists 17 tools from built dist/index.js', async () => {
+  it('lists 18 tools from built dist/index.js', async () => {
     const { createStdioTestClient } = await import('@mindstone/mcp-test-harness');
     const { join } = await import('path');
 
@@ -114,7 +115,7 @@ describe('Spawned stdio smoke test', () => {
 
     try {
       const toolsResult = await client.client.listTools();
-      expect(toolsResult.tools).toHaveLength(17);
+      expect(toolsResult.tools).toHaveLength(18);
       expectAttachmentReadInputMetadata(toolsResult.tools);
     } finally {
       await client.close();

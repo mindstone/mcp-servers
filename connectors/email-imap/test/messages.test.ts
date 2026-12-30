@@ -181,23 +181,23 @@ describe('Message tools', () => {
       expect(result.isError).toBe(true);
     });
 
-    it('filters by since date', async () => {
+    it.each(['2026-01-16', '2026-01-16T00:00Z', '2026-01-16T00:00:00Z'])('filters by since date %s', async (since) => {
       await setupClient();
 
       const result = await testClient.callTool('email_search_messages', {
         mailbox: 'INBOX',
-        since: '2026-01-16T00:00:00Z',
+        since,
       });
       const json = result.json as Record<string, unknown>;
       expect((json.messages as Array<{ uid: number }>).map((m) => m.uid)).toEqual([103, 102]);
     });
 
-    it('filters by before date', async () => {
+    it.each(['2026-01-17', '2026-01-17T00:00Z', '2026-01-17T00:00:00Z'])('filters by before date %s', async (before) => {
       await setupClient();
 
       const result = await testClient.callTool('email_search_messages', {
         mailbox: 'INBOX',
-        before: '2026-01-17T00:00:00Z',
+        before,
       });
       const json = result.json as Record<string, unknown>;
       expect((json.messages as Array<{ uid: number }>).map((m) => m.uid)).toEqual([102, 101]);

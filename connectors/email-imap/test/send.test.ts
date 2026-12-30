@@ -156,6 +156,15 @@ describe('Send/draft tools', () => {
       expect(send!.annotations?.readOnlyHint).toBe(false);
     });
 
+    it('keeps the published attachment arguments closed for send and drafts', async () => {
+      await setupClient();
+      const { tools } = await testClient.client.listTools();
+      for (const name of ['email_send', 'email_save_draft', 'email_update_draft']) {
+        const tool = tools.find(candidate => candidate.name === name);
+        expect(tool).toHaveProperty('inputSchema.properties.attachments.items.additionalProperties', false);
+      }
+    });
+
     it('VAL-EMAIL-002 — destructiveHint:true present in send.ts source', async () => {
       const src = await readFile(join(__dirname, '..', 'src', 'tools', 'send.ts'), 'utf8');
       expect(/destructiveHint:\s*true/.test(src)).toBe(true);

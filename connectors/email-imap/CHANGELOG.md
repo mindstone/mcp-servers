@@ -16,6 +16,14 @@ to end the label early.
 
 ## [Unreleased]
 
+### Added
+
+- Check the configured IMAP and SMTP sign-in separately without fetching or sending mail.
+
+### Changed
+
+- Update the Zod dependency while preserving the existing mail filters and attachment inputs.
+
 ## [0.4.3] - 2026-12-29
 
 ### Changed

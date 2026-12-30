@@ -9,7 +9,7 @@ Email IMAP/SMTP MCP server for Model Context Protocol hosts. Read, search, send,
 
 - **Version:** [0.4.3](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-email-imap)
 - **Auth:** App password ([`EMAIL_IMAP_PASSWORD`](./server.json))
-- **Tools:** [17](./src/tools/) (mailbox, messages, drafts, send)
+- **Tools:** [18](./src/tools/) (sign-in, mailbox, messages, drafts, send)
 - **Surface:** local-protocol
 - **Machine-readable:** [`STATUS.json`](./STATUS.json)
 
@@ -213,7 +213,11 @@ marks messages for permanent expunge on mailbox close), `email_delete_draft`
 messages inside it). Like `email_send`, they are marked `destructiveHint: true`,
 so the host's permission settings decide when to ask first.
 
-## Tools (17)
+## Tools (18)
+
+`email_check_sign_in` checks the saved credentials for reading (IMAP) and
+sending (SMTP) separately. It fetches and sends no mail. The SMTP check requires
+a secure connection before it attempts to verify the password.
 
 ### Configuration
 - `configure_email_imap` — Configure email account credentials and provider

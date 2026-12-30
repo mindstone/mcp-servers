@@ -30,6 +30,7 @@ const MAX_OUTBOUND_ATTACHMENTS = 10;
 const MAX_OUTBOUND_ATTACHMENT_BYTES = 25 * 1024 * 1024;
 const INLINE_IMAGE_DESCRIPTION = ' To place an image in the body, give its attachment content_id: "chart" and put <img src="cid:chart"> in html.';
 
+// Preserve the existing MCP input schema for nested attachments.
 const outboundAttachmentSchema = z.object({
   path: z
     .string()
@@ -44,7 +45,7 @@ const outboundAttachmentSchema = z.object({
     .optional()
     .describe('Optional display filename for the attachment (basename only)'),
   content_id: z.string().optional().describe('Short reference for an inline image. Letters, digits, dots, underscores or hyphens, 1–64 characters.'),
-});
+}).meta({ additionalProperties: false });
 
 export const attachmentsSchema = z
   .array(outboundAttachmentSchema)

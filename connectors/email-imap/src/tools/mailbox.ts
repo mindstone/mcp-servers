@@ -5,8 +5,8 @@
 import { z } from 'zod';
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { withErrorHandling } from '../utils.js';
-import { getConnection } from '../imap-client.js';
-import { getMailboxLock } from '../imap-client.js';
+import { checkImapSignIn, getConnection, getMailboxLock } from '../imap-client.js';
+import { checkSmtpSignIn } from '../smtp-client.js';
 import {
   ensureInitialized,
   formatAddresses,
@@ -16,6 +16,19 @@ import {
 } from './shared.js';
 
 export function registerMailboxTools(server: McpServer): void {
+  server.registerTool(
+    'email_check_sign_in',
+    {
+      description: 'Check the configured sign-in for reading and sending mail. This does not fetch or send any mail.',
+      inputSchema: z.object({}),
+      annotations: { readOnlyHint: true, destructiveHint: false, openWorldHint: true },
+    },
+    withErrorHandling(async () => {
+      const [read, send] = await Promise.all([checkImapSignIn(), checkSmtpSignIn()]);
+      return JSON.stringify({ checks: [{ id: 'read', ...read }, { id: 'send', ...send }] });
+    }),
+  );
+
   // ── email_list_mailboxes ────────────────────────────────────────
 
   server.registerTool(
