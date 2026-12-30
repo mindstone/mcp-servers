@@ -14,7 +14,7 @@
 import { describe, it, expect, beforeAll, beforeEach, afterAll, afterEach, vi } from 'vitest';
 import * as fs from 'node:fs';
 import * as path from 'node:path';
-import { http, HttpResponse } from 'msw';
+import { delay, http, HttpResponse } from 'msw';
 import { mswServer } from './fixtures/setup.js';
 import { createSlackHandlers, SLACK_API_BASE } from './fixtures/slack-mock-api.js';
 import { Stage0AuthRequiredSchema } from './fixtures/stage0-auth-schema.js';
@@ -35,6 +35,7 @@ const ALL_TOOLS = [
   'add_slack_bookmark',
   'add_slack_reaction',
   'add_slack_reminder',
+  'archive_slack_channel',
   'authenticate_slack_workspace',
   'complete_slack_reminder',
   'compose_slack_message',
@@ -68,6 +69,7 @@ const ALL_TOOLS = [
   'schedule_slack_message',
   'search_slack_messages',
   'send_myself_a_note',
+  'unarchive_slack_channel',
   'unpin_slack_message',
   'update_slack_message',
   'upload_slack_file',
@@ -102,6 +104,8 @@ const EXCEPTIONS = new Map([
   ['remove_slack_reaction', 'Removes an emoji from an existing message.'],
   ['pin_slack_message', 'Pins an existing message rather than sending new content.'],
   ['unpin_slack_message', 'Unpins an existing message.'],
+  ['archive_slack_channel', 'Archives a channel by exact ID without sending content.'],
+  ['unarchive_slack_channel', 'Restores a channel by exact ID without sending content.'],
   ['invite_user_to_channel', 'Changes channel membership rather than sending a message or file.'],
   ['mark_slack_channel_as_read', 'Updates the read cursor without sending content.'],
   ['add_slack_bookmark', 'Adds a channel bookmark rather than a conversation message or file.'],
@@ -118,6 +122,8 @@ const DESTRUCTIVE_TOOLS = [
   'add_slack_reaction',
   'remove_slack_reaction',
   'create_slack_channel',
+  'archive_slack_channel',
+  'unarchive_slack_channel',
   'invite_user_to_channel',
   'schedule_slack_message',
   'delete_scheduled_slack_message',
@@ -164,6 +170,29 @@ function writeManualTokenFile(
   );
 }
 
+const CHANNEL_ACTIONS = ['archive', 'unarchive'] as const;
+const PUBLIC_CHANNEL = { id: 'C123TEST', is_channel: true, is_mpim: false };
+const PRIVATE_CHANNEL = { id: 'G123TEST', is_channel: false, is_group: true, is_mpim: false };
+const PRIVATE_CHANNEL_WITH_C_ID = { id: 'C123PRIVATE', is_channel: true, is_private: true };
+
+function observeChannelChanges(
+  info: Record<string, unknown>,
+  writeResponse: () => Response | Promise<Response> = () => HttpResponse.json({ ok: true }),
+) {
+  const calls: { method: string; args: Record<string, string>; usesUserToken: boolean }[] = [];
+  mswServer.use(...(['info', ...CHANNEL_ACTIONS] as const).map(method =>
+    http.post(`${SLACK_API_BASE}/conversations.${method}`, async ({ request }) => {
+      calls.push({
+        method,
+        args: Object.fromEntries(new URLSearchParams(await request.text())),
+        usesUserToken: request.headers.get('authorization') === 'Bearer xoxp-mock-user-token',
+      });
+      return method === 'info' ? HttpResponse.json(info) : writeResponse();
+    }),
+  ));
+  return calls;
+}
+
 describe('Slack MCP — smoke & registration', () => {
   let client: McpTestClient;
   let cfg: SlackTestConfig;
@@ -191,10 +220,180 @@ describe('Slack MCP — smoke & registration', () => {
     if (cfg) cfg.cleanup();
   });
 
-  it('registers all 39 tools', async () => {
+  it('registers all 41 tools', async () => {
     const result = await client.client.listTools();
     const names = result.tools.map((t) => t.name).sort();
     expect(names).toEqual(ALL_TOOLS);
+  });
+
+  describe.each(CHANNEL_ACTIONS)('%s_slack_channel', (action) => {
+    const tool = `${action}_slack_channel`;
+    const actionRefusals = action === 'archive' ? [
+      ['already_archived', 'already archived'],
+      ['cant_archive_general', 'the general channel'],
+      ['cant_archive_required', 'a required channel'],
+      ['restricted_action', 'workspace policy'],
+    ] : [
+      ['channel_frozen', 'a frozen channel'],
+      ['not_archived', 'already active'],
+    ];
+
+    it.each([PUBLIC_CHANNEL, PRIVATE_CHANNEL, PRIVATE_CHANNEL_WITH_C_ID])(
+      'verifies $id and calls only its own write endpoint with the same user identity',
+      async (channel) => {
+        const calls = observeChannelChanges({ ok: true, channel });
+        const result = await client.callTool(tool, { channel: channel.id });
+        expect(result.isError).toBeFalsy();
+        expect(result.json).toEqual({ ok: true, channel: channel.id, is_archived: action === 'archive' });
+        expect(calls).toEqual(['info', action].map(method => ({
+          method, args: { channel: channel.id }, usesUserToken: true,
+        })));
+      },
+    );
+
+    it.each(['#general', 'general', 'D123TEST', 'C123TEST G123TEST', 'C123TEST\n'])(
+      'rejects invalid ID %j without a Slack request', async (channel) => {
+        const calls = observeChannelChanges({ ok: true, channel: PUBLIC_CHANNEL });
+        expect((await client.callTool(tool, { channel })).isError).toBe(true);
+        expect(calls).toEqual([]);
+      },
+    );
+
+    it.each([
+      ['group DM', PRIVATE_CHANNEL.id, { ...PRIVATE_CHANNEL, is_mpim: true }],
+      ['C-prefixed group DM', PUBLIC_CHANNEL.id, { ...PUBLIC_CHANNEL, is_mpim: true }],
+      ['direct message', PRIVATE_CHANNEL.id, { ...PRIVATE_CHANNEL, is_im: true }],
+      ['missing MPIM flag on a group', PRIVATE_CHANNEL.id, { ...PRIVATE_CHANNEL, is_mpim: undefined }],
+      ['missing MPIM flag on a G-prefixed channel', PRIVATE_CHANNEL.id, { id: PRIVATE_CHANNEL.id, is_channel: true }],
+      ['malformed MPIM flag', PRIVATE_CHANNEL.id, { ...PRIVATE_CHANNEL, is_mpim: 0 }],
+      ['different G-prefixed ID', PRIVATE_CHANNEL.id, { ...PRIVATE_CHANNEL, id: 'GOTHER' }],
+      ['different C-prefixed ID', PUBLIC_CHANNEL.id, { ...PUBLIC_CHANNEL, id: 'COTHER' }],
+      ['missing channel type', PRIVATE_CHANNEL.id, { id: PRIVATE_CHANNEL.id, is_mpim: false }],
+      ['missing channel', PRIVATE_CHANNEL.id, undefined],
+    ])('refuses %s after the read and before either write', async (_case, requestedChannel, channel) => {
+      const calls = observeChannelChanges({ ok: true, channel });
+      const result = await client.callTool(tool, { channel: requestedChannel });
+      expect(calls).toEqual([{ method: 'info', args: { channel: requestedChannel }, usesUserToken: true }]);
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({ ok: false, code: 'CHANNEL_LOOKUP_FAILED', next_step: 'list_slack_channels' });
+    });
+
+    it('refuses a bot-only connection without a Slack request', async () => {
+      const calls = observeChannelChanges({ ok: true, channel: PUBLIC_CHANNEL });
+      const botConfig = createSlackConfigDir({ tokens: null });
+      writeManualTokenFile(botConfig, { botToken: 'xoxb-mock' });
+      const bot = await createTestClient({ env: { ...CLIENT_ENV, SLACK_CONFIG_PATH: botConfig.configPath } });
+      try {
+        const result = await bot.callTool(tool, { channel: PUBLIC_CHANNEL.id });
+        expect(result.isError).toBe(true);
+        expect(result.json).toMatchObject({ ok: false, next_step: 'authenticate_slack_workspace' });
+        expect(calls).toEqual([]);
+      } finally {
+        await bot.close();
+        botConfig.cleanup();
+      }
+    });
+
+    it('does not write if Slack refuses the preflight read', async () => {
+      const calls = observeChannelChanges({ ok: false, error: 'missing_scope', needed: 'groups:read' });
+      const result = await client.callTool(tool, { channel: PRIVATE_CHANNEL.id });
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({ ok: false, code: 'missing_scope', needed: 'groups:read', token_role: 'user' });
+      expect(calls.map(call => call.method)).toEqual(['info']);
+    });
+
+    it('points to the user’s channel access when the preflight cannot see it', async () => {
+      const calls = observeChannelChanges({ ok: false, error: 'not_in_channel' });
+      const result = await client.callTool(tool, { channel: PRIVATE_CHANNEL.id });
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({
+        ok: false, code: 'not_in_channel', next_step: 'list_slack_channels', token_role: 'user',
+      });
+      expect(calls.map(call => call.method)).toEqual(['info']);
+    });
+
+    it.each([
+      ['missing_scope', { next_step: 'authenticate_slack_workspace', needed: 'groups:write' }],
+      ['not_authed', { next_step: 'authenticate_slack_workspace' }],
+      ['no_permission', { next_step: 'list_slack_channels', action_required: expect.stringContaining('permission to manage') }],
+      ['access_denied', { next_step: 'list_slack_channels', action_required: expect.stringContaining('permission to manage') }],
+      ['ekm_access_denied', { next_step: 'list_slack_channels', action_required: expect.stringContaining('workspace policy') }],
+      ['invalid_arguments', { next_step: 'list_slack_channels', error: 'Slack refused the channel change.' }],
+      ...actionRefusals.map(([code, reason]) => [code, {
+        next_step: 'list_slack_channels', error: 'Slack refused the channel change.',
+        action_required: expect.stringContaining(reason),
+      }] as const),
+    ])('surfaces Slack’s %s refusal for the user token', async (code, expected) => {
+      const calls = observeChannelChanges({ ok: true, channel: PRIVATE_CHANNEL }, () =>
+        HttpResponse.json({ ok: false, error: code, needed: code === 'missing_scope' ? 'groups:write' : undefined }));
+      const result = await client.callTool(tool, { channel: PRIVATE_CHANNEL.id });
+      expect(calls.map(call => call.method)).toEqual(['info', action]);
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({ ok: false, code, token_role: 'user', ...expected });
+    });
+
+    it.each([
+      ['server error', () => new HttpResponse(null, { status: 503 })],
+      ['malformed receipt', () => HttpResponse.json({ ok: 'true' })],
+      ...['fatal_error', 'internal_error', 'service_unavailable', 'request_timeout',
+        action === 'archive' ? 'channel_frozen' : 'cant_archive_required', '<unknown-provider-error>',
+      ].map(code => [code, () => HttpResponse.json({ ok: false, error: code })] as const),
+    ])('reports an unconfirmed outcome for %s', async (outcome, response) => {
+      const calls = observeChannelChanges({ ok: true, channel: PRIVATE_CHANNEL }, response);
+      const result = await client.callTool(tool, { channel: PRIVATE_CHANNEL.id });
+      expect(result.isError).toBe(true);
+      expect(result.json).toMatchObject({
+        ok: false, code: 'CHANNEL_CHANGE_UNCONFIRMED', channel: PRIVATE_CHANNEL.id,
+        next_step: 'list_slack_channels', action_required: expect.stringContaining(`is_archived for ${PRIVATE_CHANNEL.id}`),
+      });
+      expect(JSON.stringify(result.json)).not.toContain(outcome);
+      expect(calls.map(call => call.method)).toEqual(['info', action]);
+    });
+
+    it('recovers the state of a timed-out write by ID without replaying it', async () => {
+      let isArchived = action !== 'archive';
+      const calls = observeChannelChanges({ ok: true, channel: PRIVATE_CHANNEL }, async () => {
+        isArchived = action === 'archive';
+        await delay(500);
+        return HttpResponse.json({ ok: true });
+      });
+      mswServer.use(http.post(`${SLACK_API_BASE}/conversations.list`, () => HttpResponse.json({
+        ok: true,
+        channels: [{ ...PRIVATE_CHANNEL, name: 'project', is_archived: isArchived }],
+      })));
+      const timedClient = await createTestClient({ env: {
+        ...CLIENT_ENV, SLACK_CONFIG_PATH: cfg.configPath, SLACK_REQUEST_TIMEOUT_MS: '200', SLACK_MAX_RETRIES: '2',
+      } });
+      try {
+        const result = await timedClient.callTool(tool, { channel: PRIVATE_CHANNEL.id });
+        expect(result.isError).toBe(true);
+        expect(result.json).toMatchObject({ code: 'CHANNEL_CHANGE_UNCONFIRMED', channel: PRIVATE_CHANNEL.id });
+        const recovery = await timedClient.callTool('list_slack_channels', { types: 'public_channel,private_channel' });
+        expect(recovery.json).toMatchObject({ channels: [{ id: PRIVATE_CHANNEL.id, is_archived: action === 'archive' }] });
+        expect(calls.map(call => call.method)).toEqual(['info', action]);
+      } finally {
+        await timedClient.close();
+      }
+    });
+  });
+
+  it.each(['concise', 'detailed'])('shows active and archived channel IDs with the same name in %s lists', async (format) => {
+    mswServer.use(http.post(`${SLACK_API_BASE}/conversations.list`, async ({ request }) => {
+      const params = new URLSearchParams(await request.text());
+      expect(params.get('types')).toBe('public_channel,private_channel');
+      expect(params.get('exclude_archived')).toBe('false');
+      const archived = params.get('cursor') === 'next-page';
+      return HttpResponse.json({
+        ok: true,
+        channels: [{ id: archived ? PRIVATE_CHANNEL.id : PUBLIC_CHANNEL.id, name: 'project', is_archived: archived }],
+        response_metadata: { next_cursor: archived ? '' : 'next-page' },
+      });
+    }));
+    const args = { response_format: format, channel_name: 'project', types: 'public_channel,private_channel' };
+    const active = await client.callTool('list_slack_channels', args);
+    expect(active.json).toMatchObject({ channels: [{ id: PUBLIC_CHANNEL.id, is_archived: false }], nextCursor: 'next-page' });
+    const archived = await client.callTool('list_slack_channels', { ...args, cursor: 'next-page' });
+    expect(archived.json).toMatchObject({ channels: [{ id: PRIVATE_CHANNEL.id, is_archived: true }], hasMore: false });
   });
 
   it('advertises only the channel-history watch and returns the declared concise message ID', async () => {

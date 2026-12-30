@@ -24,6 +24,7 @@ export const SLACK_PRODUCTION_API_URLS: string[] = [
   `${SLACK_API_BASE}/chat.deleteScheduledMessage`,
   `${SLACK_API_BASE}/chat.update`,
   `${SLACK_API_BASE}/chat.delete`,
+  `${SLACK_API_BASE}/conversations.archive`,
   `${SLACK_API_BASE}/conversations.create`,
   `${SLACK_API_BASE}/conversations.history`,
   `${SLACK_API_BASE}/conversations.info`,
@@ -32,6 +33,7 @@ export const SLACK_PRODUCTION_API_URLS: string[] = [
   `${SLACK_API_BASE}/conversations.mark`,
   `${SLACK_API_BASE}/conversations.open`,
   `${SLACK_API_BASE}/conversations.replies`,
+  `${SLACK_API_BASE}/conversations.unarchive`,
   `${SLACK_API_BASE}/files.info`,
   `${SLACK_API_BASE}/files.getUploadURLExternal`,
   `${SLACK_API_BASE}/files.completeUploadExternal`,
@@ -138,7 +140,7 @@ export function createSlackHandlers() {
       HttpResponse.json({
         ok: true,
         channels: [
-          { id: 'C123TEST', name: 'general', is_private: false, num_members: 10 },
+          { id: 'C123TEST', name: 'general', is_private: false, is_archived: false, num_members: 10 },
         ],
         response_metadata: { next_cursor: '' },
       }),
@@ -178,6 +180,8 @@ export function createSlackHandlers() {
         response_metadata: { next_cursor: '' },
       }),
     ),
+    http.post(`${SLACK_API_BASE}/conversations.archive`, () => HttpResponse.json({ ok: true })),
+    http.post(`${SLACK_API_BASE}/conversations.unarchive`, () => HttpResponse.json({ ok: true })),
     http.post(`${SLACK_API_BASE}/conversations.create`, async ({ request }) => {
       const body = await request.text();
       const params = new URLSearchParams(body);

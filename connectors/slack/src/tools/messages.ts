@@ -1075,7 +1075,7 @@ Posted as the user — messages are editable in Slack.`,
     },
     withLiteralSend(async (args, markDispatched) => {
       const expectedUserId = args.expected_user_id;
-      const userClient = await getSlackUserClient({ forLiteralDelivery: expectedUserId !== undefined });
+      const userClient = await getSlackUserClient({ disableRetries: expectedUserId !== undefined });
       if (!userClient) {
         return errorJson({
           ...(expectedUserId !== undefined ? { code: 'sender_unverified' } : {}),
@@ -1165,7 +1165,7 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
       }
       const client = ownApp
         ? await getSlackClient()
-        : await getSlackUserClient({ forLiteralDelivery: expectedUserId !== undefined });
+        : await getSlackUserClient({ disableRetries: expectedUserId !== undefined });
       if (!client) {
         return errorJson({
           ...(expectedUserId !== undefined ? { code: 'sender_unverified' } : {}),

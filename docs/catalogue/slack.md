@@ -15,7 +15,7 @@ Slack workspace MCP server — channels, messages, threads, reactions, users, fi
 |-------|-------|
 | Version | 0.3.18 |
 | Auth | OAuth (host-orchestrated) (`SLACK_CLIENT_SECRET`) |
-| Tools | 39 (messages, channels, threads, users, files, pins) |
+| Tools | 41 (messages, channels, threads, users, files, pins) |
 | Surface | cloud API |
 
 ## Evidence

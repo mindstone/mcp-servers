@@ -13,7 +13,7 @@ Permission errors include Slack's `needed` and `provided` scope names so the hos
 
 - **Version:** [0.3.18](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-slack)
 - **Auth:** OAuth (host-orchestrated) ([`SLACK_CLIENT_SECRET`](./server.json))
-- **Tools:** [39](./src/tools/) (messages, channels, threads, users, files, pins)
+- **Tools:** [41](./src/tools/) (messages, channels, threads, users, files, pins)
 - **Surface:** cloud-api
 - **Machine-readable:** [`STATUS.json`](./STATUS.json)
 
@@ -230,7 +230,7 @@ New credentials returned by a refresh remain cached if saving fails. The first f
 
 After a successful refresh, the provider re-reads the token file to check that the connection has not changed before saving. If this read fails, the fresh credentials stay in memory, the file error propagates, and no save is attempted until a later request can check the connection. Another process may still change the file between this check and the write. Restarting before a successful save can still lose unsaved credentials. File downloads preserve credential-acquisition errors and keep the metadata request's credential role without replaying under another role.
 
-## Tools (39)
+## Tools (41)
 
 ### Authentication
 - `authenticate_slack_workspace` — Returns structured auth_required response; the host drives OAuth.
@@ -280,12 +280,16 @@ When sending is blocked by your settings, your organization or security policy, 
 Send requests declare `_meta: { 'mcp-app/cardOutcome': 'sent' }` to supporting hosts.
 
 ### Channels
-- `list_slack_channels` — List channels (filterable, paginated).
+- `list_slack_channels` — List channels and their archive state (`is_archived`). Set `types` to `public_channel,private_channel` to include private channels you can access. Follow the cursor when the target is on a later page.
 - `get_slack_channel_history` — Get recent messages from a channel.
 - `create_slack_channel` — Create a new channel (public or private).
+- `archive_slack_channel` — Archive a public or private channel by exact ID. This stops new messages and keeps its history. Slack posts a system message in the channel.
+- `unarchive_slack_channel` — Restore an archived channel by exact ID. Slack adds the connected user to the channel and posts a system message there.
 - `mark_slack_channel_as_read` — Mark messages read up to a timestamp.
 - `get_slack_unread_messages` — Get unread messages based on your read position.
 - `invite_user_to_channel` — Add users to a channel (bulk).
+
+Archiving and restoring use the connected Slack user account and follow Slack workspace permissions. If Slack does not confirm the change, check `is_archived` for the same channel ID before trying again.
 
 The channel history tool offers a watch for new posts in a channel such as
 `#project-updates`, with an optional keyword. It includes replies also posted

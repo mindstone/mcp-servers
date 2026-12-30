@@ -1,7 +1,10 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
-import { errorJson, slackTsToDatetime, withErrorHandling } from '../utils.js';
+import {
+  errorJson, isMissingScopeError, isRateLimitError, isTokenExpiredError, slackTsToDatetime, withErrorHandling,
+} from '../utils.js';
 import { getSlackReaderClient, getSlackUserClient } from '../client.js';
+import { ConnectorError } from '../types.js';
 import {
   enrichMessageWithUserInfo,
   extractUserIdsFromMessages,
@@ -14,6 +17,131 @@ import { wrapUntrusted } from '../untrusted-content.js';
 import { channelHistoryWatchTriggers } from './watchTriggers.js';
 
 const RESPONSE_FORMAT_ENUM = z.enum(['concise', 'detailed']).optional();
+const CHANNEL_ARCHIVED = z.boolean();
+const EXACT_CHANNEL_ID = z.string().regex(/^[CG][A-Z0-9]+$/);
+const CHANNEL_CHANGE_CONFIG = {
+  inputSchema: z.object({
+    channel: EXACT_CHANNEL_ID.describe('Exact Slack channel ID from list_slack_channels'),
+  }).strict(),
+  annotations: {
+    readOnlyHint: false,
+    destructiveHint: true,
+    idempotentHint: false,
+    openWorldHint: true,
+  },
+};
+const CHANNEL_CHANGE_RECEIPT = z.object({ ok: z.literal(true) });
+const CHANNEL_CHANGE_TARGET = CHANNEL_CHANGE_RECEIPT.extend({
+  channel: z.object({
+    id: EXACT_CHANNEL_ID,
+    is_channel: z.boolean().optional(),
+    is_group: z.boolean().optional(),
+    is_im: z.literal(false).optional(),
+    is_mpim: z.literal(false).optional(),
+  }),
+});
+
+const CHANNEL_PLATFORM_ERROR = z.object({
+  // Match the SDK's PlatformError code without loading the SDK in hosts that supply the client.
+  code: z.literal('slack_webapi_platform_error'),
+  data: z.object({ error: z.string() }),
+});
+
+// Some Slack platform errors (such as fatal_error) may follow an applied write.
+const COMMON_CHANNEL_REFUSALS = [
+  'access_denied', 'accesslimited', 'channel_not_found', 'deprecated_endpoint',
+  'ekm_access_denied', 'enterprise_is_restricted', 'invalid_arg_name', 'invalid_arguments',
+  'invalid_array_arg', 'invalid_charset', 'invalid_form_data', 'invalid_post_type',
+  'method_deprecated', 'method_not_supported_for_channel_type', 'missing_argument', 'missing_post_type',
+  'no_permission', 'not_authed', 'not_in_channel', 'org_login_required',
+  'team_access_not_granted', 'team_added_to_org', 'two_factor_setup_required',
+] as const;
+const CHANNEL_CHANGE_REFUSALS = {
+  archive: z.enum([
+    ...COMMON_CHANNEL_REFUSALS, 'already_archived', 'cant_archive_general', 'cant_archive_required', 'restricted_action',
+  ]),
+  unarchive: z.enum([...COMMON_CHANNEL_REFUSALS, 'channel_frozen', 'not_archived']),
+};
+
+function channelRefusalGuidance(code: string): string {
+  switch (code) {
+    case 'no_permission':
+    case 'access_denied':
+    case 'team_access_not_granted':
+    case 'not_in_channel':
+      return 'Check whether the connected Slack user has access and permission to manage this channel.';
+    case 'restricted_action':
+    case 'ekm_access_denied':
+    case 'enterprise_is_restricted':
+      return 'Slack workspace policy blocks this change. Check with a workspace admin.';
+    case 'cant_archive_general':
+      return 'Slack does not allow archiving the general channel.';
+    case 'cant_archive_required':
+      return 'Slack does not allow archiving a required channel.';
+    case 'channel_frozen':
+      return 'Slack does not allow restoring a frozen channel.';
+    case 'already_archived':
+      return 'This channel is already archived.';
+    case 'not_archived':
+      return 'This channel is already active.';
+    case 'channel_not_found':
+      return 'Check the exact channel ID and the connected Slack user’s access.';
+    case 'method_not_supported_for_channel_type':
+      return 'Slack does not support this change for this type of channel.';
+    case 'not_authed':
+      return 'Reconnect your Slack user account.';
+    default:
+      return 'Check the Slack refusal code for what needs to change before trying again.';
+  }
+}
+
+function changeChannelArchiveState(action: 'archive' | 'unarchive') {
+  return withErrorHandling(async ({ channel }: { channel: string }) => {
+    const userClient = await getSlackUserClient({ disableRetries: true });
+    if (!userClient) {
+      throw new ConnectorError('Managing channels requires a Slack user account.', 'NOT_CONNECTED',
+        'Connect your Slack user account to manage channels.');
+    }
+
+    const response = await userClient.conversations.info({ channel }).catch((error: unknown) => {
+      const code = CHANNEL_PLATFORM_ERROR.safeParse(error).data?.data.error;
+      if (code === 'not_in_channel' || code === 'channel_not_found') {
+        throw new ConnectorError('Slack could not find this channel for the connected user.', code,
+          'Check your Slack user’s access and the exact channel ID.', { channel }, 'list_slack_channels');
+      }
+      throw error;
+    });
+    const info = CHANNEL_CHANGE_TARGET.safeParse(response).data?.channel;
+    // G-prefixed and legacy group IDs can also identify group DMs. Require explicit disambiguation.
+    if (info?.id !== channel || !(info.is_channel || info.is_group) ||
+        ((channel.startsWith('G') || info.is_group) && info.is_mpim !== false)) {
+      throw new ConnectorError('Slack did not confirm a public or private channel with this ID.',
+        'CHANNEL_LOOKUP_FAILED', 'Check the exact channel ID in the connected workspace.');
+    }
+
+    try {
+      const result = action === 'archive'
+        ? await userClient.conversations.archive({ channel })
+        : await userClient.conversations.unarchive({ channel });
+      if (CHANNEL_CHANGE_RECEIPT.safeParse(result).success) {
+        return JSON.stringify({ ok: true, channel, is_archived: action === 'archive' });
+      }
+    } catch (error) {
+      if (isMissingScopeError(error) || isTokenExpiredError(error) || isRateLimitError(error)) throw error;
+      const slackCode = CHANNEL_PLATFORM_ERROR.safeParse(error).data?.data.error;
+      const refusalCode = CHANNEL_CHANGE_REFUSALS[action].safeParse(slackCode).data;
+      if (refusalCode) {
+        const nextStep = refusalCode === 'not_authed' ? 'authenticate_slack_workspace' : 'list_slack_channels';
+        throw new ConnectorError('Slack refused the channel change.', refusalCode,
+          channelRefusalGuidance(refusalCode), { channel }, nextStep);
+      }
+    }
+
+    throw new ConnectorError('Slack did not confirm the channel change.', 'CHANNEL_CHANGE_UNCONFIRMED',
+      `Use list_slack_channels with types="public_channel,private_channel". Follow the cursor if needed and check is_archived for ${channel} before trying again.`,
+      { channel }, 'list_slack_channels');
+  }, { tokenRole: 'user' });
+}
 
 export function registerChannelTools(server: McpServer): void {
   // ---------------------------------------------------------------------
@@ -22,7 +150,9 @@ export function registerChannelTools(server: McpServer): void {
   server.registerTool(
     'list_slack_channels',
     {
-      description: `List all channels in the connected Slack workspace.
+      description: `List channels in the connected Slack workspace, including archived channels.
+Check is_archived to tell them apart. Set types to public_channel,private_channel
+to include private channels you can access.
 
 WARNING: channel_name filter only applies to the current page. For workspaces
 with 100+ channels, use list_slack_channels with limit=1000 and paginate via
@@ -51,6 +181,7 @@ auto-paginates the lookup).`,
       const result = await reader.conversations.list({
         limit: args.limit || 100,
         types: args.types || 'public_channel',
+        exclude_archived: false,
         cursor: args.cursor,
       });
       const isConcise = args.response_format === 'concise';
@@ -58,6 +189,7 @@ auto-paginates the lookup).`,
       let channels = result.channels?.map((ch) => ({
         id: ch.id,
         name: ch.name,
+        is_archived: CHANNEL_ARCHIVED.safeParse(ch.is_archived).data,
         ...(isConcise
           ? {}
           : {
@@ -235,6 +367,24 @@ Note: name_taken includes archived channels. Workspace settings may prevent crea
         message: `Created ${isPrivate ? 'private' : 'public'} channel #${result.channel?.name}`,
       });
     }),
+  );
+
+  server.registerTool(
+    'archive_slack_channel',
+    {
+      ...CHANNEL_CHANGE_CONFIG,
+      description: 'Archive a public or private Slack channel by exact ID. This stops new messages and keeps its history. Slack posts a system message in the channel.',
+    },
+    changeChannelArchiveState('archive'),
+  );
+
+  server.registerTool(
+    'unarchive_slack_channel',
+    {
+      ...CHANNEL_CHANGE_CONFIG,
+      description: 'Restore an archived public or private Slack channel by exact ID. Slack adds the connected user to the channel and posts a system message there.',
+    },
+    changeChannelArchiveState('unarchive'),
   );
 
   // ---------------------------------------------------------------------
