@@ -16,6 +16,12 @@ to end the label early.
 
 ## [Unreleased]
 
+## [0.4.4] - 2026-12-30
+
+### Changed
+
+- Check mail sign-in for IMAP and SMTP separately without opening or sending mail.
+
 ### Added
 
 - Check the configured IMAP and SMTP sign-in separately without fetching or sending mail.

@@ -7,7 +7,7 @@ Email IMAP/SMTP MCP server for Model Context Protocol hosts. Read, search, send,
 
 ## Status
 
-- **Version:** [0.4.3](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-email-imap)
+- **Version:** [0.4.4](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-email-imap)
 - **Auth:** App password ([`EMAIL_IMAP_PASSWORD`](./server.json))
 - **Tools:** [18](./src/tools/) (sign-in, mailbox, messages, drafts, send)
 - **Surface:** local-protocol

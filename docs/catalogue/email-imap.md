@@ -13,7 +13,7 @@ Email IMAP/SMTP MCP server for Model Context Protocol hosts. Read, search, send,
 
 | Field | Value |
 |-------|-------|
-| Version | 0.4.3 |
+| Version | 0.4.4 |
 | Auth | API key (`EMAIL_IMAP_PASSWORD`) |
 | Tools | 18 (sign-in, mailbox, messages, drafts, send) |
 | Surface | local protocol |
