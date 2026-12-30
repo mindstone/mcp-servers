@@ -1,6 +1,6 @@
 {
   "id": "bundled-browserbase",
-  "name": "Cloud Browser",
+  "name": "Browserbase",
   "description": "Browsers in the cloud, run by Browserbase, for web tasks that run while nobody is at this computer, such as scheduled automations. Keeps sign-ins for later tasks, and can also fetch and search the web. Billed per session by Browserbase (one-minute minimum). 'Open a browser session and give me the live view link'.",
   "category": "productivity",
   "icon": "globe",
