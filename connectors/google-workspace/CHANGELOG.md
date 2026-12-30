@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.4] - 2026-12-30
+
+### Changed
+
+- Read Google Forms and responses with existing full Drive access. Include the sender in Gmail subject watches when available.
+
 ### Fixed
 
 - Gmail subject watches include the sender when Gmail provides it.
