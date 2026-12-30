@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Added
+
+- `salesforce_delete_record` deletes one known record within the signed-in user's Salesforce permissions, with explicit refusal and unknown-outcome messages.
+
 ## [0.4.2] - 2026-12-16
 
 ### Changed

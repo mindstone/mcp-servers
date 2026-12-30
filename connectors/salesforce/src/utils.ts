@@ -426,7 +426,7 @@ export function formatVendorErrors(errors: unknown): string {
 /**
  * 15- or 18-character alphanumeric Salesforce record ID.
  */
-const SALESFORCE_ID_SHAPE = /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/;
+export const SALESFORCE_ID_SHAPE = /^[a-zA-Z0-9]{15}(?:[a-zA-Z0-9]{3})?$/;
 
 /**
  * The structural exemption applies ONLY when a `*Id`-keyed value actually has

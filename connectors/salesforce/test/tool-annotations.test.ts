@@ -69,6 +69,7 @@ describe('write-tool safety annotations (invariant #7)', () => {
       'salesforce_create_note',
       'salesforce_create_record',
       'salesforce_update_record',
+      'salesforce_delete_record',
     ];
     for (const name of WRITE_TOOLS) {
       const tool = byName.get(name);
@@ -76,6 +77,11 @@ describe('write-tool safety annotations (invariant #7)', () => {
       expect(tool?.annotations?.readOnlyHint, `${name} must not claim readOnly`).toBe(false);
       expect(tool?.annotations?.destructiveHint, `${name} must be marked destructive`).toBe(true);
     }
+
+    expect(byName.get('salesforce_delete_record')?.annotations).toMatchObject({
+      idempotentHint: false,
+      openWorldHint: true,
+    });
 
     // Read tools keep their non-destructive annotation.
     const READ_TOOLS = ['salesforce_get_contacts', 'salesforce_search', 'salesforce_run_report', 'salesforce_get_notes'];

@@ -16,6 +16,7 @@ const EXPECTED_TOOLS = [
   'salesforce_create_opportunity',
   'salesforce_create_record',
   'salesforce_create_task',
+  'salesforce_delete_record',
   'salesforce_describe_object',
   'salesforce_disconnect_account',
   'salesforce_get_accounts',
@@ -54,7 +55,7 @@ describe('Smoke test — Salesforce MCP server', () => {
     vi.unstubAllEnvs();
   });
 
-  it('should register all 37 tools via MCP protocol', async () => {
+  it('should register all 38 tools via MCP protocol', async () => {
     mswServer.use(...createSalesforceHandlers());
     tempConfig = createTempConfig({
       accounts: [{ id: 'test-user', username: 'test@example.com', connected_at: new Date().toISOString() }],
@@ -84,7 +85,7 @@ describe('Smoke test — Salesforce MCP server', () => {
     const toolsResult = await testClient.client.listTools();
     const toolNames = toolsResult.tools.map((t) => t.name).sort();
 
-    expect(toolsResult.tools).toHaveLength(37);
+    expect(toolsResult.tools).toHaveLength(38);
     expect(toolNames).toEqual(EXPECTED_TOOLS);
   });
 
@@ -145,6 +146,7 @@ describe('Smoke test — Salesforce MCP server', () => {
     ];
 
     const destructiveTools = [
+      'salesforce_delete_record',
       'salesforce_disconnect_account',
       'salesforce_update_account',
       'salesforce_update_case',

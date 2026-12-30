@@ -1,7 +1,9 @@
 import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { Connection, HttpResponse, Schema } from 'jsforce';
+import { HttpApi } from 'jsforce/lib/http-api.js';
 import { z } from 'zod';
 import { NO_UNDECLARED_KEYS } from '../input-schema-meta.js';
-import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg, queryRecordsReply, SALESFORCE_MAX_RECORDS_PER_RESPONSE, LIMIT_DESCRIPTION } from '../utils.js';
+import { withErrorHandling, validateObjectName, validateFields, isValidQueryFieldName, escapeSOQL, escapeSOQLLike, SOQL_DATE_LITERAL, ALLOWED_FILTER_OPERATORS, validateAndMergeCustomFields, checkSaveResult, formatVendorErrors, sanitizeRecords, sanitizeExternalData, requireArg, queryRecordsReply, SALESFORCE_MAX_RECORDS_PER_RESPONSE, SALESFORCE_ID_SHAPE, LIMIT_DESCRIPTION } from '../utils.js';
 import { withConnection } from '../client.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 import { ConnectorError, type SaveResult } from '../types.js';
@@ -202,6 +204,78 @@ function queryLocator(nextRecordsUrl: string): string {
   return match[1];
 }
 
+const DELETE_REFUSAL_CODES = new Set([
+  'DELETE_FAILED', 'CANNOT_DELETE_ENTITY', 'DEPENDENCY_EXISTS', 'ENTITY_IS_DELETED',
+  'INSUFFICIENT_ACCESS', 'INSUFFICIENT_ACCESS_OR_READONLY',
+  'INSUFFICIENT_ACCESS_ON_CROSS_REFERENCE_ENTITY', 'INVALID_CROSS_REFERENCE_KEY',
+  'INVALID_ID_FIELD', 'INVALID_TYPE', 'MALFORMED_ID', 'NOT_FOUND',
+  'FIELD_CUSTOM_VALIDATION_EXCEPTION', 'METHOD_NOT_ALLOWED', 'UNABLE_TO_LOCK_ROW',
+  'ERROR_HTTP_400', 'ERROR_HTTP_403', 'ERROR_HTTP_404', 'ERROR_HTTP_405',
+]);
+
+function deleteOutcomeUnknown(): ConnectorError {
+  return new ConnectorError(
+    'Salesforce did not confirm whether the record was deleted.',
+    'DELETE_OUTCOME_UNKNOWN',
+    'The record may have been deleted. Look it up by ID before trying again.',
+  );
+}
+
+class DeleteSessionRejected extends Error {}
+
+class DeleteHttpApi extends HttpApi<Schema> {
+  // JSforce's automatic 401 resend is separate from the transport retry policy.
+  override getRefreshDelegate() {
+    return undefined;
+  }
+
+  override async getError(response: HttpResponse): Promise<Error> {
+    const error = await super.getError(response);
+    const code = 'errorCode' in error ? error.errorCode : undefined;
+    const status = response.statusCode;
+    if (status === 401 && code === 'INVALID_SESSION_ID' && this.isSessionExpired(response)) {
+      return new DeleteSessionRejected('INVALID_SESSION_ID');
+    }
+    if (status === 401 || (status >= 400 && status < 500 && typeof code === 'string' && DELETE_REFUSAL_CODES.has(code))) {
+      return new ConnectorError(
+        'Salesforce refused to delete the record.',
+        'DELETE_REFUSED',
+        'Check the record by ID, your Salesforce Delete permission, and any dependencies before trying again.',
+      );
+    }
+    return deleteOutcomeUnknown();
+  }
+}
+
+async function deleteRecord(conn: Connection, path: string): Promise<ConnectorError | undefined> {
+  // Only JSforce's HTTP 204 path returns this exact object.
+  const deleted = {};
+  const api = new DeleteHttpApi(conn, {
+    followRedirect: false, retry: { maxRetries: 0, methods: [] }, noContentResponse: deleted,
+  });
+  const send = async () => {
+    try {
+      const response = await api.request<unknown>({ method: 'DELETE', url: conn._normalizeUrl(path) });
+      return response === deleted ? undefined : deleteOutcomeUnknown();
+    } catch (error) {
+      if (error instanceof DeleteSessionRejected || error instanceof ConnectorError) return error;
+      return deleteOutcomeUnknown();
+    }
+  };
+
+  const refresh = conn._refreshDelegate;
+  await refresh?.waitRefresh();
+  const sentAt = Date.now();
+  let outcome = await send();
+  if (outcome instanceof DeleteSessionRejected && refresh) {
+    await refresh.refresh(sentAt);
+    outcome = await send();
+  }
+  // Reuse shared reconnect guidance and cache handling for rejected sessions.
+  if (outcome instanceof DeleteSessionRejected) throw outcome;
+  return outcome;
+}
+
 export function registerQueryTools(server: McpServer): void {
   server.registerTool(
     'salesforce_query',
@@ -347,6 +421,30 @@ export function registerQueryTools(server: McpServer): void {
         checkSaveResult(result, `Failed to update ${args.object_name} record`);
         return JSON.stringify({ ok: true, status: 'success', object: args.object_name, id: recordId });
       });
+    }),
+  );
+
+  server.registerTool(
+    'salesforce_delete_record',
+    {
+      description: 'Delete one Salesforce record by object API name and exact record ID. Related records may also be deleted, and restoration is not always possible.',
+      inputSchema: z.strictObject({
+        object_name: z.string().min(1).describe('sObject API name (e.g., Account, Invoice__c)'),
+        id: z.string().regex(SALESFORCE_ID_SHAPE).describe('Exact 15- or 18-character Salesforce record ID'),
+      }).meta(NO_UNDECLARED_KEYS),
+      annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
+    },
+    withErrorHandling(async (args) => {
+      validateObjectName(args.object_name);
+      try {
+        // A concurrent renewal failure must not replace a classified DELETE outcome.
+        const outcome = await withConnection(undefined, conn => deleteRecord(conn, `/sobjects/${args.object_name}/${args.id}`));
+        if (outcome) throw outcome;
+        return JSON.stringify({ ok: true, status: 'success', object: args.object_name, id: args.id });
+      } catch (error) {
+        if (error instanceof ConnectorError) throw error;
+        throw deleteOutcomeUnknown();
+      }
     }),
   );
 

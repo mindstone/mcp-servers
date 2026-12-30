@@ -11,7 +11,7 @@ Salesforce CRM MCP server — accounts, contacts, opportunities, leads, tasks, u
 
 - **Version:** [0.4.2](./CHANGELOG.md) · [npm](https://www.npmjs.com/package/@mindstone/mcp-server-salesforce)
 - **Auth:** OAuth (local 127.0.0.1 callback) or static access token ([`SALESFORCE_CLIENT_SECRET`](./server.json), [`SALESFORCE_ACCESS_TOKEN`](./server.json))
-- **Tools:** [37](./src/tools/) (accounts, contacts, opportunities, leads, tasks, cases, events, search, notes, campaigns, reports, query)
+- **Tools:** [38](./src/tools/) (accounts, contacts, opportunities, leads, tasks, cases, events, search, notes, campaigns, reports, query)
 - **Surface:** cloud-api
 - **Machine-readable:** [`STATUS.json`](./STATUS.json)
 
@@ -135,7 +135,7 @@ Then call `salesforce_connect_account` to start the OAuth flow.
 - `SALESFORCE_OAUTH_PORT` — OAuth callback port (`0` = OS-assigned; default: `0`)
 - `SALESFORCE_OAUTH_SCOPES` — Space-separated OAuth scopes. Leave unset to use the connector default.
 
-## Available Tools (37)
+## Available Tools (38)
 
 ### Account Management
 - `salesforce_connect_account` — Connect a Salesforce account via OAuth
@@ -202,7 +202,10 @@ Then call `salesforce_connect_account` to start the OAuth flow.
 ### Generic CRUD
 - `salesforce_create_record` — Create any Salesforce record
 - `salesforce_update_record` — Update any Salesforce record
+- `salesforce_delete_record` — Delete one known Salesforce record by `object_name` and exact `id` (15 or 18 alphanumeric characters). Requires the signed-in user's Salesforce Delete permission for the object and record. Related records may also be deleted, and restoration is not always possible.
 - `salesforce_get_records` — Query any Salesforce object
+
+Deletion uses Salesforce's standard single-record REST DELETE. A successful response means Salesforce confirmed deletion. `DELETE_REFUSED` means Salesforce explicitly refused the operation. `DELETE_OUTCOME_UNKNOWN` means the deletion may have happened. Look up the record by ID before attempting another delete. The connector does not retry uncertain deletion requests.
 
 ## Security notes
 

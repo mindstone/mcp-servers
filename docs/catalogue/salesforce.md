@@ -15,7 +15,7 @@ Salesforce CRM MCP server — accounts, contacts, opportunities, leads, tasks, u
 |-------|-------|
 | Version | 0.4.2 |
 | Auth | OAuth (local 127.0.0.1 callback) (`SALESFORCE_CLIENT_SECRET`, `SALESFORCE_ACCESS_TOKEN`) |
-| Tools | 37 (accounts, contacts, opportunities, leads, tasks, cases, events, search, notes, campaigns, reports, query) |
+| Tools | 38 (accounts, contacts, opportunities, leads, tasks, cases, events, search, notes, campaigns, reports, query) |
 | Surface | cloud API |
 
 ## Evidence
