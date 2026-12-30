@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.8.0] - 2026-12-30
+
+### Changed
+
+- Support Inbox replies, private notes, conversation actions, CRM history and eligible marketing drafts and list campaigns; denied Help Desk replies return unsent text and ticket link.
+
 ### Added
 
 - Browse support conversations, reply by email, leave internal notes and manage thread status and assignment.
