@@ -213,6 +213,8 @@ The ID selects the record within the account active when the call starts. Record
 
 Deletion uses Salesforce's standard single-record REST DELETE. A successful response means Salesforce confirmed deletion. `DELETE_REFUSED` means Salesforce explicitly refused the operation. `DELETE_OUTCOME_UNKNOWN` means the deletion may have happened. Look up the record by ID in the same Salesforce account before attempting another delete. The connector does not retry uncertain deletion requests.
 
+If the connector receives cancellation before it dispatches the DELETE, it stops the deletion. An already dispatched DELETE may still take effect. Check the record by ID in the same Salesforce account before trying again.
+
 ## Security notes
 
 - The standalone OAuth callback server binds to `127.0.0.1`; it does not honour environment overrides that would expose the callback beyond loopback.

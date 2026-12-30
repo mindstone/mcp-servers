@@ -294,6 +294,7 @@ class RecordHttpApi extends HttpApi<Schema> {
 async function deleteRecord(
   conn: Connection,
   args: { current_name: string; object_name: string; id: string },
+  signal: AbortSignal,
 ): Promise<ConnectorError | undefined> {
   const path = `/sobjects/${args.object_name}/${args.id}`;
   const read = new RecordHttpApi(conn, 'GET');
@@ -325,9 +326,11 @@ async function deleteRecord(
         'Read the Id and Name fields for this ID. Use the exact Name without any wrapper.',
       );
     }
-    // JSforce reads the connection's token at dispatch. A concurrent renewal
-    // must not move this write to a different grant or instance.
-    if (!token || conn.accessToken !== token || conn._normalizeUrl(path) !== url || refresh?.isRefreshing()) {
+    // Check cancellation at dispatch, including after renewal. JSforce reads
+    // the connection's token here, so renewal must not move the write to a
+    // different grant or instance.
+    if (signal.aborted || !token || conn.accessToken !== token ||
+        conn._normalizeUrl(path) !== url || refresh?.isRefreshing()) {
       return recordCheckFailed();
     }
     try {
@@ -510,11 +513,11 @@ export function registerQueryTools(server: McpServer): void {
       }).meta(NO_UNDECLARED_KEYS),
       annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
     },
-    withErrorHandling(async (args) => {
+    withErrorHandling(async (args, extra: { signal: AbortSignal }) => {
       validateObjectName(args.object_name);
       try {
         // A concurrent renewal failure must not replace a classified DELETE outcome.
-        const outcome = await withConnection(undefined, conn => deleteRecord(conn, args));
+        const outcome = await withConnection(undefined, conn => deleteRecord(conn, args, extra.signal));
         if (outcome) throw outcome;
         return JSON.stringify({ ok: true, status: 'success', object: args.object_name, id: args.id });
       } catch (error) {

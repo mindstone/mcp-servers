@@ -4,7 +4,7 @@ import { ConnectorError } from './types.js';
 import { wrapUntrusted } from './untrusted-content.js';
 import { getFieldSuggestions } from './field-suggestions.js';
 
-type ToolHandler<T> = (args: T, extra: unknown) => Promise<CallToolResult>;
+type ToolHandler<T, Context> = (args: T, extra: Context) => Promise<CallToolResult>;
 
 /**
  * Salesforce's own ceiling, used as ours: a REST query returns at most 2,000
@@ -167,9 +167,9 @@ export function limitReplySize(transport: Transport): Transport {
 }
 
 /** Wraps a tool handler with standard error handling. */
-export function withErrorHandling<T>(
-  fn: (args: T, extra: unknown) => Promise<string>,
-): ToolHandler<T> {
+export function withErrorHandling<T, Context = unknown>(
+  fn: (args: T, extra: Context) => Promise<string>,
+): ToolHandler<T, Context> {
   return async (args, extra) => {
     try {
       return { content: [{ type: 'text', text: await fn(args, extra) }] };

@@ -1,6 +1,8 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { McpServer, type RegisteredTool } from '@modelcontextprotocol/sdk/server/mcp.js';
+import type { CallToolResult } from '@modelcontextprotocol/sdk/types.js';
 import { http, HttpResponse } from 'msw';
 import { createTempConfig, type TempConfigResult } from '@mindstone/mcp-test-harness';
 import { mswServer } from './helpers/setup.js';
@@ -40,9 +42,42 @@ const renewedDelete = { method: 'DELETE', url: renewedUrl, authorization: 'Beare
 const firstDelete = { method: 'DELETE', url: deleteUrl(), authorization: 'Bearer fixture-access' };
 const renewal = { method: 'POST', url: TOKEN_URL, authorization: null };
 
+function deferred() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+function holdResponse() {
+  const entered = deferred();
+  const release = deferred();
+  return {
+    entered: entered.promise,
+    release: release.resolve,
+    async respond(response: () => Response | Promise<Response>): Promise<Response> {
+      entered.resolve();
+      await release.promise;
+      return response();
+    },
+  };
+}
+
+// Bound fixture failures so the held response can be released before Vitest's timeout.
+async function awaitFixture<T>(promise: Promise<T>, description: string): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  try {
+    return await Promise.race([promise, new Promise<never>((_, reject) => {
+      timer = setTimeout(() => reject(new Error(`Fixture timed out: ${description}`)), 4_000);
+    })]);
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
 describe('salesforce_delete_record', () => {
   let client: McpTestClient;
   let config: TempConfigResult;
+  let deleteTool: RegisteredTool;
   let requests: Array<{ method: string; url: string; authorization: string | null }>;
   let respond: (request: Request) => Response | Promise<Response>;
 
@@ -68,15 +103,23 @@ describe('salesforce_delete_record', () => {
         } },
       ],
     });
-    client = await createTestClient({ env: {
-      SALESFORCE_CONFIG_DIR: config.configPath,
-      SALESFORCE_CLIENT_ID: 'fixture-client',
-      SALESFORCE_CLIENT_SECRET: 'fixture-client-secret',
-      SALESFORCE_ACCESS_TOKEN: '',
-      SALESFORCE_INSTANCE_URL: '',
-      MCP_HOST_BRIDGE_STATE: '',
-      MCP_RENEWAL_COORDINATOR_STATE: '',
-    } });
+    const registration = vi.spyOn(McpServer.prototype, 'registerTool');
+    try {
+      client = await createTestClient({ env: {
+        SALESFORCE_CONFIG_DIR: config.configPath,
+        SALESFORCE_CLIENT_ID: 'fixture-client',
+        SALESFORCE_CLIENT_SECRET: 'fixture-client-secret',
+        SALESFORCE_ACCESS_TOKEN: '',
+        SALESFORCE_INSTANCE_URL: '',
+        MCP_HOST_BRIDGE_STATE: '',
+        MCP_RENEWAL_COORDINATOR_STATE: '',
+      } });
+      const index = registration.mock.calls.findIndex(([name]) => name === TOOL);
+      expect(index).toBeGreaterThanOrEqual(0);
+      deleteTool = registration.mock.results[index].value;
+    } finally {
+      registration.mockRestore();
+    }
   });
 
   afterEach(async () => {
@@ -89,6 +132,90 @@ describe('salesforce_delete_record', () => {
     const url = deleteUrl(objectName, id);
     expect(requests).toEqual([readRequest(url), { method: 'DELETE', url, authorization: 'Bearer fixture-access' }]);
   }
+
+  async function cancelWhileHeld(held: ReturnType<typeof holdResponse>, whileCancelled?: () => Promise<void>) {
+    // Observe the actual registered handler, whose result the SDK suppresses after cancellation.
+    const handler = vi.spyOn(deleteTool as {
+      handler: (args: typeof TARGET, extra: { signal: AbortSignal }) => Promise<CallToolResult>;
+    }, 'handler');
+    const controller = new AbortController();
+    const clientOutcome = client.client.callTool({ name: TOOL, arguments: TARGET }, undefined, {
+      signal: controller.signal,
+    }).then(() => 'resolved', () => 'rejected');
+    let result: Promise<CallToolResult> | undefined;
+    try {
+      await awaitFixture(Promise.race([held.entered, clientOutcome.then(() => {
+        throw new Error('Tool call finished before the held response was entered');
+      })]), 'held response entry');
+      expect(handler).toHaveBeenCalledTimes(1);
+      const signal = handler.mock.calls[0][1].signal;
+      result = handler.mock.results[0].value;
+      expect(signal.aborted).toBe(false);
+      const serverAborted = new Promise<void>(resolve => {
+        signal.addEventListener('abort', () => resolve(), { once: true });
+      });
+      controller.abort();
+      await awaitFixture(serverAborted, 'server cancellation');
+      expect(signal.aborted).toBe(true);
+      expect(await awaitFixture(clientOutcome, 'client cancellation')).toBe('rejected');
+      if (whileCancelled) await whileCancelled();
+    } finally {
+      controller.abort();
+      held.release();
+      try {
+        await awaitFixture(Promise.all(handler.mock.results.map(call => call.value)), 'server handler completion');
+      } finally {
+        handler.mockRestore();
+      }
+    }
+    return await result!;
+  }
+
+  function expectCancelledBeforeDelete(result: CallToolResult): void {
+    expect(result.isError).toBe(true);
+    expect(result.content).toContainEqual({
+      type: 'text', text: expect.stringContaining('Nothing was deleted'),
+    });
+  }
+
+  it('does not delete after cancellation during the matching identity read', async () => {
+    const held = holdResponse();
+    respond = request => request.method === 'GET' ? held.respond(record) : deleted();
+    const result = await cancelWhileHeld(held);
+    expect(requests).toEqual([readRequest()]);
+    expectCancelledBeforeDelete(result);
+  });
+
+  it('cancels only the requested deletion while another call succeeds', async () => {
+    const held = holdResponse();
+    const peer = { ...TARGET, id: '001000000000002' };
+    const peerUrl = deleteUrl(peer.object_name, peer.id);
+    respond = request => {
+      if (request.method === 'DELETE') return deleted();
+      if (request.url === readRequest(peerUrl).url) return record({ Id: `${peer.id}AAA` });
+      return held.respond(record);
+    };
+    const result = await cancelWhileHeld(held, async () => {
+      const peerResult = await client.callTool(TOOL, peer);
+      expect(peerResult.isError).toBeFalsy();
+      expect(peerResult.json).toMatchObject({ ok: true, id: peer.id });
+    });
+    expect(requests).toEqual([
+      readRequest(), readRequest(peerUrl), { ...firstDelete, url: peerUrl },
+    ]);
+    expectCancelledBeforeDelete(result);
+  });
+
+  it('preserves uncertainty if cancellation arrives after dispatch', async () => {
+    const held = holdResponse();
+    respond = request => request.method === 'GET' ? record() : held.respond(() => vendorError(503, 'SERVER_UNAVAILABLE'));
+    const result = await cancelWhileHeld(held);
+    expectOneDelete();
+    expect(result.isError).toBe(true);
+    expect(result.content).toContainEqual({
+      type: 'text', text: expect.stringContaining('DELETE_OUTCOME_UNKNOWN'),
+    });
+  });
 
   it('advertises exactly three required arguments, name first, and destructive, non-idempotent access', async () => {
     const { tools } = await client.client.listTools();
@@ -380,6 +507,23 @@ describe('salesforce_delete_record', () => {
     }));
     return HttpResponse.json({ access_token: 'renewed-fixture-access', instance_url: RENEWED_INSTANCE });
   }
+
+  it.each([
+    ['GET', [readRequest(), renewal, renewedRead]],
+    ['DELETE', [readRequest(), firstDelete, renewal, renewedRead]],
+  ] as const)('does not dispatch another DELETE after cancellation during renewal following a rejected %s', async (rejectedMethod, expectedRequests) => {
+    const held = holdResponse();
+    respond = request => {
+      if (request.url === TOKEN_URL) return held.respond(() => renew(request));
+      if (request.method === rejectedMethod && request.url.startsWith(INSTANCE)) {
+        return vendorError(401, 'INVALID_SESSION_ID');
+      }
+      return request.method === 'GET' ? record() : deleted();
+    };
+    const result = await cancelWhileHeld(held);
+    expect(requests).toEqual(expectedRequests);
+    expectCancelledBeforeDelete(result);
+  });
 
   it.each([
     {
