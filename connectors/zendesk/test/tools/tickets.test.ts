@@ -203,7 +203,8 @@ describe('Ticket tools', () => {
       const authorization = 'Basic ' + Buffer.from(`${secondAccount.email}/token:${secondAccount.apiToken}`).toString('base64');
       expect(requests.map(request => request.headers.get('authorization'))).toEqual([authorization, authorization]);
       expect(requests[0].cache).toBe('no-store');
-      expect(requests[1].body).toBeNull();
+      expect(requests[1].body).toBeInstanceOf(ReadableStream);
+      expect((await requests[1].arrayBuffer()).byteLength).toBe(0);
     });
 
     it('does not use the default account for an unknown explicit subdomain', async () => {

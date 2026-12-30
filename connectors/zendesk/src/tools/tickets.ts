@@ -551,7 +551,15 @@ The connector checks the current ticket ID and subject before deleting. If delet
 
       signal.throwIfAborted();
       try {
-        await zendeskFetch(account, endpoint, { ...requestOptions, method: 'DELETE', expectedStatus: 204 });
+        // Fetch can replay a bodyless DELETE on HTTP 421. A closed stream sends
+        // zero bytes and gives Fetch no reusable source for a second attempt.
+        const emptyBody = {
+          body: new ReadableStream<Uint8Array>({ start(controller) { controller.close(); } }),
+          duplex: 'half',
+        } as const;
+        await zendeskFetch(account, endpoint, {
+          ...requestOptions, method: 'DELETE', ...emptyBody, expectedStatus: 204,
+        });
       } catch (error) {
         if (error instanceof ZendeskError && error.httpStatus !== undefined &&
             [401, 404, 429].includes(error.httpStatus)) {

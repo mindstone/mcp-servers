@@ -13,7 +13,7 @@ are maintained manually as part of the PR review checklist.
 
 ### Added
 
-- `delete_zendesk_ticket` moves one ticket to Deleted tickets after checking its ID and exact subject in the specified account. It uses the connection's existing Zendesk delete permission.
+- `delete_zendesk_ticket` moves one ticket to Deleted tickets after checking its ID and exact subject in the specified account. It sends at most one deletion request per call using the connection's existing Zendesk delete permission.
 
 ## [0.4.2] - 2026-12-09
 
