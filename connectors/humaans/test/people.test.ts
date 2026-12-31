@@ -145,6 +145,17 @@ describe('Humaans people tools', () => {
     expect(result.text.includes(mockMe.calendarFeedToken)).toBe(false);
   });
 
+  it('list_humaans_people leaves out colleagues’ sensitive fields', async () => {
+    servePeopleList({ total: 1, limit: 50, skip: 0, data: [mockMe] });
+    testClient = await createTestClient({ env: { HUMAANS_API_KEY: API_KEY } });
+
+    const result = await testClient.callTool('list_humaans_people', {});
+    expect(result.text).toContain(mockMe.email);
+    for (const field of ['taxId', 'personalEmail', 'birthday', 'address', 'personalPhoneNumber', 'dietaryPreference', 'calendarFeedToken'] as const) {
+      expect(result.text.includes(mockMe[field]), field).toBe(false);
+    }
+  });
+
   it('get_humaans_person returns full sanitized profile', async () => {
     await setup();
     const result = await testClient.callTool('get_humaans_person', { personId: 'person001' });
