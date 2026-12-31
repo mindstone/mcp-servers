@@ -81,7 +81,7 @@ describe('Slack MCP — scheduled message list/delete', () => {
     const result = await client.callTool('list_scheduled_slack_messages', { channel: 'C123TEST' });
     expect((result.json as { ok?: boolean }).ok).toBe(true);
     expect(seenChannel).toBe('C123TEST');
-    expect((result.json as { note?: string }).note).toContain('No pending scheduled messages');
+    expect((result.json as { note?: string }).note).toContain('No pending messages scheduled to go out as you');
   });
 
   it('surfaces next_cursor for pagination', async () => {

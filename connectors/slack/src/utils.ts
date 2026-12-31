@@ -440,8 +440,8 @@ function extractSlackErrorCode(error: unknown): SlackErrorInfo | null {
       return {
         code: 'not_in_channel',
         resolution:
-          'The bot is not a member of this channel. Invite the Slack app to the channel via /invite @<app-name>, then retry.',
-        next_step: 'invite_app_to_channel',
+          'The Slack account used here is not a member of this channel. Tell the user they need to join it in Slack first.',
+        next_step: 'tell_user',
       };
     case 'missing_scope':
     case 'not_allowed_token_type':

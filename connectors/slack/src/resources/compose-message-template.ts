@@ -390,6 +390,10 @@ export const COMPOSE_MESSAGE_HTML = `
       <div class="field">
         <span id="workspaceLine" class="from-helper hidden"></span>
       </div>
+      <div class="field" style="flex-direction: row; align-items: center">
+        <label>From</label>
+        <span class="from-value">You</span>
+      </div>
 
       <div class="field">
         <label for="toInput">To</label>
@@ -428,6 +432,11 @@ export const COMPOSE_MESSAGE_HTML = `
       <div class="sent-header">
         <span class="sent-badge">Sent</span>
         <span id="sentTimestamp" class="sent-timestamp"></span>
+      </div>
+
+      <div class="field" style="flex-direction: row; align-items: center">
+        <label>From</label>
+        <span class="from-value">You</span>
       </div>
 
       <div class="field">

@@ -54,6 +54,10 @@ describe('compose_slack_message producer contract', () => {
     if (cfg) cfg.cleanup();
   });
 
+  it('says on the form and on the sent card that it goes out as the user', () => {
+    expect(COMPOSE_MESSAGE_HTML.match(/<label>From<\/label>\s*<span class="from-value">You<\/span>/g)).toHaveLength(2);
+  });
+
   it.each(['#general', 'C123', 'testuser@example.com'])('declares exactly the iframe send for %s', async target => {
     const text = '  indented report\n';
     const result = await client.client.callTool({ name: 'compose_slack_message', arguments: { target, text } });

@@ -2,6 +2,7 @@ import type { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { z } from 'zod';
 import { errorJson, withErrorHandling } from '../utils.js';
 import { getSlackUserClient } from '../client.js';
+import { AS_APP, writeAs } from '../sender.js';
 import { resolveChannelId } from '../helpers.js';
 import { wrapUntrusted } from '../untrusted-content.js';
 
@@ -45,7 +46,7 @@ export function registerReactionTools(server: McpServer): void {
   server.registerTool(
     'add_slack_reaction',
     {
-      description: `Add an emoji reaction to a Slack message as yourself.
+      description: `Add an emoji reaction to a Slack message, as the user or as yourself (as_app).
 
 Get the message timestamp from get_slack_channel_history (use ts_slack value).
 Common reactions: thumbsup, thumbsdown, heart, eyes, white_check_mark, x.`,
@@ -62,6 +63,7 @@ Common reactions: thumbsup, thumbsdown, heart, eyes, white_check_mark, x.`,
             .string()
             .min(1)
             .describe('Emoji name without colons (e.g., thumbsup, heart, eyes)'),
+          as_app: AS_APP,
         })
         .strict(),
       annotations: {
@@ -71,24 +73,15 @@ Common reactions: thumbsup, thumbsdown, heart, eyes, white_check_mark, x.`,
         openWorldHint: true,
       },
     },
-    withErrorHandling(async (args) => {
-      const userClient = await getSlackUserClient();
-      if (!userClient) {
-        return errorJson({
-          error: 'Adding reactions requires user authorization.',
-          action_required:
-            'Reconnect Slack via authenticate_slack_workspace to grant reactions:write.',
-          next_step: 'authenticate_slack_workspace',
-        });
-      }
+    withErrorHandling(async (args) => writeAs(args.as_app, async (sender) => {
       const channelId = await resolveChannelId(args.channel);
-      await userClient.reactions.add({
+      await sender.client.reactions.add({
         channel: channelId,
         timestamp: args.timestamp,
         name: args.name,
       });
-      return JSON.stringify({ ok: true, note: 'Reacted as you.' });
-    }),
+      return JSON.stringify({ ok: true, sent_as: sender.sentAs, note: `Reacted as ${sender.label}.` });
+    })),
   );
 
   // ---------------------------------------------------------------------
@@ -97,9 +90,9 @@ Common reactions: thumbsup, thumbsdown, heart, eyes, white_check_mark, x.`,
   server.registerTool(
     'remove_slack_reaction',
     {
-      description: `Remove your emoji reaction from a Slack message.
+      description: `Remove an emoji reaction the user or you (as_app) added to a Slack message.
 
-Only removes the connected user's own reaction — other people's reactions on
+Only removes that sender's own reaction — other people's reactions on
 the same message are unaffected. Use list_slack_emoji to discover custom emoji
 names.`,
       inputSchema: z
@@ -115,6 +108,7 @@ names.`,
             .string()
             .min(1)
             .describe('Emoji name without colons (e.g., thumbsup, heart, eyes)'),
+          as_app: AS_APP,
         })
         .strict(),
       annotations: {
@@ -124,24 +118,15 @@ names.`,
         openWorldHint: true,
       },
     },
-    withErrorHandling(async (args) => {
-      const userClient = await getSlackUserClient();
-      if (!userClient) {
-        return errorJson({
-          error: 'Removing reactions requires user authorization.',
-          action_required:
-            'Reconnect Slack via authenticate_slack_workspace to grant reactions:write.',
-          next_step: 'authenticate_slack_workspace',
-        });
-      }
+    withErrorHandling(async (args) => writeAs(args.as_app, async (sender) => {
       const channelId = await resolveChannelId(args.channel);
-      await userClient.reactions.remove({
+      await sender.client.reactions.remove({
         channel: channelId,
         timestamp: args.timestamp,
         name: args.name,
       });
-      return JSON.stringify({ ok: true, note: 'Reaction removed.' });
-    }),
+      return JSON.stringify({ ok: true, sent_as: sender.sentAs, note: 'Reaction removed.' });
+    })),
   );
 
   // ---------------------------------------------------------------------

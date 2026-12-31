@@ -6,6 +6,16 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+
+- One choice of sender, `as_app`, on every tool that posts, replies, schedules or reacts: leave it out to write as the user, set it to write as the connected Slack app. It works for a personal and a shared app.
+- Thread replies go out as the user unless `as_app` is set, whichever app is connected, including in group DMs and private channels the app is not in.
+- If the chosen sender cannot write somewhere, nothing is sent and the result says why. The other sender is never tried.
+- Results say who a message went out as in `sent_as`.
+- Editing and deleting work on the app's own messages too.
+- Uploading a file as the app is refused with the reason: Slack apps connected here have no upload permission.
+- The compose form shows that it sends as you.
+
 ## [0.3.19] - 2026-12-30
 
 ### Changed

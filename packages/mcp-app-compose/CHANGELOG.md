@@ -20,6 +20,7 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ### Added
 
+- The Slack message form and its sent card say who the message is from.
 - Optional `draftToolName` config knob (email mode only): when set, the compose
   form grows a secondary "Save draft" action between Cancel and Send that calls
   the named tool with the same payload shape as a send, persisting the email to

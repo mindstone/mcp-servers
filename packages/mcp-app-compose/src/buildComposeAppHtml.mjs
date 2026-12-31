@@ -284,6 +284,13 @@ const TEAMS_RENDER_SENT_VIEW_BODY =
   "        sentTo.textContent = String(payload.chatId || '');\n" +
   "        sentBody.textContent = String(payload.content || '');\n";
 
+// The Slack form always sends as the person, never as their assistant's app.
+const SLACK_FROM_FIELD =
+  '      <div class="field" style="flex-direction: row; align-items: center">\n' +
+  '        <label>From</label>\n' +
+  '        <span class="from-value">You</span>\n' +
+  '      </div>';
+
 const SLACK_EXTRA_STATE_VARS = "      var boundRecipientTarget = '';\n      var boundRecipientLabel = '';\n";
 
 // The connector sends the person's name in its untrusted-content envelope,
@@ -396,7 +403,8 @@ function resolveMode(config) {
     identityFieldHtml:
       '      <div class="field">\n' +
       '        <span id="workspaceLine" class="from-helper hidden"></span>\n' +
-      '      </div>',
+      '      </div>' +
+      (isSlack ? '\n' + SLACK_FROM_FIELD : ''),
     toPlaceholder: isSlack ? '#general, a channel ID, or a person\'s email' : 'Chat ID',
     subjectFieldHtml: '',
     bodyLabel: 'Message',
@@ -405,7 +413,7 @@ function resolveMode(config) {
       ? '      <div id="recipientNotice" class="status warning hidden" role="status" aria-live="polite"></div>\n\n'
       : '',
     sendLabelText: 'Send message',
-    sentIdentityFieldHtml: '',
+    sentIdentityFieldHtml: isSlack ? SLACK_FROM_FIELD + '\n\n' : '',
     sentSubjectFieldHtml: '',
     extraStateVars: isSlack ? SLACK_EXTRA_STATE_VARS : '',
     extraDomVars: isSlack ? "      var recipientNotice = document.getElementById('recipientNotice');\n" : '',

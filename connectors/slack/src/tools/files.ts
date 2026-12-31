@@ -12,6 +12,7 @@ import {
   withErrorHandling,
 } from '../utils.js';
 import { getSlackClient, getSlackUserClient } from '../client.js';
+import { AS_APP } from '../sender.js';
 import {
   DM_SAFETY_GUIDANCE,
   INTENDED_RECIPIENT_SCHEMA,
@@ -251,6 +252,7 @@ ${DM_SAFETY_GUIDANCE}`,
             .string()
             .optional()
             .describe('Optional thread parent ts_slack to share the file as a thread reply (requires channel)'),
+          as_app: AS_APP,
         })
         .strict(),
       annotations: {
@@ -261,6 +263,13 @@ ${DM_SAFETY_GUIDANCE}`,
       },
     },
     withErrorHandling(async (args, extra) => {
+      if (args.as_app) {
+        return errorJson({
+          error: 'Nothing was sent: the connected Slack app has no permission to upload files.',
+          action_required: 'Tell the user. They can ask you to upload it as them instead. Do not switch sender or use a browser on your own.',
+          next_step: 'tell_user',
+        });
+      }
       const reads = fileReadContext(server.server.getClientCapabilities(), extra);
       const userClient = await getSlackUserClient();
       if (!userClient) {

@@ -456,7 +456,7 @@ const PERSON_ID_PATTERN = /^[UW][A-Z0-9]+$/;
 const PERSON_MENTION_PATTERN = /^<@([UW][A-Z0-9]+)(?:\|[^>]*)?>$/;
 const EMAIL_PATTERN = /^[^\s@<>]+@[^\s@<>]+\.[^\s@<>]+$/;
 
-function isOnePersonTarget(t: string): boolean {
+export function isOnePersonTarget(t: string): boolean {
   return PERSON_ID_PATTERN.test(t) || PERSON_MENTION_PATTERN.test(t) || EMAIL_PATTERN.test(t);
 }
 
@@ -580,6 +580,21 @@ async function lookupPerson(
     }
     throw error;
   }
+}
+
+/** The one person a target names, who must be the intended recipient when one is given. Opens nothing. */
+export async function lookupNamedPerson(
+  client: WebClient,
+  target: string,
+  intended: string | undefined,
+): Promise<{ ok: true; person: DmRecipient } | SendRefusal> {
+  const found = await lookupPerson(client, target);
+  if (!found.ok || !intended) return found;
+  const named = await lookupPerson(client, intended);
+  if (!named.ok) return named;
+  return named.person.user_id.toUpperCase() === found.person.user_id.toUpperCase()
+    ? found
+    : recipientMismatchRefusal(target);
 }
 
 async function openDmChannel(client: WebClient, userId: string): Promise<string> {
@@ -728,15 +743,8 @@ export async function resolveSendTarget(
   if (list) return resolveGroupTarget(client, list, intended, verifiedUserId);
 
   if (isOnePersonTarget(t)) {
-    const found = await lookupPerson(client, t);
+    const found = await lookupNamedPerson(client, t, intended);
     if (!found.ok) return found;
-    if (intended) {
-      const named = await lookupPerson(client, intended);
-      if (!named.ok) return named;
-      if (named.person.user_id.toUpperCase() !== found.person.user_id.toUpperCase()) {
-        return recipientMismatchRefusal(t);
-      }
-    }
     return { ok: true, channelId: await openDmChannel(client, found.person.user_id), person: found.person };
   }
 

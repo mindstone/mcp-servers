@@ -188,17 +188,15 @@ describe.each(tools)('$name literal delivery', ({ name, target }) => {
   });
 });
 
-it('refuses personal app replies before an ordinary bot-to-user fallback could run', async () => {
-  const { client, posts, authChecks } = await setup({ tokens: { appKind: 'own' } });
-  const target = { channel: CHANNEL, thread_ts: THREAD, text: OWN_MENTIONS };
-  const result = await client.callTool('reply_to_slack_thread', { ...target, expected_user_id: USER });
-  expect(result.json).toMatchObject({ ok: false, status: 'not_executed', code: 'sender_is_app' });
-  expect(posts).toEqual([]);
-  expect(authChecks).toEqual([]);
-  const ordinary = await client.callTool('reply_to_slack_thread', target);
+it('sends exact and ordinary replies as the person when the sign-in is their own app', async () => {
+  const { client, posts } = await setup({ tokens: { appKind: 'own' } });
+  const target = { channel: CHANNEL, thread_ts: THREAD };
+  const exact = await client.callTool('reply_to_slack_thread', { ...target, text: 'Hello', expected_user_id: USER });
+  expect(exact.json).toMatchObject({ ok: true, user_id: USER });
+  const ordinary = await client.callTool('reply_to_slack_thread', { ...target, text: OWN_MENTIONS });
   expect(ordinary.json).toMatchObject({ ok: true });
   expect(posts.map(post => [post.auth, post.text])).toEqual([
-    [BOT_AUTH, ' @slack-bot @slack-bot <@U222OTHER> '],
+    [USER_AUTH, 'Hello'],
     [USER_AUTH, ' @slack-bot @slack-bot <@U222OTHER> '],
   ]);
 });
