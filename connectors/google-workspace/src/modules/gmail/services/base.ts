@@ -131,7 +131,13 @@ export class GmailService extends BaseGoogleService<ReturnType<typeof google.gma
       const headers = message.payload?.headers;
       const subject = headers?.find(header => header.name?.toLowerCase() === 'subject')?.value ?? '';
       const from = headers?.find(header => header.name?.toLowerCase() === 'from')?.value;
-      return [{ id, threadId: message.threadId, subject, ...(from ? { from } : {}) }];
+      return [{
+        id,
+        threadId: message.threadId,
+        subject,
+        ...(from ? { from } : {}),
+        ...(message.labelIds != null ? { labelIds: message.labelIds } : {}),
+      }];
     }));
     return { emails: page.flat(), nextPageToken: data.nextPageToken ?? undefined };
   }

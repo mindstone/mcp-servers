@@ -229,9 +229,13 @@ describe('Google SDK request-scoped file read metadata', () => {
     expect(unwrapUntrusted(checkedPage.emails.at(-1).subject)).toBe('Other mail');
     expect(unwrapUntrusted(checkedPage.emails[0].from)).toBe(sender);
     expect(checkedPage.emails[1]).not.toHaveProperty('from');
+    expect(checkedPage.emails[1]).not.toHaveProperty('labelIds');
+    const selfDelivery = checkedPage.emails.find((email: { id: string }) => email.id === 'self-delivery');
+    expect(selfDelivery?.labelIds?.map(unwrapUntrusted)).toEqual(['SENT', 'INBOX']);
     expect(checkedPage.emails[0]).toEqual({
       id: 'filed', threadId: 'thread-1', subject: expect.stringContaining(subject),
       from: expect.stringMatching(/^<untrusted-content [^>]+>.*<\/untrusted-content>$/),
+      labelIds: [expect.stringMatching(/^<untrusted-content [^>]+>Label_1<\/untrusted-content>$/)],
     });
     expect(list.mock.calls).toEqual([[{
       q: '-in:drafts', maxResults: '25', fields: 'messages(id),nextPageToken',

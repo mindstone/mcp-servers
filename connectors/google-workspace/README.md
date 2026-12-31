@@ -256,7 +256,8 @@ sender's `Date` header.
 `search_workspace_emails` offers a watch for received mail, including mail filed
 by a filter. Each check reads up to 25 recent messages and compares their
 subjects with the text you enter, including partial words and quotes. The watch
-reads message metadata only.
+reads message metadata only and includes label IDs when Gmail returns them.
+The `INBOX` label identifies an Inbox message.
 
 ### Send a reply in a verified Gmail thread
 
