@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-31
+
+### Changed
+
+- Check ticket ID and exact subject before one deletion request. Wrap external subjects and share renewal across processes.
+
 ### Added
 
 - `delete_zendesk_ticket` moves one ticket to Deleted tickets after checking its ID and exact subject in the specified account. It sends at most one deletion request per call using the connection's existing Zendesk delete permission.
