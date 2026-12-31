@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.4.3] - 2026-12-30
+
+### Changed
+
+- Delete a Salesforce record after checking its ID and exact name. Each verified attempt sends at most one deletion request.
+
 ### Added
 
 - `salesforce_delete_record` checks the record ID and exact `current_name` against Salesforce before each deletion attempt. It preserves spelling and spacing, requires visible text, and refuses control characters, invalid Unicode, line or paragraph separators, and directional embeddings, overrides or isolates. Mismatches and records without a readable `Name` stop the deletion. Cancellation received before dispatch stops the deletion, including after session renewal. If the outcome is uncertain, look up the ID in the same Salesforce account.
