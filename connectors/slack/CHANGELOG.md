@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.20] - 2026-12-31
+
+### Changed
+
+- One choice of sender, as_app, on every writing tool. Changed default: with your own Slack app, a thread reply now goes out as you unless as_app is set.
+
 ### Changed
 
 - One choice of sender, `as_app`, on every tool that posts, replies, schedules or reacts: leave it out to write as the user, set it to write as the connected Slack app. It works for a personal and a shared app.
