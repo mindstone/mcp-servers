@@ -16,7 +16,7 @@
  * const calendarService = getCalendarService();
  * 
  * // Use calendar operations
- * const events = await calendarService.getEvents({
+ * const { events, nextPageToken } = await calendarService.getEvents({
  *   email: 'user@example.com',
  *   maxResults: 10
  * });

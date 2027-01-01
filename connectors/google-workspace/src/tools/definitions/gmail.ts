@@ -949,7 +949,7 @@ ${inlineImageExample}`,
   {
     name: 'list_workspace_drafts',
     category: 'Gmail/Drafts',
-    description: `List all Gmail drafts for the account. Returns draft IDs and message snippets for each draft. If a draft could not be read, unreadableDrafts names it and says why; the list is then incomplete.`,
+    description: `List Gmail drafts for the account. Returns draft IDs and message snippets for each draft. If nextPageToken is present there are more: call again with it as page_token. If a draft could not be read, unreadableDrafts names it and says why; the list is then incomplete.`,
     annotations: { readOnlyHint: true },
     inputSchema: {
       type: 'object',
@@ -957,6 +957,10 @@ ${inlineImageExample}`,
         email: {
           type: 'string',
           description: 'Email address of the Gmail account'
+        },
+        page_token: {
+          type: 'string',
+          description: 'nextPageToken from a previous response'
         }
       },
       required: []

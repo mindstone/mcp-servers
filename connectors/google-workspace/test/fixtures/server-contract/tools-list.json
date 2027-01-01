@@ -940,13 +940,17 @@
     },
     {
       "name": "list_workspace_drafts",
-      "description": "List all Gmail drafts for the account. Returns draft IDs and message snippets for each draft. If a draft could not be read, unreadableDrafts names it and says why; the list is then incomplete.",
+      "description": "List Gmail drafts for the account. Returns draft IDs and message snippets for each draft. If nextPageToken is present there are more: call again with it as page_token. If a draft could not be read, unreadableDrafts names it and says why; the list is then incomplete.",
       "inputSchema": {
         "type": "object",
         "properties": {
           "email": {
             "type": "string",
             "description": "Email address of the Gmail account"
+          },
+          "page_token": {
+            "type": "string",
+            "description": "nextPageToken from a previous response"
           }
         },
         "required": []
@@ -1590,7 +1594,7 @@
     },
     {
       "name": "list_workspace_calendar_events",
-      "description": "Get calendar events with optional filtering.\n\nBy default, reads YOUR primary calendar. To read a SHARED calendar:\n1. First call list_workspace_calendars to find the calendar ID and verify canViewEvents is true\n2. Pass the ID as calendar_id parameter\n\nNOTE: You can only see events if the calendar owner granted you \"reader\" access or higher.\nIf you only have \"freeBusyReader\" access (canViewEvents: false), use find_free_slots instead.\n\nBy default returns events for the next 14 days in human-readable agenda format.\nThe default text format only includes: time, title, location, meeting link, and event ID.\nUse return_json: true for the full event object including colorId, attendees, organizer, description, conferenceData, and htmlLink.\n\nUsage examples:\n\n1. Get upcoming events (default: next 14 days):\n   { \"email\": \"user@example.com\" }\n\n2. Get events from a SHARED calendar:\n   { \"email\": \"user@example.com\", \"calendar_id\": \"shared-calendar@example.com\" }\n\n3. Get events in date range:\n   { \"email\": \"user@example.com\", \"time_min\": \"2024-01-01T00:00:00Z\", \"time_max\": \"2024-01-31T23:59:59Z\" }\n\n4. Search events by text:\n   { \"email\": \"user@example.com\", \"query\": \"team meeting\", \"max_results\": 20 }\n\n5. Get JSON output for processing:\n   { \"email\": \"user@example.com\", \"return_json\": true }\n\nParameters:\n- email: Your account (for authentication)\n- calendar_id: Calendar to read (defaults to 'primary' = your calendar)\n- time_min/time_max: ISO date strings (defaults: now to now+14 days)\n- max_results: Limit (default: 25, max: 50)\n- unbounded: Set true to disable default time window (not recommended)",
+      "description": "Get calendar events with optional filtering.\n\nBy default, reads YOUR primary calendar. To read a SHARED calendar:\n1. First call list_workspace_calendars to find the calendar ID and verify canViewEvents is true\n2. Pass the ID as calendar_id parameter\n\nNOTE: You can only see events if the calendar owner granted you \"reader\" access or higher.\nIf you only have \"freeBusyReader\" access (canViewEvents: false), use find_free_slots instead.\n\nBy default returns events for the next 14 days in human-readable agenda format.\nThe default text format only includes: time, title, location, meeting link, and event ID.\nUse return_json: true for the full event object including colorId, attendees, organizer, description, conferenceData, and htmlLink.\n\nUsage examples:\n\n1. Get upcoming events (default: next 14 days):\n   { \"email\": \"user@example.com\" }\n\n2. Get events from a SHARED calendar:\n   { \"email\": \"user@example.com\", \"calendar_id\": \"shared-calendar@example.com\" }\n\n3. Get events in date range:\n   { \"email\": \"user@example.com\", \"time_min\": \"2024-01-01T00:00:00Z\", \"time_max\": \"2024-01-31T23:59:59Z\" }\n\n4. Search events by text:\n   { \"email\": \"user@example.com\", \"query\": \"team meeting\", \"max_results\": 20 }\n\n5. Get JSON output for processing:\n   { \"email\": \"user@example.com\", \"return_json\": true }\n\nParameters:\n- email: Your account (for authentication)\n- calendar_id: Calendar to read (defaults to 'primary' = your calendar)\n- time_min/time_max: ISO date strings (defaults: now to now+14 days)\n- max_results: Limit (default: 250, max: 500)\n- page_token: Continue when a response says more events are available; repeat its time_min and time_max\n- unbounded: Set true to disable default time window (not recommended)",
       "inputSchema": {
         "type": "object",
         "properties": {
@@ -1608,7 +1612,11 @@
           },
           "max_results": {
             "type": "number",
-            "description": "Maximum number of events to return (default: 25, max: 50)"
+            "description": "Maximum number of events to return (default: 250, max: 500)"
+          },
+          "page_token": {
+            "type": "string",
+            "description": "Page token from a previous response. Keep every other parameter the same, with the time_min and time_max that response gives."
           },
           "time_min": {
             "type": "string",
@@ -2877,6 +2885,10 @@
                 "type": "number",
                 "description": "Maximum number of files to return"
               },
+              "pageToken": {
+                "type": "string",
+                "description": "Page token from a previous response that said more files are available; keep the other options the same"
+              },
               "orderBy": {
                 "oneOf": [
                   {
@@ -2962,6 +2974,10 @@
               "pageSize": {
                 "type": "number",
                 "description": "Maximum number of files to return"
+              },
+              "pageToken": {
+                "type": "string",
+                "description": "Page token from a previous response that said more files are available; keep the other options the same"
               },
               "driveId": {
                 "type": "string",
@@ -3357,6 +3373,10 @@
           "file_id": {
             "type": "string",
             "description": "ID of file to list revisions for"
+          },
+          "page_token": {
+            "type": "string",
+            "description": "data.nextPageToken from a previous response, to get more revisions"
           }
         },
         "required": [
@@ -5904,6 +5924,10 @@
             "type": "number",
             "description": "Maximum number of forms to return (default: 20, max: 100)"
           },
+          "page_token": {
+            "type": "string",
+            "description": "Page token from a previous response"
+          },
           "query": {
             "type": "string",
             "description": "Search query to filter forms by name"
@@ -6955,13 +6979,17 @@
       "Gmail/Drafts": [
         {
           "name": "list_workspace_drafts",
-          "description": "List all Gmail drafts for the account. Returns draft IDs and message snippets for each draft. If a draft could not be read, unreadableDrafts names it and says why; the list is then incomplete.",
+          "description": "List Gmail drafts for the account. Returns draft IDs and message snippets for each draft. If nextPageToken is present there are more: call again with it as page_token. If a draft could not be read, unreadableDrafts names it and says why; the list is then incomplete.",
           "inputSchema": {
             "type": "object",
             "properties": {
               "email": {
                 "type": "string",
                 "description": "Email address of the Gmail account"
+              },
+              "page_token": {
+                "type": "string",
+                "description": "nextPageToken from a previous response"
               }
             },
             "required": []
@@ -7613,7 +7641,7 @@
       "Calendar/Events": [
         {
           "name": "list_workspace_calendar_events",
-          "description": "Get calendar events with optional filtering.\n\nBy default, reads YOUR primary calendar. To read a SHARED calendar:\n1. First call list_workspace_calendars to find the calendar ID and verify canViewEvents is true\n2. Pass the ID as calendar_id parameter\n\nNOTE: You can only see events if the calendar owner granted you \"reader\" access or higher.\nIf you only have \"freeBusyReader\" access (canViewEvents: false), use find_free_slots instead.\n\nBy default returns events for the next 14 days in human-readable agenda format.\nThe default text format only includes: time, title, location, meeting link, and event ID.\nUse return_json: true for the full event object including colorId, attendees, organizer, description, conferenceData, and htmlLink.\n\nUsage examples:\n\n1. Get upcoming events (default: next 14 days):\n   { \"email\": \"user@example.com\" }\n\n2. Get events from a SHARED calendar:\n   { \"email\": \"user@example.com\", \"calendar_id\": \"shared-calendar@example.com\" }\n\n3. Get events in date range:\n   { \"email\": \"user@example.com\", \"time_min\": \"2024-01-01T00:00:00Z\", \"time_max\": \"2024-01-31T23:59:59Z\" }\n\n4. Search events by text:\n   { \"email\": \"user@example.com\", \"query\": \"team meeting\", \"max_results\": 20 }\n\n5. Get JSON output for processing:\n   { \"email\": \"user@example.com\", \"return_json\": true }\n\nParameters:\n- email: Your account (for authentication)\n- calendar_id: Calendar to read (defaults to 'primary' = your calendar)\n- time_min/time_max: ISO date strings (defaults: now to now+14 days)\n- max_results: Limit (default: 25, max: 50)\n- unbounded: Set true to disable default time window (not recommended)",
+          "description": "Get calendar events with optional filtering.\n\nBy default, reads YOUR primary calendar. To read a SHARED calendar:\n1. First call list_workspace_calendars to find the calendar ID and verify canViewEvents is true\n2. Pass the ID as calendar_id parameter\n\nNOTE: You can only see events if the calendar owner granted you \"reader\" access or higher.\nIf you only have \"freeBusyReader\" access (canViewEvents: false), use find_free_slots instead.\n\nBy default returns events for the next 14 days in human-readable agenda format.\nThe default text format only includes: time, title, location, meeting link, and event ID.\nUse return_json: true for the full event object including colorId, attendees, organizer, description, conferenceData, and htmlLink.\n\nUsage examples:\n\n1. Get upcoming events (default: next 14 days):\n   { \"email\": \"user@example.com\" }\n\n2. Get events from a SHARED calendar:\n   { \"email\": \"user@example.com\", \"calendar_id\": \"shared-calendar@example.com\" }\n\n3. Get events in date range:\n   { \"email\": \"user@example.com\", \"time_min\": \"2024-01-01T00:00:00Z\", \"time_max\": \"2024-01-31T23:59:59Z\" }\n\n4. Search events by text:\n   { \"email\": \"user@example.com\", \"query\": \"team meeting\", \"max_results\": 20 }\n\n5. Get JSON output for processing:\n   { \"email\": \"user@example.com\", \"return_json\": true }\n\nParameters:\n- email: Your account (for authentication)\n- calendar_id: Calendar to read (defaults to 'primary' = your calendar)\n- time_min/time_max: ISO date strings (defaults: now to now+14 days)\n- max_results: Limit (default: 250, max: 500)\n- page_token: Continue when a response says more events are available; repeat its time_min and time_max\n- unbounded: Set true to disable default time window (not recommended)",
           "inputSchema": {
             "type": "object",
             "properties": {
@@ -7631,7 +7659,11 @@
               },
               "max_results": {
                 "type": "number",
-                "description": "Maximum number of events to return (default: 25, max: 50)"
+                "description": "Maximum number of events to return (default: 250, max: 500)"
+              },
+              "page_token": {
+                "type": "string",
+                "description": "Page token from a previous response. Keep every other parameter the same, with the time_min and time_max that response gives."
               },
               "time_min": {
                 "type": "string",
@@ -8904,6 +8936,10 @@
                     "type": "number",
                     "description": "Maximum number of files to return"
                   },
+                  "pageToken": {
+                    "type": "string",
+                    "description": "Page token from a previous response that said more files are available; keep the other options the same"
+                  },
                   "orderBy": {
                     "oneOf": [
                       {
@@ -8989,6 +9025,10 @@
                   "pageSize": {
                     "type": "number",
                     "description": "Maximum number of files to return"
+                  },
+                  "pageToken": {
+                    "type": "string",
+                    "description": "Page token from a previous response that said more files are available; keep the other options the same"
                   },
                   "driveId": {
                     "type": "string",
@@ -9390,6 +9430,10 @@
               "file_id": {
                 "type": "string",
                 "description": "ID of file to list revisions for"
+              },
+              "page_token": {
+                "type": "string",
+                "description": "data.nextPageToken from a previous response, to get more revisions"
               }
             },
             "required": [
@@ -11962,6 +12006,10 @@
               "max_results": {
                 "type": "number",
                 "description": "Maximum number of forms to return (default: 20, max: 100)"
+              },
+              "page_token": {
+                "type": "string",
+                "description": "Page token from a previous response"
               },
               "query": {
                 "type": "string",

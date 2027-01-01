@@ -70,6 +70,14 @@ export function normalizeOrderBy(value: string | string[] | undefined): string |
   return trimmed === '' ? undefined : trimmed;
 }
 
+/** Google sends these marks of an incomplete list only when asked, so a caller's own fields get them too. */
+function fileListFields(fields?: string[]): string {
+  const selected = fields?.join(',') || 'files(id, name, mimeType, modifiedTime, size)';
+  const asked = selected.split(',').map(field => field.trim());
+  const marks = asked.includes('*') ? [] : ['nextPageToken', 'incompleteSearch'].filter(mark => !asked.includes(mark));
+  return [...marks, selected].join(',');
+}
+
 export class DriveService extends BaseGoogleService<ReturnType<typeof google.drive>> {
   private initialized = false;
 
@@ -137,7 +145,7 @@ export class DriveService extends BaseGoogleService<ReturnType<typeof google.dri
         pageSize: options.pageSize,
         pageToken: options.pageToken,
         orderBy: normalizeOrderBy(options.orderBy),
-        fields: options.fields?.join(',') || 'files(id, name, mimeType, modifiedTime, size)',
+        fields: fileListFields(options.fields),
         // Google rejects driveId unless corpora is 'drive', so force the pairing.
         driveId: options.driveId || undefined,
         corpora: options.driveId ? 'drive' : options.corpora,
@@ -429,7 +437,7 @@ export class DriveService extends BaseGoogleService<ReturnType<typeof google.dri
         pageSize: options.pageSize,
         pageToken: options.pageToken,
         orderBy: normalizeOrderBy(options.orderBy),
-        fields: options.fields?.join(',') || 'files(id, name, mimeType, modifiedTime, size)',
+        fields: fileListFields(options.fields),
         // Google rejects driveId unless corpora is 'drive', so force the pairing.
         driveId: options.driveId || undefined,
         corpora: options.driveId ? 'drive' : options.corpora,
@@ -620,7 +628,7 @@ export class DriveService extends BaseGoogleService<ReturnType<typeof google.dri
   // The Drive Revisions API does not accept supportsAllDrives and does not
   // surface revisions for shared-drive files, so revisions.* calls here and in
   // downloadRevision intentionally omit the flag (see CHANGELOG 0.1.3).
-  async listRevisions(email: string, fileId: string): Promise<DriveOperationResult> {
+  async listRevisions(email: string, fileId: string, pageToken?: string): Promise<DriveOperationResult> {
     try {
       await this.ensureInitialized();
       await this.validateScopes(email, [DRIVE_SCOPES.FILE]);
@@ -631,7 +639,8 @@ export class DriveService extends BaseGoogleService<ReturnType<typeof google.dri
 
       const response = await client.revisions.list({
         fileId,
-        fields: 'revisions(id, mimeType, modifiedTime, lastModifyingUser, size, keepForever, published)',
+        pageToken,
+        fields: 'nextPageToken, revisions(id, mimeType, modifiedTime, lastModifyingUser, size, keepForever, published)',
       });
 
       return {

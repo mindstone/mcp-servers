@@ -87,7 +87,7 @@ interface SearchContactsParams {
 }
 
 // Format contacts as human-readable text
-export function formatContactsAsText(results: Array<{ resourceName: string; name?: string; email?: string; phone?: string; organization?: string }>, totalResults: number): string {
+export function formatContactsAsText(results: Array<{ resourceName: string; name?: string; email?: string; phone?: string; organization?: string }>, totalResults: number, note?: string): string {
   if (results.length === 0) {
     return 'No contacts found matching your search.';
   }
@@ -106,6 +106,7 @@ export function formatContactsAsText(results: Array<{ resourceName: string; name
     lines.push(`   [resourceName: ${contact.resourceName}]`);
     lines.push('');
   });
+  if (note) lines.push(note);
 
   return wrapUntrustedContent(lines.join('\n'), 'google-workspace:contacts:search');
 }
@@ -116,7 +117,7 @@ export function formatContactsAsText(results: Array<{ resourceName: string; name
  */
 export async function handleSearchContacts(
   params: SearchContactsParams
-): Promise<string | { results: Array<{ resourceName: string; name?: string; email?: string; phone?: string; organization?: string }>; totalResults: number }> {
+): Promise<string | { results: Array<{ resourceName: string; name?: string; email?: string; phone?: string; organization?: string }>; totalResults: number; note?: string }> {
   await initializeServices();
   const rawParams = params as unknown as Record<string, unknown>;
   const maxResults = readAliasedNumber(rawParams, 'max_results', 'maxResults') ?? 10;
@@ -141,10 +142,15 @@ export async function handleSearchContacts(
         pageSize,
       });
       
+      // Google's contact search has no next page, so a full answer is the only sign of more.
+      const note = result.results.length < pageSize ? undefined
+        : pageSize < 30 ? 'More contacts may match. Raise max_results (up to 30) or use a narrower query.'
+        : 'More contacts may match, but Google returns at most 30 for a search. Use a narrower query.';
+
       if (returnJson) {
-        return wrapUntrustedJsonControls(result, 'google-workspace:contacts:search', ['results.*.resourceName']);
+        return { ...wrapUntrustedJsonControls(result, 'google-workspace:contacts:search', ['results.*.resourceName']), ...(note ? { note } : {}) };
       }
-      return formatContactsAsText(result.results, result.totalResults);
+      return formatContactsAsText(result.results, result.totalResults, note);
     } catch (error) {
       // See handleGetContacts: toMcpError surfaces the real cause (details folded into
       // the message) and passes an McpError through unchanged.

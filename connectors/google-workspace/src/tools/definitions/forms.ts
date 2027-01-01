@@ -42,6 +42,10 @@ Use get_form to retrieve full structure and questions.`,
           type: 'number',
           description: 'Maximum number of forms to return (default: 20, max: 100)'
         },
+        page_token: {
+          type: 'string',
+          description: 'Page token from a previous response'
+        },
         query: {
           type: 'string',
           description: 'Search query to filter forms by name'

@@ -11,8 +11,9 @@ import type { RegisterTool } from './registration.js';
 const listFormsSchema = aliased(z.object({
   ...emailShape,
   max_results: number.optional(),
+  page_token: string.optional(),
   query: string.optional(),
-}), { max_results: 'maxResults' });
+}), { max_results: 'maxResults', page_token: 'pageToken' });
 
 const getFormSchema = aliased(z.object({
   ...emailShape,
@@ -34,7 +35,7 @@ const getFormResponseSchema = aliased(z.object({
 
 export function registerForms(register: RegisterTool): void {
   register('list_forms', listFormsSchema,
-    'Invalid list forms parameters. Optional: email, max_results, query.',
+    'Invalid list forms parameters. Optional: email, max_results, page_token, query.',
     handleListForms);
   register('get_form', getFormSchema, 'Invalid get form parameters. Required: form_id (string).', handleGetForm);
   register('list_form_responses', listFormResponsesSchema,

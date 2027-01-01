@@ -232,7 +232,8 @@ function installHappyPathGoogleApiMocks(): void {
       }
       return HttpResponse.json({
         files: [{ id: 'drive-file-1', name: 'Mock Doc', mimeType: 'application/vnd.google-apps.document' }],
-        nextPageToken: 'drive-page-2',
+        // Drive sends its token only to a request whose fields name it.
+        ...(url.searchParams.get('fields')?.includes('nextPageToken') ? { nextPageToken: 'drive-page-2' } : {}),
       });
     }),
     http.post('https://www.googleapis.com/upload/drive/v3/files', () => HttpResponse.json({
@@ -739,6 +740,144 @@ describe('Google Workspace mock API pagination', () => {
       page_token: 'calendar-page-2',
       return_json: true,
     })).resolves.toSatisfy((result: unknown) => JSON.stringify(result).includes('event-2'));
+  });
+});
+
+describe('Google Workspace mock API incomplete lists', () => {
+  const page = <T>(items: T[], request: Request, size: number) => {
+    const from = Number(new URL(request.url).searchParams.get('pageToken') ?? 0);
+    const next = from + size < items.length ? { nextPageToken: String(from + size) } : {};
+    return { items: items.slice(from, from + size), next };
+  };
+  const text = (result: { content: Array<{ text: string }> }) => result.content[0].text;
+
+  // Drive sends nextPageToken only to a request whose fields name it.
+  function installDriveLists() {
+    const files = Array.from({ length: 5 }, (_, i) => ({ id: `file-${i}`, name: `Made-up file ${i}`, mimeType: 'text/plain' }));
+    const list = (key: string) => ({ request }: { request: Request }) => {
+      const { items, next } = page(files, request, 2);
+      return HttpResponse.json({ ...(/nextPageToken|^\*$/.test(new URL(request.url).searchParams.get('fields') ?? '') ? next : {}), [key]: items });
+    };
+    mswServer.use(
+      http.get('https://www.googleapis.com/drive/v3/files', list('files')),
+      http.get('https://www.googleapis.com/drive/v3/drives', list('drives')),
+      http.get('https://www.googleapis.com/drive/v3/files/file-1/revisions', list('revisions')),
+    );
+  }
+
+  it.each([
+    ['list_drive_files', {}, { options: { pageToken: '2' } }],
+    ['list_drive_files', { options: { fields: ['files(id)'] } }, { options: { fields: ['files(id)'], pageToken: '2' } }],
+    ['list_drive_files', { options: { fields: ['*'] } }, { options: { fields: ['*'], pageToken: '2' } }],
+    ['list_drive_files', { return_json: true }, { return_json: true, options: { pageToken: '2' } }],
+    ['search_drive_files', { options: { fullText: 'made-up' } }, { options: { fullText: 'made-up', pageToken: '2' } }],
+    ['list_shared_drives', {}, { page_token: '2' }],
+    ['list_forms', {}, { page_token: '2' }],
+    ['list_file_revisions', { file_id: 'file-1' }, { file_id: 'file-1', page_token: '2' }],
+  ])('%s says there is more and continues (%j)', async (tool, firstArgs, secondArgs) => {
+    installDriveLists();
+    const { call } = await loadHandlers();
+    const first = text(await call(tool, firstArgs));
+    expect(first).toContain('file-1');
+    expect(first).not.toContain('file-2');
+    expect(first).toMatch(/(?:page_?token|nextPageToken)"?: ?"2"/i);
+    const second = text(await call(tool, secondArgs));
+    expect(second).toContain('file-2');
+    expect(second).toMatch(/(?:page_?token|nextPageToken)"?: ?"4"/i);
+  });
+
+  it.each([false, true])('the calendar says there is more and loses no event between pages (JSON %s)', async return_json => {
+    const events = Array.from({ length: 7 }, (_, i) => ({ id: `event-${i}`, summary: `Made-up event ${i}`,
+      start: { dateTime: `2026-05-19T1${i}:00:00Z` }, end: { dateTime: `2026-05-19T1${i}:30:00Z` } }));
+    // Google may send fewer events than asked for, so two pages can add up to more than max_results.
+    const ranges = new Set<string>();
+    mswServer.use(http.get('https://www.googleapis.com/calendar/v3/calendars/primary/events', ({ request }) => {
+      const asked = new URL(request.url).searchParams;
+      ranges.add(`${asked.get('timeMin')} ${asked.get('timeMax')}`);
+      const { items, next } = page(events, request, Math.min(2, Number(new URL(request.url).searchParams.get('maxResults'))));
+      return HttpResponse.json({ items, ...next });
+    }));
+    const { call } = await loadHandlers();
+    const seen: string[] = [];
+    let next: { page_token: string; time_min?: string; time_max?: string } | undefined;
+    do {
+      const reply = text(await call('list_workspace_calendar_events', { max_results: 3, return_json, ...next }));
+      seen.push(...new Set(reply.match(/event-\d/g)));
+      const page_token = /(?:page_token|nextPageToken)"?: ?"(\d+)"/.exec(reply)?.[1];
+      next = page_token ? { page_token, time_min: /(?:time_min|timeMin)"?: ?"([^"]+)"/.exec(reply)?.[1],
+        time_max: /(?:time_max|timeMax)"?: ?"([^"]+)"/.exec(reply)?.[1] } : undefined;
+      // The default range starts now: without the first page's own range, a later page would ask for another one.
+      await new Promise(resolve => setTimeout(resolve, 2));
+    } while (next && seen.length < 20);
+    expect(seen).toEqual(events.map(event => event.id));
+    expect(ranges.size).toBe(1);
+  });
+
+  it('says when Google did not search every drive', async () => {
+    mswServer.use(http.get('https://www.googleapis.com/drive/v3/files', ({ request }) => HttpResponse.json({
+      files: [], ...(new URL(request.url).searchParams.get('fields')?.includes('incompleteSearch') ? { incompleteSearch: true } : {}),
+    })));
+    const { call } = await loadHandlers();
+    expect(text(await call('search_drive_files', { options: { fullText: 'made-up', corpora: 'allDrives' } }))).toContain('files may be missing');
+  });
+
+  it.each([
+    ['list_drive_files', {}],
+    ['list_shared_drives', {}],
+    ['list_forms', {}],
+    ['list_form_responses', { form_id: 'form-1' }],
+    ['list_workspace_comments', { file_id: 'file-1' }],
+    ['list_tasks', { task_list_id: 'list-1' }],
+  ])('%s continues past an empty page', async (tool, args) => {
+    const empty = () => HttpResponse.json({ nextPageToken: 'later' });
+    mswServer.use(
+      http.get('https://www.googleapis.com/drive/v3/files', empty),
+      http.get('https://www.googleapis.com/drive/v3/drives', empty),
+      http.get('https://www.googleapis.com/drive/v3/files/file-1/comments', empty),
+      http.get('https://forms.googleapis.com/v1/forms/form-1', () => HttpResponse.json({ formId: 'form-1', info: { title: 'Made-up form' }, items: [] })),
+      http.get('https://forms.googleapis.com/v1/forms/form-1/responses', empty),
+      http.get('https://tasks.googleapis.com/tasks/v1/lists/list-1/tasks', empty),
+    );
+    const { call } = await loadHandlers();
+    expect(text(await call(tool, args))).toMatch(/page_?token: "later"/i);
+  });
+
+  it('lists every task list', async () => {
+    const lists = Array.from({ length: 5 }, (_, i) => ({ id: `list-${i}`, title: `Made-up list ${i}` }));
+    mswServer.use(http.get('https://tasks.googleapis.com/tasks/v1/users/@me/lists', ({ request }) => {
+      const { items, next } = page(lists, request, 2);
+      return HttpResponse.json({ items, ...next });
+    }));
+    const { call } = await loadHandlers();
+    expect(text(await call('list_task_lists', {}))).toContain('list-4');
+  });
+
+  it('continues a list of drafts from its next page', async () => {
+    const drafts = Array.from({ length: 3 }, (_, i) => ({ id: `draft-${i}` }));
+    mswServer.use(
+      http.get('https://gmail.googleapis.com/gmail/v1/users/me/drafts', ({ request }) => {
+        const { items, next } = page(drafts, request, 2);
+        return HttpResponse.json({ drafts: items, ...next });
+      }),
+      http.get('https://gmail.googleapis.com/gmail/v1/users/me/drafts/:id', ({ params }) => HttpResponse.json({
+        id: params.id, message: { id: `message-${String(params.id)}`, threadId: 'thread', payload: { headers: [] } },
+      })),
+    );
+    const { call } = await loadHandlers();
+    expect(text(await call('list_workspace_drafts', {}))).toMatch(/"nextPageToken": ?"2"/);
+    const second = text(await call('list_workspace_drafts', { page_token: '2' }));
+    expect(second).toContain('draft-2');
+    expect(second).not.toContain('draft-0');
+  });
+
+  it.each([false, true])('a full contact search says it may be incomplete (JSON %s)', async return_json => {
+    mswServer.use(http.get('https://people.googleapis.com/v1/people:searchContacts', ({ request }) => {
+      const size = Number(new URL(request.url).searchParams.get('pageSize'));
+      return HttpResponse.json({ results: Array.from({ length: Math.min(size, 40) }, (_, i) => ({ person: { resourceName: `people/${i}` } })) });
+    }));
+    const { call } = await loadHandlers();
+    expect(text(await call('search_workspace_contacts', { query: 'made-up', return_json }))).toMatch(/more contacts may match.*max_results/i);
+    expect(text(await call('search_workspace_contacts', { query: 'made-up', max_results: 30, return_json }))).toMatch(/more contacts may match.*narrower/i);
   });
 });
 

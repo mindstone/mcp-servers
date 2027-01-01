@@ -67,3 +67,15 @@ it('returns the snippet as plain text, not with the escapes Gmail sends', async 
   const result = await reader.getEmails({ email, search: { content: query }, options: { includeBody: false } });
   expect(result.emails[0].snippet).toBe('We\'re inviting you to Q&A "live" \u2014 <b> &unknown; &#0;');
 });
+
+it.each([false, true])('ends a long result with the next-page mark, where a shortened view still shows it (threaded %s)', async threadedView => {
+  const messages = Array.from({ length: 100 }, (_, i) => ({
+    ...outboundGmailMessage({ ...envelope, body: plain }, email, timestamp), id: `message-${i}`, threadId: `thread-${i}` }));
+  const { reader, page } = stubGmailSearch(...messages);
+  page.nextPageToken = 'next';
+  const longQuery = `in:inbox ${Array.from({ length: 50 }, (_, i) => `-from:sender-${i}@example.com`).join(' ')}`;
+  const result = JSON.stringify(await reader.getEmails({ email, search: { content: longQuery }, options: { threadedView } }), null, 2);
+  expect(result.length).toBeGreaterThan(20_000);
+  expect(result.slice(-1024)).toContain('"nextPageToken": "next"');
+  expect(result.slice(-1024)).toContain('"hasMore": true');
+});

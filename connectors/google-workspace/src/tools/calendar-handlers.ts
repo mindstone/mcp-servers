@@ -148,7 +148,7 @@ function formatTimeRange(start: { dateTime?: string; date?: string; timeZone?: s
 /**
  * Format events as human-readable agenda-style text
  */
-export function formatEventsAsText(events: EventResponse[], tzInfo: TimezoneInfo): string {
+export function formatEventsAsText(events: EventResponse[], tzInfo: TimezoneInfo, nextPage?: { nextPageToken: string; timeMin: string; timeMax?: string }): string {
   if (events.length === 0) {
     return 'No events found in the specified time range.';
   }
@@ -219,6 +219,10 @@ export function formatEventsAsText(events: EventResponse[], tzInfo: TimezoneInfo
       lines.push(`    [id: ${event.id}]`);
     }
     lines.push('');
+  }
+
+  if (nextPage) {
+    lines.push(`More events available. To continue, repeat this call with page_token: "${nextPage.nextPageToken}", time_min: "${nextPage.timeMin}"${nextPage.timeMax ? `, time_max: "${nextPage.timeMax}"` : ', unbounded: true'}.`);
   }
 
   return wrapUntrustedContent(lines.join('\n'), 'google-workspace:calendar:events');
@@ -522,7 +526,7 @@ export async function handleListWorkspaceCalendarEvents(params: any) {
       // Cap maxResults to prevent token explosions
       const effectiveMaxResults = Math.min(maxResults || DEFAULT_MAX_RESULTS, MAX_RESULTS_CAP);
 
-      const events = await calendarService.getEvents({
+      const { events, nextPageToken } = await calendarService.getEvents({
         email,
         query,
         maxResults: effectiveMaxResults,
@@ -531,6 +535,9 @@ export async function handleListWorkspaceCalendarEvents(params: any) {
         pageToken,
         calendarId
       });
+
+      // The default range moves with the clock, so the next page needs the range used here.
+      const nextPage = nextPageToken ? { nextPageToken, timeMin: effectiveTimeMin, timeMax: effectiveTimeMax } : undefined;
 
       // Resolve timezone with full source transparency
       const tzInfo = await resolveTimezone(email, events[0]?.start?.timeZone, deviceTimezone);
@@ -546,11 +553,15 @@ export async function handleListWorkspaceCalendarEvents(params: any) {
             timezoneMismatch: tzInfo.timezoneMismatch,
           },
           referenceTimeUTC: new Date().toISOString(),
+          ...nextPage,
           events
-        }, 'google-workspace:calendar:events', ['events.*.attachments.*.fileId']);
+        }, 'google-workspace:calendar:events', [
+          'nextPageToken', { path: 'timeMin', shape: /^[\dT:.Z+-]+$/ }, { path: 'timeMax', shape: /^[\dT:.Z+-]+$/ },
+          'events.*.attachments.*.fileId',
+        ]);
       }
 
-      return formatEventsAsText(events, tzInfo);
+      return formatEventsAsText(events, tzInfo, nextPage);
     } catch (error) {
       throw toMcpError(error, 'Failed to list calendar events');
     }

@@ -103,8 +103,8 @@ export async function handleListComments(args: ListCommentsArgs): Promise<McpToo
       throw withCause(new Error(`Failed to list comments: ${result.error}`), result.cause);
     }
 
-    const comments = result.data as CommentInfo[];
-    if (!comments || comments.length === 0) {
+    const comments = (result.data ?? []) as CommentInfo[];
+    if (comments.length === 0 && !result.nextPageToken) {
       return 'No comments found on this file.';
     }
 

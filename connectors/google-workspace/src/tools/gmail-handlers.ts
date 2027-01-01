@@ -1302,7 +1302,8 @@ export async function handleManageWorkspaceDraft(params: ManageDraftParams, cont
             return await gmailService.manageDraft({
               email,
               action: 'read',
-              draftId
+              draftId,
+              pageToken: readAliasedString(rawParams, 'page_token', 'pageToken')
             });
 
           case 'update':
@@ -1659,7 +1660,7 @@ export async function handleManageWorkspaceLabelFilter(params: ManageLabelFilter
 // --- Individual Draft Operation Handlers ---
 // These delegate to handleManageWorkspaceDraft with the appropriate action.
 
-export async function handleListWorkspaceDrafts(params: { email?: string }) {
+export async function handleListWorkspaceDrafts(params: { email?: string; page_token?: string }) {
   return handleManageWorkspaceDraft({ ...params, action: 'read' });
 }
 

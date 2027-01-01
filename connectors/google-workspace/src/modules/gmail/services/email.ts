@@ -493,14 +493,15 @@ export class EmailService {
       // Transform response to simplify attachments
       const transformedResponse = this.responseTransformer.transformResponse({
         emails,
-        nextPageToken,
+        threads,
+        // The next-page mark comes last: a shortened view of a long answer keeps only its start and end.
         resultSummary: {
+          searchCriteria: search,
           total: messages.resultSizeEstimate || emails.length,
           returned: emails.length,
-          hasMore: Boolean(nextPageToken),
-          searchCriteria: search
+          hasMore: Boolean(nextPageToken)
         },
-        threads
+        nextPageToken
       });
 
       return transformedResponse;

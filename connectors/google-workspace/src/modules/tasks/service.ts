@@ -85,11 +85,15 @@ export class TasksService extends BaseGoogleService<tasks_v1.Tasks> {
         (auth) => google.tasks({ version: 'v1', auth })
       );
 
-      const response = await client.tasklists.list({
-        maxResults: 100
-      });
+      const items: tasks_v1.Schema$TaskList[] = [];
+      let pageToken: string | undefined;
+      do {
+        const { data }: { data: tasks_v1.Schema$TaskLists } = await client.tasklists.list({ maxResults: 100, pageToken });
+        items.push(...(data.items || []));
+        pageToken = data.nextPageToken || undefined;
+      } while (pageToken);
 
-      const taskLists: TaskList[] = (response.data.items || []).map(item => ({
+      const taskLists: TaskList[] = items.map(item => ({
         id: item.id || '',
         title: item.title || '',
         updated: item.updated || undefined,

@@ -96,7 +96,7 @@ export function formatTasksAsText(
   taskListId: string,
   nextPageToken?: string
 ): string {
-  if (tasks.length === 0) {
+  if (tasks.length === 0 && !nextPageToken) {
     return `No tasks found in task list "${taskListId}".`;
   }
 

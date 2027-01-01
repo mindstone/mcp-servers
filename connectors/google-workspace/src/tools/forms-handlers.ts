@@ -44,6 +44,8 @@ export interface ListFormsParams {
   email?: string;
   max_results?: number;
   maxResults?: number;
+  page_token?: string;
+  pageToken?: string;
   query?: string;
 }
 
@@ -255,9 +257,10 @@ export async function handleListForms(params: ListFormsParams) {
   return accountManager.withTokenRenewal(email, async () => {
     try {
       // Use Drive API to search for forms by mimeType
-      const searchOptions: { mimeType: string; pageSize: number; fullText?: string } = {
+      const searchOptions: { mimeType: string; pageSize: number; pageToken?: string; fullText?: string } = {
         mimeType: 'application/vnd.google-apps.form',
-        pageSize: maxResults
+        pageSize: maxResults,
+        pageToken: readAliasedString(rawParams, 'page_token', 'pageToken')
       };
       
       if (params.query) {
@@ -273,9 +276,9 @@ export async function handleListForms(params: ListFormsParams) {
         );
       }
 
-      const files = (result.data as { files?: { id: string; name: string; modifiedTime?: string }[] })?.files || [];
+      const { files = [], nextPageToken } = (result.data ?? {}) as { files?: { id: string; name: string; modifiedTime?: string }[]; nextPageToken?: string };
       
-      if (files.length === 0) {
+      if (files.length === 0 && !nextPageToken) {
         return params.query 
           ? `No forms found matching "${params.query}".`
           : 'No Google Forms found in this account.';
@@ -294,6 +297,7 @@ export async function handleListForms(params: ListFormsParams) {
         lines.push('');
       });
 
+      if (nextPageToken) lines.push(`More forms available. Use page_token: "${nextPageToken}" to continue.`);
       lines.push('Use get_form with the Form ID to see questions and structure.');
       lines.push('Use list_form_responses to see submissions.');
 
@@ -431,7 +435,7 @@ export async function handleListFormResponses(params: ListFormResponsesParams) {
 
       const { responses, nextPageToken } = result.data!;
       
-      if (responses.length === 0) {
+      if (responses.length === 0 && !nextPageToken) {
         return `No responses found for form "${formId}".`;
       }
 

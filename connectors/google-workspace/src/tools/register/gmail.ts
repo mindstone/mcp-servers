@@ -123,7 +123,8 @@ export function registerGmail(register: RegisterTool): void {
   register('mark_workspace_email_unread', gmailQuickActionSchema,
     gmailQuickActionMessage,
     handleMarkWorkspaceEmailUnread);
-  register('list_workspace_drafts', baseSchema, baseMessage, handleListWorkspaceDrafts);
+  register('list_workspace_drafts', aliased(z.object({ ...emailShape, page_token: string.optional() }), { page_token: 'pageToken' }),
+    'Invalid draft list parameters. Optional: email, page_token', handleListWorkspaceDrafts);
   register('get_workspace_draft', baseSchema, baseMessage, handleGetWorkspaceDraft);
   register('create_workspace_draft', baseSchema, baseMessage, handleCreateWorkspaceDraft, 'reads');
   register('update_workspace_draft', baseSchema, baseMessage, handleUpdateWorkspaceDraft, 'reads');

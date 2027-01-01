@@ -55,8 +55,9 @@ function formatFileSize(bytes: number): string {
 /**
  * Format files list as human-readable text
  */
-function formatFilesAsText(files: any[]): string {
-  if (!files || files.length === 0) {
+function formatFilesAsText(data: any): string {
+  const { files = [], nextPageToken, incompleteSearch } = data ?? {};
+  if (files.length === 0 && !nextPageToken && !incompleteSearch) {
     return 'No files found.';
   }
 
@@ -75,14 +76,17 @@ function formatFilesAsText(files: any[]): string {
     lines.push(`  [id: ${file.id}]`);
   }
 
+  if (nextPageToken) lines.push(`More files available. Use options.pageToken: "${nextPageToken}" to continue.`);
+  if (incompleteSearch) lines.push('Google did not search every drive, so files may be missing. Search one drive at a time with options.driveId.');
+
   return wrapUntrustedContent(lines.join('\n'), 'google-workspace:drive:file-list');
 }
 
 /**
  * Format shared-drives list as human-readable text
  */
-function formatSharedDrivesAsText(drives: any[]): string {
-  if (!drives || drives.length === 0) {
+function formatSharedDrivesAsText(drives: any[], nextPageToken?: string): string {
+  if (drives.length === 0 && !nextPageToken) {
     return 'No shared drives found.';
   }
 
@@ -93,6 +97,8 @@ function formatSharedDrivesAsText(drives: any[]): string {
     lines.push(`${drive.name}`);
     lines.push(`  [id: ${drive.id}]`);
   }
+
+  if (nextPageToken) lines.push(`More shared drives available. Use page_token: "${nextPageToken}" to continue.`);
 
   return wrapUntrustedContent(lines.join('\n'), 'google-workspace:drive:shared-drive-list');
 }
@@ -234,8 +240,7 @@ export async function handleListDriveFiles(args: DriveFileListArgs & Record<stri
       if (!result.success) {
         return formatDriveRecoveryError('list files', new Error(result.error || 'Unknown error'));
       }
-      const files = result.data?.files || [];
-      return formatFilesAsText(files);
+      return formatFilesAsText(result.data);
     } catch (error) {
       return formatDriveRecoveryError('list files', error);
     }
@@ -296,8 +301,7 @@ export async function handleSearchDriveFiles(args: DriveSearchArgs & Record<stri
       if (!result.success) {
         return formatDriveRecoveryError('search files', new Error(result.error || 'Unknown error'));
       }
-      const files = result.data?.files || [];
-      return formatFilesAsText(files);
+      return formatFilesAsText(result.data);
     } catch (error) {
       return formatDriveRecoveryError('search files', error);
     }
@@ -339,7 +343,7 @@ export async function handleListSharedDrives(args: ListSharedDrivesArgs & Record
         return formatDriveRecoveryError('list shared drives', new Error(result.error || 'Unknown error'));
       }
       const drives = result.data?.drives || [];
-      return formatSharedDrivesAsText(drives);
+      return formatSharedDrivesAsText(drives, result.data?.nextPageToken);
     } catch (error) {
       return formatDriveRecoveryError('list shared drives', error);
     }
@@ -695,6 +699,8 @@ interface DriveRevisionsArgs {
   email?: string;
   file_id?: string;
   fileId?: string;
+  page_token?: string;
+  pageToken?: string;
 }
 
 export async function handleListFileRevisions(args: DriveRevisionsArgs): Promise<McpToolResponse> {
@@ -708,13 +714,14 @@ export async function handleListFileRevisions(args: DriveRevisionsArgs): Promise
     );
   }
 
+  const pageToken = readAliasedString(args as unknown as Record<string, unknown>, 'page_token', 'pageToken');
   const accountManager = getAccountManager();
   const email = await resolveEmail(args);
   
   return await accountManager.withTokenRenewal(email, async () => {
     try {
       const driveService = await getDriveService();
-      const result = await driveService.listRevisions(email, fileId);
+      const result = await driveService.listRevisions(email, fileId, pageToken);
       if (!result.success) return formatDriveToolResponse('list revisions', new Error(result.error || 'Unknown error'));
       return {
         content: [{

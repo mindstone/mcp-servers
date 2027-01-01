@@ -245,7 +245,8 @@ Parameters:
 - email: Your account (for authentication)
 - calendar_id: Calendar to read (defaults to 'primary' = your calendar)
 - time_min/time_max: ISO date strings (defaults: now to now+14 days)
-- max_results: Limit (default: 25, max: 50)
+- max_results: Limit (default: 250, max: 500)
+- page_token: Continue when a response says more events are available; repeat its time_min and time_max
 - unbounded: Set true to disable default time window (not recommended)`,
     aliases: ['list_events', 'get_events', 'show_events'],
     annotations: { readOnlyHint: true },
@@ -266,7 +267,11 @@ Parameters:
         },
         max_results: {
           type: 'number',
-          description: 'Maximum number of events to return (default: 25, max: 50)'
+          description: 'Maximum number of events to return (default: 250, max: 500)'
+        },
+        page_token: {
+          type: 'string',
+          description: 'Page token from a previous response. Keep every other parameter the same, with the time_min and time_max that response gives.'
         },
         time_min: {
           type: 'string',

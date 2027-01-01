@@ -18,6 +18,7 @@ export interface ManageDraftParams {
   email: string;
   action: DraftAction;
   draftId?: string;
+  pageToken?: string;
   data?: DraftData;
 }
 
@@ -110,11 +111,12 @@ export class DraftService {
     }
   }
 
-  async listDrafts(email: string) {
+  async listDrafts(email: string, pageToken?: string) {
     try {
       const client = this.ensureClient();
       const { data } = await client.users.drafts.list({
-        userId: 'me'
+        userId: 'me',
+        pageToken
       });
 
       // Get full details for each draft; one that cannot be read is named, not dropped silently.
@@ -291,7 +293,7 @@ export class DraftService {
   }
 
   async manageDraft(params: ManageDraftParams) {
-    const { email, action, draftId, data } = params;
+    const { email, action, draftId, pageToken, data } = params;
 
     switch (action) {
       case 'create':
@@ -305,7 +307,7 @@ export class DraftService {
 
       case 'read':
         if (!draftId) {
-          return this.listDrafts(email);
+          return this.listDrafts(email, pageToken);
         }
         return this.getDraft(email, draftId);
 

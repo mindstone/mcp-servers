@@ -837,9 +837,10 @@ export class CalendarService {
 
   /**
    * Retrieve calendar events with optional filtering.
-   * Automatically paginates to get all events in the time range (up to maxResults).
+   * Automatically paginates to get all events in the time range (up to maxResults);
+   * nextPageToken is present when there are more.
    */
-  async getEvents({ email, query, maxResults = 10, timeMin, timeMax, pageToken: initialPageToken, calendarId }: GetEventsParams): Promise<EventResponse[]> {
+  async getEvents({ email, query, maxResults = 10, timeMin, timeMax, pageToken: initialPageToken, calendarId }: GetEventsParams): Promise<{ events: EventResponse[]; nextPageToken?: string }> {
     const calendar = await this.getCalendarClient(email);
     const targetCalendarId = assertPathId(calendarId || 'primary', 'calendar_id');
 
@@ -850,8 +851,6 @@ export class CalendarService {
     return this.handleCalendarOperation(email, async () => {
       const params: calendar_v3.Params$Resource$Events$List = {
         calendarId: targetCalendarId,
-        // Request up to 250 per page (Google's max) for efficiency
-        maxResults: Math.min(maxResults, 250),
         singleEvents: true,
         orderBy: 'startTime',
         timeMin: effectiveTimeMin
@@ -886,6 +885,9 @@ export class CalendarService {
         do {
           const { data } = await calendar.events.list({
             ...params,
+            // Ask only for what is still wanted (250 is Google's page limit): a page cut
+            // here would lose events that the next page token has already passed.
+            maxResults: Math.min(maxResults - allEvents.length, 250),
             pageToken
           });
 
@@ -894,21 +896,9 @@ export class CalendarService {
           }
 
           pageToken = data.nextPageToken ?? undefined;
+        } while (pageToken && allEvents.length < maxResults);
 
-          // Stop if we've reached the requested maxResults
-          if (allEvents.length >= maxResults) {
-            break;
-          }
-        } while (pageToken);
-
-        // Trim to maxResults if we got more
-        const trimmedEvents = allEvents.slice(0, maxResults);
-
-        if (trimmedEvents.length === 0) {
-          return [];
-        }
-
-        return trimmedEvents.map(event => this.mapEventResponse(event));
+        return { events: allEvents.map(event => this.mapEventResponse(event)), nextPageToken: pageToken };
       } catch (error: any) {
         if (isGoogleRecoveryExhausted(error)) throw error;
         if (isShortWindowRateLimit(error)) throw error;

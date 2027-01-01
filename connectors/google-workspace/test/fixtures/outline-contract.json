@@ -263,6 +263,10 @@
                 "type": "number",
                 "description": "Maximum number of files to return"
               },
+              "pageToken": {
+                "type": "string",
+                "description": "Page token from a previous response that said more files are available; keep the other options the same"
+              },
               "orderBy": {
                 "oneOf": [
                   {

@@ -60,6 +60,10 @@ export const driveTools: ToolMetadata[] = [
               type: 'number',
               description: 'Maximum number of files to return'
             },
+            pageToken: {
+              type: 'string',
+              description: 'Page token from a previous response that said more files are available; keep the other options the same'
+            },
             orderBy: {
               oneOf: [
                 { type: 'string' },
@@ -163,6 +167,10 @@ export const driveTools: ToolMetadata[] = [
             pageSize: {
               type: 'number',
               description: 'Maximum number of files to return'
+            },
+            pageToken: {
+              type: 'string',
+              description: 'Page token from a previous response that said more files are available; keep the other options the same'
             },
             driveId: {
               type: 'string',
@@ -626,6 +634,10 @@ NOTE: Google Workspace files (Docs, Sheets, Slides) have different revision beha
         file_id: {
           type: 'string',
           description: 'ID of file to list revisions for'
+        },
+        page_token: {
+          type: 'string',
+          description: 'data.nextPageToken from a previous response, to get more revisions'
         }
       },
       required: ['file_id']

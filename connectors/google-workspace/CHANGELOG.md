@@ -7,6 +7,16 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Calendar events, Drive files, shared drives, file revisions and forms say when there are more and accept a page token to continue. Before, a cut list could read as complete.
+- Calendar paging no longer skips events when Google returns short pages.
+- `list_workspace_drafts` accepts `page_token`, and `list_task_lists` returns every list.
+- A full contact search says that more contacts may match.
+- Empty pages of comments, tasks and form responses still show their page token.
+- Drive file lists say when Google did not search every drive.
+- Gmail results in JSON end with the next-page token, so a shortened view still shows it.
+
 ## [0.6.5] - 2027-01-01
 
 ### Changed

@@ -19,7 +19,8 @@ const calendarEventSchema = aliased(z.object({
   time_min: string.optional(),
   time_max: string.optional(),
   calendar_id: string.optional(),
-}), { max_results: 'maxResults', time_min: 'timeMin', time_max: 'timeMax', calendar_id: 'calendarId' });
+  page_token: string.optional(),
+}), { max_results: 'maxResults', time_min: 'timeMin', time_max: 'timeMax', calendar_id: 'calendarId', page_token: 'pageToken' });
 
 const emailEventIdSchema = aliased(z.object({
   ...emailShape,

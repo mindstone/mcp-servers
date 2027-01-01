@@ -492,9 +492,12 @@ describe('Google short-window rate-limit recovery', () => {
     const token = '~!!~AI9FV7opaque-Token+/==';
     const seenTokens: Array<string | null> = [];
     mswServer.use(http.get('https://www.googleapis.com/drive/v3/files', ({ request }) => {
-      const supplied = new URL(request.url).searchParams.get('pageToken');
+      const params = new URL(request.url).searchParams;
+      const supplied = params.get('pageToken');
       seenTokens.push(supplied);
-      return HttpResponse.json({ files: [], ...(supplied ? {} : { nextPageToken: token }) });
+      // Drive sends its token only to a request whose fields name it.
+      const sendsToken = !supplied && params.get('fields')?.includes('nextPageToken');
+      return HttpResponse.json({ files: [], ...(sendsToken ? { nextPageToken: token } : {}) });
     }));
     const first = await handleListDriveFiles({ email: EMAIL, return_json: true }) as {
       data: { nextPageToken: string };
