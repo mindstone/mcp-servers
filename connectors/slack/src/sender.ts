@@ -27,7 +27,7 @@ const NOT_ITS_AUTHOR = new Set([
   'cant_update_message', 'cant_delete_message', 'message_not_found', 'channel_not_found', 'not_in_channel',
 ]);
 
-function slackErrorCode(error: unknown): string {
+export function slackErrorCode(error: unknown): string {
   return (error as { data?: { error?: string } })?.data?.error ?? '';
 }
 

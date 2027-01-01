@@ -18,7 +18,7 @@ import {
 } from '../utils.js';
 import type { DmRecipient } from '../types.js';
 import { getSlackClient, getSlackReaderClient, getSlackUserClient } from '../client.js';
-import { AS_APP, appCannotWriteJson, changeAsAuthor, writeAs, type SlackSender } from '../sender.js';
+import { AS_APP, appCannotWriteJson, changeAsAuthor, slackErrorCode, writeAs, type SlackSender } from '../sender.js';
 import {
   enrichMessageWithUserInfo,
   extractUserIdsFromMessages,
@@ -129,6 +129,22 @@ async function resolveTargetFor(
       channel: channelId,
     }),
   };
+}
+
+/**
+ * The app can't write in the user's own DM with someone, so its reply goes to that person instead. Settled by
+ * reading, before the one post. Undefined: reply in place, which Slack refuses in a chat the app is not in.
+ */
+async function otherPersonInUsersDm(app: WebClient, channelId: string): Promise<string | undefined> {
+  if (!channelId.startsWith('D')) return undefined;
+  const hiddenFromApp = await app.conversations.info({ channel: channelId })
+    .then(() => false, (error: unknown) => slackErrorCode(error) === 'channel_not_found');
+  if (!hiddenFromApp) return undefined;
+  const info = await (await getSlackUserClient())?.conversations.info({ channel: channelId });
+  const dm = z.object({ id: z.literal(channelId), is_im: z.literal(true), user: SLACK_USER_ID }).safeParse(info?.channel);
+  const userId = await resolveAuthedUserId();
+  if (!dm.success || !userId || normalizeSlackUserId(dm.data.user) === normalizeSlackUserId(userId)) return undefined;
+  return dm.data.user;
 }
 
 function literalSendError(code: string, error: string): string {
@@ -1165,7 +1181,8 @@ these are not the parameter names.`,
 PREVIEW FIRST: If the person, or instructions you are following, ask to see, preview or approve the reply before it is sent, do not call this tool; show it as an editable draft instead, and post only when they send it. The draft form always sends as the user: show a message from yourself as text in your answer, and once they agree send it with as_app.
 
 PARAMETERS: channel, thread_ts, text, as_app. The thread_ts comes from ts_slack /
-thread_ts_slack on a message returned by get_slack_channel_history.`,
+thread_ts_slack on a message returned by get_slack_channel_history. As the app, the answer to a direct message
+the user received arrives in that person's own chat with the app.`,
       inputSchema: z
         .object({
           channel: z.string().min(1).describe('Channel — channel ID or #channel-name'),
@@ -1198,9 +1215,12 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
           if (refusal) return refusal;
         }
         const channelId = await resolveChannelId(args.channel);
+        const person = args.as_app ? await otherPersonInUsersDm(sender.client, channelId) : undefined;
         const text = expectedUserId === undefined ? await withOwnBotMentionsAsPlainText(args.text) : args.text;
         markDispatched();
-        const result = await sender.client.chat.postMessage({ channel: channelId, thread_ts: args.thread_ts, text });
+        const result = await sender.client.chat.postMessage(
+          person ? { channel: person, text } : { channel: channelId, thread_ts: args.thread_ts, text },
+        );
         if (expectedUserId !== undefined && !confirmsLiteralPost(result, channelId, expectedUserId, args.thread_ts)) {
           return literalPostUnconfirmed();
         }
@@ -1211,7 +1231,8 @@ thread_ts_slack on a message returned by get_slack_channel_history.`,
           ts_iso: result.ts ? slackTsToDatetime(result.ts) : undefined,
           sent_as: sender.sentAs,
           ...(expectedUserId !== undefined ? { user_id: expectedUserId, thread_ts_slack: args.thread_ts } : {}),
-          note: `Replied as ${sender.label}.`,
+          ...(person ? { recipient: { user_id: person } } : {}),
+          note: `Replied as ${sender.label}.${person ? ' It arrived in their own direct message with the app.' : ''}`,
         });
       }, { forLiteralDelivery: expectedUserId !== undefined });
     }),

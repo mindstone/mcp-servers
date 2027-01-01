@@ -252,6 +252,73 @@ describe('requiring the connected app as sender', () => {
     expect(calls).toEqual([]);
   });
 
+  describe('answering a direct message the user received', () => {
+    const received = { channel: 'D777USER', thread_ts, text: 'Half of 90 is 45.', as_app: true };
+
+    const dm = { id: 'D777USER', is_im: true, user: 'U777' };
+
+    /** The app can't see the user's own DM. `seen` is what Slack tells the user about it, undefined when they can't see it either. */
+    function userDm(seen: object | undefined, appRefusal = 'channel_not_found') {
+      const calls = captureCalls();
+      const record = async (method: string, request: Request) => {
+        const params = Object.fromEntries(new URLSearchParams(await request.text()));
+        calls.push({ method, token: request.headers.get('authorization'), params });
+        return params;
+      };
+      mswServer.use(
+        http.post(`${SLACK_API_BASE}/chat.postMessage`, async ({ request }) => {
+          const { channel: to } = await record('chat.postMessage', request);
+          return HttpResponse.json(to === 'D777USER' ? { ok: false, error: 'channel_not_found' } : { ok: true, channel: 'D777APP', ts: '1700000001.000001' });
+        }),
+        http.post(`${SLACK_API_BASE}/conversations.info`, async ({ request }) => {
+          const { channel: asked } = await record('conversations.info', request);
+          if (request.headers.get('authorization') === postCall.token) {
+            return HttpResponse.json(asked === 'D777APP' ? { ok: true, channel: { ...dm, id: asked } } : { ok: false, error: appRefusal });
+          }
+          return HttpResponse.json(seen ? { ok: true, channel: seen } : { ok: false, error: 'channel_not_found' });
+        }),
+        http.post(`${SLACK_API_BASE}/auth.test`, () => HttpResponse.json({ ok: true, user_id: 'U123', team_id: 'T123' })),
+      );
+      return calls;
+    }
+    const posts = (calls: ReturnType<typeof captureCalls>) => calls.filter(call => call.method === 'chat.postMessage');
+
+    it('reaches the other person in their chat with the app, in one post, never as the user', async () => {
+      writeTokens(ownApp);
+      const calls = userDm(dm);
+      const result = await (await connect()).callTool('reply_to_slack_thread', received);
+      expect(result.json).toMatchObject({
+        ok: true, channel: 'D777APP', sent_as: 'app', recipient: { user_id: 'U777' },
+        note: expect.stringContaining('their own direct message with the app'),
+      });
+      expect(posts(calls)).toMatchObject([{ ...postCall, params: { channel: 'U777', text: received.text } }]);
+      expect(posts(calls)[0].params).not.toHaveProperty('thread_ts');
+    });
+
+    it.each([
+      { why: 'the user cannot see that chat either', seen: undefined },
+      { why: 'Slack describes another chat', seen: { ...dm, id: 'D888USER' } },
+      { why: 'it is not a chat between two people', seen: { ...dm, is_im: false } },
+      { why: 'Slack names nobody', seen: { id: 'D777USER', is_im: true } },
+      { why: 'it is the user\'s own notes chat', seen: { ...dm, user: 'U123' } },
+      { why: 'Slack does not say whether the app is in the chat', seen: dm, appRefusal: 'missing_scope' },
+    ])('reaches nobody when $why', async ({ seen, appRefusal }) => {
+      writeTokens(ownApp);
+      const calls = userDm(seen, appRefusal);
+      const result = await (await connect()).callTool('reply_to_slack_thread', received);
+      expect(result.json).toMatchObject({ ok: false, code: 'channel_not_found' });
+      expect(posts(calls).filter(call => call.params.channel !== 'D777USER')).toEqual([]);
+    });
+
+    it('stays in the thread of a chat the app is in', async () => {
+      writeTokens(ownApp);
+      const calls = userDm(undefined);
+      const result = await (await connect()).callTool('reply_to_slack_thread', { ...received, channel: 'D777APP' });
+      expect(result.json).toMatchObject({ ok: true, channel: 'D777APP' });
+      expect(posts(calls)).toMatchObject([{ ...postCall, params: { channel: 'D777APP', thread_ts } }]);
+    });
+  });
+
   it('refuses group DMs before Slack calls', async () => {
     writeTokens(ownApp);
     const calls = captureCalls();

@@ -6,6 +6,10 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+### Changed
+
+- `reply_to_slack_thread` as the app in the user's direct message with someone: the app cannot write in that chat, so the reply arrives in the other person's own chat with the app, and the result says so and names that person's user ID.
+
 ## [0.3.20] - 2026-12-31
 
 ### Changed
