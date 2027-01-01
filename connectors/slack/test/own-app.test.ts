@@ -187,6 +187,8 @@ describe('requiring the connected app as sender', () => {
   const text = 'Message for <@U999BOT> and <@U777>.';
   const reply = { channel, thread_ts, text };
   const postCall = { method: 'chat.postMessage', token: 'Bearer xoxb-fake-own-bot' };
+  /** Said of every message from the app to a person: neither of the user's own chats shows it. */
+  const inAppChat = /recipient's own chat with the app.*not in the user's direct message with them.*not in the user's own chat with the app\. The user can't see it there/;
 
   function captureCalls(postError?: string) {
     const calls: { method: string; token: string | null; params: Record<string, string> }[] = [];
@@ -240,8 +242,24 @@ describe('requiring the connected app as sender', () => {
     ]);
     expect(result.json).toMatchObject({
       ok: true, channel: 'D777APP', recipient: { user_id: 'U777' },
-      sent_as: 'app',
+      sent_as: 'app', note: expect.stringMatching(inAppChat),
     });
+  });
+
+  it('says where a message scheduled from the app to a person goes', async () => {
+    writeTokens(ownApp);
+    captureCalls();
+    mswServer.use(http.post(`${SLACK_API_BASE}/chat.scheduleMessage`, () => HttpResponse.json({ ok: true, channel: 'D777APP', scheduled_message_id: 'Q1' })));
+    const args = { channel: 'U777', text, post_at: Math.floor(Date.now() / 1000) + 3600, as_app: true };
+    const result = await (await connect()).callTool('schedule_slack_message', args);
+    expect(result.json).toMatchObject({ ok: true, message: expect.stringMatching(inAppChat) });
+  });
+
+  it('says nothing about another chat when the message goes to a channel', async () => {
+    writeTokens(ownApp);
+    captureCalls();
+    const result = await (await connect()).callTool('post_slack_message', { channel, text, as_app: true });
+    expect(result.json).toMatchObject({ ok: true, note: expect.not.stringContaining('own chat') });
   });
 
   it.each([{}, { intended_recipient: 'U777' }])('asks for the person instead of writing to a DM channel (%o)', async (named) => {
@@ -258,7 +276,7 @@ describe('requiring the connected app as sender', () => {
     const dm = { id: 'D777USER', is_im: true, user: 'U777' };
 
     /** The app can't see the user's own DM. `seen` is what Slack tells the user about it, undefined when they can't see it either. */
-    function userDm(seen: object | undefined, appRefusal = 'channel_not_found', authors = ['U777'], hasMore = false) {
+    function userDm(seen: object | undefined, appRefusal = 'channel_not_found', authors = ['U777'], page: object = {}, parent = thread_ts) {
       const calls = captureCalls();
       const record = async (method: string, request: Request) => {
         const params = Object.fromEntries(new URLSearchParams(await request.text()));
@@ -279,7 +297,7 @@ describe('requiring the connected app as sender', () => {
         }),
         http.post(`${SLACK_API_BASE}/conversations.replies`, async ({ request }) => {
           await record('conversations.replies', request);
-          return HttpResponse.json({ ok: true, has_more: hasMore, messages: authors.map(user => ({ user, text: 'Hi', ts: thread_ts })) });
+          return HttpResponse.json({ ok: true, messages: authors.map(user => ({ user, text: 'Hi', ts: thread_ts, thread_ts: parent })), ...page });
         }),
         http.post(`${SLACK_API_BASE}/auth.test`, () => HttpResponse.json({ ok: true, user_id: 'U123', team_id: 'T123' })),
       );
@@ -293,8 +311,9 @@ describe('requiring the connected app as sender', () => {
       const result = await (await connect()).callTool('reply_to_slack_thread', received);
       expect(result.json).toMatchObject({
         ok: true, channel: 'D777APP', sent_as: 'app', recipient: { user_id: 'U777' },
-        note: expect.stringMatching(/new message.*not in this thread.*user can't see it/),
+        note: expect.stringMatching(/new message, not in this thread/),
       });
+      expect(result.json).toMatchObject({ note: expect.stringMatching(inAppChat) });
       expect(posts(calls)).toMatchObject([{ ...postCall, params: { channel: 'U777', text: received.text } }]);
       expect(posts(calls)[0].params).not.toHaveProperty('thread_ts');
     });
@@ -318,11 +337,13 @@ describe('requiring the connected app as sender', () => {
       { why: 'the user wrote it', authors: ['U123'], sent: 0 },
       { why: 'the user wrote last in the thread', authors: ['U777', 'U123'], sent: 0 },
       { why: 'Slack shows no message there', authors: [], sent: 0 },
-      { why: 'Slack shows only the start of the thread', authors: ['U777'], hasMore: true, sent: 0 },
+      { why: 'Slack shows only the start of the thread', authors: ['U777'], page: { has_more: true }, sent: 0 },
+      { why: 'the timestamp is that of a reply, which Slack shows alone', authors: ['U777'], parent: '1699999999.000001', sent: 0 },
+      { why: 'the other person\'s message has no replies yet', authors: [], page: { messages: [{ user: 'U777', text: 'Hi', ts: thread_ts }] }, sent: 1 },
       { why: 'the other person wrote last in the user\'s thread', authors: ['U123', 'U777'], sent: 1 },
-    ])('sends $sent private answers when $why', async ({ authors, hasMore, sent }) => {
+    ])('sends $sent private answers when $why', async ({ authors, page, parent, sent }) => {
       writeTokens(ownApp);
-      const calls = userDm(dm, undefined, authors, hasMore);
+      const calls = userDm(dm, undefined, authors, page, parent);
       const result = await (await connect()).callTool('reply_to_slack_thread', received);
       expect(posts(calls)).toHaveLength(sent);
       expect(calls.find(call => call.method === 'conversations.replies')?.params).toMatchObject({ channel: 'D777USER', ts: thread_ts });
@@ -344,11 +365,34 @@ describe('requiring the connected app as sender', () => {
       expect(posts(calls)).toEqual([]);
     });
 
-    it('stays in the thread of a chat the app is in', async () => {
+    it.each([
+      { name: 'reply_to_slack_thread', args: received },
+      { name: 'reply_to_slack_thread', args: { ...received, channel: 'D777APP' } },
+      { name: 'post_slack_message', args: { channel: 'U777', text, as_app: true } },
+    ])('says where a private message from $name may have arrived when Slack never confirms it', async ({ name, args }) => {
+      writeTokens(ownApp);
+      userDm(dm);
+      mswServer.use(http.post(`${SLACK_API_BASE}/chat.postMessage`, () => HttpResponse.error()));
+      const result = await (await connect()).callTool(name, args);
+      expect(result.json).toMatchObject({
+        ok: false, code: 'delivery_unconfirmed', next_step: 'tell_user',
+        action_required: expect.stringMatching(/own chat with the app.*user can't see.*unknown whether it arrived.*deliver it twice/),
+      });
+      expect(result.isError).toBe(true);
+    });
+
+    it.each([
+      { whose: 'the other person\'s', user: 'U777', named: true },
+      { whose: 'the user\'s own', user: 'U123', named: false },
+    ])('stays in the thread of $whose chat with the app, and names the place only if the user can\'t see it', async ({ user, named }) => {
       writeTokens(ownApp);
       const calls = userDm(undefined);
+      mswServer.use(http.post(`${SLACK_API_BASE}/conversations.info`, () => HttpResponse.json({ ok: true, channel: { ...dm, id: 'D777APP', user } })));
       const result = await (await connect()).callTool('reply_to_slack_thread', { ...received, channel: 'D777APP' });
       expect(result.json).toMatchObject({ ok: true, channel: 'D777APP' });
+      const { note } = result.json as { note: string };
+      expect(inAppChat.test(note)).toBe(named);
+      expect(note).not.toContain('new message');
       expect(posts(calls)).toMatchObject([{ ...postCall, params: { channel: 'D777APP', thread_ts } }]);
     });
   });

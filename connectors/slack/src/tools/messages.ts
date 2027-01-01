@@ -132,30 +132,35 @@ async function resolveTargetFor(
 }
 
 /**
- * The app can't write in the user's own DM with someone, so its reply goes to that person instead. Settled by
- * reading, before the one post. Undefined: reply in place, which Slack refuses in a chat the app is not in.
+ * The person a DM is with, when that is not the user: only they will see the app's answer. The app can't write in
+ * the user's own DM with them (`inUsersDm`), so there its reply goes to that person instead. Settled by reading,
+ * before the one post. Undefined: reply in place, which Slack refuses in a chat the app is not in.
  * A passing fault says nothing about the chat, so it is reported instead.
  */
-async function otherPersonInUsersDm(app: WebClient, channelId: string): Promise<string | undefined> {
+async function otherPersonInDm(app: WebClient, channelId: string): Promise<{ id: string; inUsersDm: boolean } | undefined> {
   if (!channelId.startsWith('D')) return undefined;
-  const hiddenFromApp = await app.conversations.info({ channel: channelId })
-    .then(() => false, (error: unknown) => {
-      if (isRateLimitError(error) || !slackErrorCode(error)) throw error;
-      return slackErrorCode(error) === 'channel_not_found';
-    });
-  if (!hiddenFromApp) return undefined;
-  const info = await (await getSlackUserClient())?.conversations.info({ channel: channelId });
+  let inUsersDm = false;
+  let info = await app.conversations.info({ channel: channelId }).catch((error: unknown) => {
+    if (isRateLimitError(error) || !slackErrorCode(error)) throw error;
+    inUsersDm = slackErrorCode(error) === 'channel_not_found';
+    return undefined;
+  });
+  if (inUsersDm) info = await (await getSlackUserClient())?.conversations.info({ channel: channelId });
   const dm = z.object({ id: z.literal(channelId), is_im: z.literal(true), user: SLACK_USER_ID }).safeParse(info?.channel);
+  if (!dm.success) return undefined;
   const userId = await resolveAuthedUserId();
-  if (!dm.success || !userId || normalizeSlackUserId(dm.data.user) === normalizeSlackUserId(userId)) return undefined;
-  return dm.data.user;
+  if (!userId || normalizeSlackUserId(dm.data.user) === normalizeSlackUserId(userId)) return undefined;
+  return { id: dm.data.user, inUsersDm };
 }
 
 /** Only the other person sees the app's answer, so it must answer them: they wrote last in the thread. */
 async function wroteLast(person: string, channel: string, ts: string): Promise<boolean> {
   const thread = await (await getSlackUserClient())?.conversations.replies({ channel, ts, limit: 1000 });
+  const first = thread?.messages?.[0];
+  // Given a reply's timestamp, Slack shows that reply alone, which says nothing about who wrote last.
+  if (!first || (first.thread_ts ?? ts) !== ts) return false;
   // Oldest first: with more to come, the last one here is not the last one.
-  return !thread?.has_more && thread?.messages?.at(-1)?.user === person;
+  return !thread.has_more && thread.messages?.at(-1)?.user === person;
 }
 
 function literalSendError(code: string, error: string): string {
@@ -212,26 +217,32 @@ function confirmsLiteralPost(result: unknown, channel: string, userId: string, t
   return receipt?.channel === channel && receipt.message.user === userId && receipt.message.thread_ts === threadTs;
 }
 
-function literalPostUnconfirmed(): string {
+/** The app reaches a person only there, while the user looks for the message in their own chats. */
+const IN_APP_CHAT = ' It goes to the recipient\'s own chat with the app: not in the user\'s direct message with them, and not in the user\'s own chat with the app. The user can\'t see it there, so tell them this.';
+
+function literalPostUnconfirmed(outOfSight = false): string {
   return errorJson({
     code: 'delivery_unconfirmed',
     error: 'Slack did not confirm delivery as requested.',
-    action_required: 'Check the destination in Slack before requesting delivery again.',
-    next_step: 'check_slack_destination',
+    action_required: outOfSight
+      ? 'It may have arrived in the recipient\'s own chat with the app, which the user can\'t see. Tell the user it is unknown whether it arrived, and that sending it again could deliver it twice.'
+      : 'Check the destination in Slack before requesting delivery again.',
+    next_step: outOfSight ? 'tell_user' : 'check_slack_destination',
   });
 }
 
 function withLiteralSend<T extends { expected_user_id?: string }>(
-  send: (args: T, markDispatched: () => void) => Promise<string>,
+  send: (args: T, markDispatched: (outOfSight?: boolean) => void) => Promise<string>,
 ) {
   return async (args: T, extra: unknown): Promise<CallToolResult> => {
     let dispatched = false;
+    let outOfSight = false; // It goes to a chat the user can't see.
     let unanswered = false; // Slack never answered the post, so it may have arrived.
-    const result = await withErrorHandling<T>((input) => send(input, () => { dispatched = true; }).catch((error: unknown) => {
+    const result = await withErrorHandling<T>((input) => send(input, (hidden = false) => { dispatched = true; outOfSight = hidden; }).catch((error: unknown) => {
       unanswered = dispatched && !isRateLimitError(error) && !slackErrorCode(error);
       throw error;
     }))(args, extra);
-    if (unanswered) return { isError: true, content: [{ type: 'text', text: literalPostUnconfirmed() }] };
+    if (unanswered) return { isError: true, content: [{ type: 'text', text: literalPostUnconfirmed(outOfSight) }] };
     if (args.expected_user_id === undefined || dispatched) return result;
 
     // Both the explicit refusals and the shared error handler emit connector-owned JSON.
@@ -1162,7 +1173,8 @@ these are not the parameter names.`,
         }
 
         const text = expectedUserId === undefined ? await withOwnBotMentionsAsPlainText(args.text) : args.text;
-        markDispatched();
+        const inAppChat = dmRecipient !== undefined && sender.sentAs === 'app';
+        markDispatched(inAppChat);
         const result = await sender.client.chat.postMessage({ channel: channelId, text });
         if (expectedUserId !== undefined && !confirmsLiteralPost(result, channelId, expectedUserId)) {
           return literalPostUnconfirmed();
@@ -1180,7 +1192,7 @@ these are not the parameter names.`,
           text: wrapUntrusted(result.message?.text, 'slack:post-message'),
           ...(dmRecipient ? { recipient: recipientJson(dmRecipient) } : {}),
           ...(groupRecipients ? { recipients: groupRecipients.map(recipientJson) } : {}),
-          note: `${sentTo}Posted as ${sender.label}.`,
+          note: `${sentTo}Posted as ${sender.label}.${inAppChat ? IN_APP_CHAT : ''}`,
         });
       }, { forLiteralDelivery: expectedUserId !== undefined });
     }),
@@ -1199,7 +1211,7 @@ PREVIEW FIRST: If the person, or instructions you are following, ask to see, pre
 PARAMETERS: channel, thread_ts, text, as_app. The thread_ts comes from ts_slack /
 thread_ts_slack on a message returned by get_slack_channel_history. As the app, the answer to a direct message
 the user received arrives as a new message in that person's own chat with the app, not in the thread, and the
-user can't see it there. Word it so it makes sense on its own.`,
+user can't see it there. It is sent only when that person wrote last. Word it so it makes sense on its own.`,
       inputSchema: z
         .object({
           channel: z.string().min(1).describe('Channel — channel ID or #channel-name'),
@@ -1232,16 +1244,17 @@ user can't see it there. Word it so it makes sense on its own.`,
           if (refusal) return refusal;
         }
         const channelId = await resolveChannelId(args.channel);
-        const person = args.as_app ? await otherPersonInUsersDm(sender.client, channelId) : undefined;
+        const other = args.as_app ? await otherPersonInDm(sender.client, channelId) : undefined;
+        const person = other?.inUsersDm ? other.id : undefined;
         if (person && !await wroteLast(person, channelId, args.thread_ts)) {
           return errorJson({
             error: 'Nothing was sent: the last message in this thread is not known to be from the other person, and only they would see the app\'s answer.',
-            action_required: 'Answer the user here. To post in this chat, leave out as_app, which sends as the user, if that is what they want.',
+            action_required: 'If thread_ts is a reply, pass the thread\'s first message instead. Otherwise answer the user here. To post in this chat, leave out as_app, which sends as the user, if that is what they want.',
             next_step: 'tell_user',
           });
         }
         const text = expectedUserId === undefined ? await withOwnBotMentionsAsPlainText(args.text) : args.text;
-        markDispatched();
+        markDispatched(other !== undefined);
         const result = await sender.client.chat.postMessage(
           person ? { channel: person, text } : { channel: channelId, thread_ts: args.thread_ts, text },
         );
@@ -1256,7 +1269,7 @@ user can't see it there. Word it so it makes sense on its own.`,
           sent_as: sender.sentAs,
           ...(expectedUserId !== undefined ? { user_id: expectedUserId, thread_ts_slack: args.thread_ts } : {}),
           ...(person ? { recipient: { user_id: person } } : {}),
-          note: `Replied as ${sender.label}.${person ? ' It is a new message in that person\'s own chat with the app, not in this thread, and the user can\'t see it there.' : ''}`,
+          note: `Replied as ${sender.label}.${person ? ' It is a new message, not in this thread.' : ''}${other ? IN_APP_CHAT : ''}`,
         });
       }, { forLiteralDelivery: expectedUserId !== undefined });
     }),
@@ -1344,7 +1357,7 @@ ${DM_SAFETY_GUIDANCE}`,
         post_at: args.post_at,
         post_at_iso: scheduledFor,
         sent_as: sender.sentAs,
-        message: `Message scheduled for ${scheduledFor}, to go out as ${sender.label}.`,
+        message: `Message scheduled for ${scheduledFor}, to go out as ${sender.label}.${dmRecipient && sender.sentAs === 'app' ? IN_APP_CHAT : ''}`,
       });
     })),
   );
