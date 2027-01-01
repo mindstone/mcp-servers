@@ -291,9 +291,12 @@ export async function handleReplyToConversation(input: unknown, signal?: AbortSi
     if (thread.archived || thread.status !== 'OPEN') {
       throw new ConversationPreflightError('The thread must be open before sending a reply.');
     }
-    const message = await client.getIncomingConversationMessage(args.threadId, args.messageId, signal);
+    const message = await client.getConversationMessage(args.threadId, args.messageId, signal);
+    if (message.type !== 'MESSAGE' || message.direction !== 'INCOMING' || message.channelId !== args.channelId) {
+      throw new ConversationPreflightError("Use the ID of the customer's incoming email in this thread (type MESSAGE, direction INCOMING), not a later reply, note or status change.");
+    }
     if (message.id !== args.messageId || message.conversationsThreadId !== args.threadId ||
-        message.channelId !== args.channelId || message.channelAccountId !== args.channelAccountId) {
+        message.channelAccountId !== args.channelAccountId) {
       throw new ConversationPreflightError('The pinned incoming message did not match the thread and email channel account.');
     }
     const [sender] = message.senders;
@@ -319,7 +322,7 @@ export async function handleReplyToConversation(input: unknown, signal?: AbortSi
         channelId: args.channelId,
         channelAccountId: message.channelAccountId,
         recipients: [{
-          actorId: sender.actorId,
+          actorId: args.recipientActorId,
           recipientField: 'TO',
           deliveryIdentifiers: [{ type: 'HS_EMAIL_ADDRESS', value: destination.value }],
         }],

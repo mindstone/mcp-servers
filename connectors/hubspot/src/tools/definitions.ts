@@ -3152,7 +3152,7 @@ help — the account's plan or the signed-in user's permissions are the likely c
       type: 'object',
       properties: {
         threadId: conversationThreadId,
-        messageId: { ...conversationThreadId, description: 'Pinned incoming MESSAGE ID from this thread' },
+        messageId: { ...conversationThreadId, description: 'ID of the customer’s incoming email in this thread (type MESSAGE, direction INCOMING), not a later reply, note or status change' },
         recipientActorId: { type: 'string', minLength: 1, description: 'Sender actor ID from the pinned incoming email' },
         recipientEmail: { type: 'string', format: 'email', description: 'Exact email address of the one external recipient' },
         senderActorId: { type: 'string', pattern: '^A-[0-9]+$', description: 'Sender actor ID from the selected HubSpot connection, as reported by thread details' },

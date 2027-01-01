@@ -259,7 +259,7 @@ Every record search takes `filters`, `properties`, `limit` and `after`, and all 
 - `get_hubspot_conversation_thread` — Check the current status and assignee.
 - `list_hubspot_thread_messages` — Read messages before replying.
 - `get_hubspot_thread_message_original_content` — Retrieve the original content of a truncated message.
-- `reply_to_hubspot_conversation` — Send one external email reply to the verified sender of the selected incoming message. LiveChat and Facebook Messenger replies are unavailable here. HubSpot’s API does not support WhatsApp sending. Check the thread before acting again if delivery is uncertain.
+- `reply_to_hubspot_conversation` — Send one external email reply to the verified sender of the selected incoming email. Select the customer’s email, not a later reply, note or status change. LiveChat and Facebook Messenger replies are unavailable here. HubSpot’s API does not support WhatsApp sending. Check the thread before acting again if delivery is uncertain.
 - `add_hubspot_conversation_note` — Add a private note for teammates.
 - `change_hubspot_conversation_thread` — Close, reopen, archive, restore, assign or unassign a thread.
 

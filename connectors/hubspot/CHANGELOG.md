@@ -11,6 +11,10 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+### Fixed
+
+- When a reply points at an earlier reply, note or status change, say to use the customer's incoming email instead of reporting an unexpected HubSpot response. Nothing is sent.
+
 ## [0.8.0] - 2026-12-30
 
 ### Changed

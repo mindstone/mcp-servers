@@ -309,6 +309,66 @@ describe('outbound email reply', () => {
     expect(writes()).toEqual([]);
   });
 
+  const reply = { ...pinned, id: 'pin-2', direction: 'OUTGOING', senders: [{ actorId: 'A-7' }], recipients: [sender] };
+  const event = { id: 'pin-2', conversationsThreadId: '31', senders: [{ actorId: 'S-1' }], recipients: [] };
+  it.each([
+    ['outgoing reply', reply],
+    ['outgoing reply without a sender actor', { ...reply, senders: [{ deliveryIdentifier: sender.deliveryIdentifier }] }],
+    ['incoming chat message', { ...pinned, id: 'pin-2', channelId: '1000' }],
+    ['COMMENT', { ...event, type: 'COMMENT', text: 'Private note', senders: [{ actorId: 'A-7' }] }],
+    ['THREAD_STATUS_CHANGE', { ...event, type: 'THREAD_STATUS_CHANGE', newStatus: 'CLOSED' }],
+    ['WELCOME_MESSAGE', { ...event, type: 'WELCOME_MESSAGE', channelId: '1000', channelAccountId: '55', text: 'Hello' }],
+    ['ASSIGNMENT', { ...event, type: 'ASSIGNMENT', assignedTo: 'A-7' }],
+    ['THREAD_INBOX_CHANGE', { ...event, type: 'THREAD_INBOX_CHANGE', fromInboxId: '8', toInboxId: '9' }],
+  ])('names the incoming email to use when given a valid %s', async (_label, message) => {
+    respond('GET', `${messagesPath}/pin-2`, () => json(message));
+    const result = await call(replyTool, { ...replyArgs, messageId: 'pin-2' });
+    expect(writes()).toEqual([]);
+    expect(result).toMatchObject({
+      isError: true,
+      result: {
+        errorCode: 'INVALID_ARGUMENTS', writeOutcome: 'not_sent',
+        error: "No write was sent. Use the ID of the customer's incoming email in this thread (type MESSAGE, direction INCOMING), not a later reply, note or status change.",
+      },
+    });
+  });
+
+  it('sends once from the incoming email in a thread that also holds a later outgoing reply', async () => {
+    respond('GET', messagesPath, () => json({ results: [reply, pinned] }));
+    respond('GET', `${messagesPath}/pin-2`, () => json(reply));
+    const { result } = await call('list_hubspot_thread_messages', { threadId: '31' });
+    expect(result.results.map(({ id }: { id: string }) => id)).toEqual(['pin-2', 'pin-1']);
+    expect(await call(replyTool, replyArgs)).toEqual({
+      isError: false, result: { threadId: '31', messageId: 'new-message' },
+    });
+    expect(writes()).toHaveLength(1);
+    expect(writes()[0].body).toMatchObject({ recipients: [{ actorId: 'V-89', deliveryIdentifiers: [sender.deliveryIdentifier] }] });
+  });
+
+  it('refuses an incoming email without a sender actor with the recipient reason', async () => {
+    respond('GET', pinnedPath, () => json({ ...pinned, senders: [{ deliveryIdentifier: sender.deliveryIdentifier }] }));
+    expect(await call(replyTool, replyArgs)).toMatchObject({
+      isError: true,
+      result: { errorCode: 'INVALID_ARGUMENTS', writeOutcome: 'not_sent', error: expect.stringContaining('recipient actor') },
+    });
+    expect(writes()).toEqual([]);
+  });
+
+  it.each([
+    ['missing ID', { ...pinned, id: undefined }],
+    ['note without an ID', { ...event, id: undefined, type: 'COMMENT' }],
+    ['numeric channel', { ...pinned, channelId: 1002 }],
+    ['missing direction', { ...pinned, direction: undefined }],
+    ['non-array senders', { ...pinned, senders: 'V-89' }],
+    ['missing type', { ...pinned, type: undefined }],
+  ])('reports a malformed pinned message as an invalid response: %s', async (_label, message) => {
+    respond('GET', pinnedPath, () => json(message));
+    expect(await call(replyTool, replyArgs)).toMatchObject({
+      isError: true, result: { errorCode: 'INVALID_RESPONSE', writeOutcome: 'not_sent' },
+    });
+    expect(writes()).toEqual([]);
+  });
+
   it.each([
     ['400', 400], ['401', 401], ['403', 403], ['404', 404], ['429', 429],
   ])('returns a definite HTTP %s rejection after one POST', async (_label, status) => {

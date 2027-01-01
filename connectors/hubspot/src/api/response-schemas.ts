@@ -473,16 +473,21 @@ const ConversationMessageReceiptSchema = z.discriminatedUnion('type', [
   }),
 ]);
 
-const IncomingConversationMessageSchema = ConversationMessageIdentitySchema.extend({
-  type: z.literal('MESSAGE'),
-  direction: z.literal('INCOMING'),
-  channelId: ConversationId,
-  channelAccountId: ConversationId,
-  senders: z.array(z.object({
-    actorId: z.string().min(1),
-    deliveryIdentifier: z.object({ type: z.string(), value: z.string() }).optional(),
-  })),
-});
+const ConversationMessageSchema = z.discriminatedUnion('type', [
+  ConversationMessageIdentitySchema.extend({
+    type: z.literal('MESSAGE'),
+    direction: z.enum(['INCOMING', 'OUTGOING']),
+    channelId: ConversationId,
+    channelAccountId: ConversationId,
+    senders: z.array(z.object({
+      actorId: z.string().min(1).optional(),
+      deliveryIdentifier: z.object({ type: z.string(), value: z.string() }).optional(),
+    })),
+  }),
+  ConversationMessageIdentitySchema.extend({
+    type: z.enum(['COMMENT', 'WELCOME_MESSAGE', 'ASSIGNMENT', 'THREAD_STATUS_CHANGE', 'THREAD_INBOX_CHANGE']),
+  }),
+]);
 
 export const TokenInfoSchema = z.object({
   hub_id: z.number(),
@@ -552,7 +557,7 @@ export const HubSpotResponses = {
   conversationInbox: spec('conversation_inbox', z.object({
     id: ConversationId, type: z.enum(['INBOX', 'HELP_DESK']),
   })),
-  incomingConversationMessage: spec('incoming_conversation_message', IncomingConversationMessageSchema),
+  conversationMessage: spec('conversation_message', ConversationMessageSchema),
   conversationMessageReceipt: spec('conversation_message_receipt', ConversationMessageReceiptSchema),
   conversationWriteNoContent: spec('conversation_write_no_content', z.undefined()),
 } as const;

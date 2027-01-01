@@ -1141,9 +1141,9 @@ export class HubSpotClient {
       HubSpotResponses.conversationThread, undefined, { signal });
   }
 
-  async getIncomingConversationMessage(threadId: string, messageId: string, signal?: AbortSignal) {
+  async getConversationMessage(threadId: string, messageId: string, signal?: AbortSignal) {
     return this.request('GET', `${HUBSPOT_API_PREFIXES.conversationThreads}/${pathSegment(threadId)}/messages/${pathSegment(messageId)}`,
-      HubSpotResponses.incomingConversationMessage, undefined, { signal });
+      HubSpotResponses.conversationMessage, undefined, { signal });
   }
 
   async getConversationInbox(inboxId: string, signal?: AbortSignal) {
