@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.5] - 2027-01-01
+
+### Changed
+
+- Gmail subject watches include message labels so automations can identify Inbox mail.
+
 ### Fixed
 
 - Gmail subject watches include message labels so automations can identify Inbox mail.
