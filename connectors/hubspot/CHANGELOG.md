@@ -11,6 +11,12 @@ are maintained manually as part of the PR review checklist.
 
 ## [Unreleased]
 
+## [0.8.1] - 2027-01-01
+
+### Changed
+
+- Name the message a conversation reply can answer, so a reply pinned to an earlier reply, note or status change can be corrected.
+
 ### Fixed
 
 - When a reply points at an earlier reply, note or status change, say to use the customer's incoming email instead of reporting an unexpected HubSpot response. Nothing is sent.
