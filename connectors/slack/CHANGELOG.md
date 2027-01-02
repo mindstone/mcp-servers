@@ -6,6 +6,12 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) 
 
 ## [Unreleased]
 
+## [0.3.22] - 2027-01-02
+
+### Changed
+
+- A message sent as a required user is confirmed when Slack's receipt also names the app it went through.
+
 ### Fixed
 
 - A message sent as a required user is confirmed when Slack's receipt also names the app it went through. Before, it was reported as unconfirmed although it had arrived.
