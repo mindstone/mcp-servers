@@ -220,7 +220,7 @@ export class EmailService {
     } catch (error) {
       if (isPassthroughGoogleError(error) && !isGoogleRecoveryExhausted(error)) throw error;
       if (isNotFoundError(error)) {
-        logger.warn({ err: error, messageId }, 'getMessage failed; treating as not found');
+        logger.warn({ status: 404 }, 'getMessage failed; treating as not found');
         return null;
       }
       throw error;

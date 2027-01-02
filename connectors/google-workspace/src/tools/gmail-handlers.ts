@@ -5,8 +5,8 @@ import { getGmailService } from '../modules/gmail/index.js';
 import { getAccountManager, validateEmail, resolveEmail } from '../modules/accounts/index.js';
 import { McpError, ErrorCode } from '@modelcontextprotocol/sdk/types.js';
 import { z } from 'zod';
-import { isPassthroughGoogleError, toMcpError } from '../utils/apiError.js';
-import { SendEmailParams } from '../modules/gmail/types.js';
+import { AttachmentRefusedError, extractHttpStatus, isPassthroughGoogleError, toMcpError } from '../utils/apiError.js';
+import { MAX_ATTACHMENT_BYTES, SendEmailParams } from '../modules/gmail/types.js';
 import {
   ManageLabelParams,
   ManageLabelAssignmentParams,
@@ -153,7 +153,7 @@ async function resolveReplyThreading(
     if (!originalMessage) {
       if (expectedReply) return NO_REPLY_THREADING;
       logger.warn(
-        `[gmail-handlers] Reply threading degraded: original message ${replyToMessageId} not found for account ${email}; sending unthreaded`,
+        '[gmail-handlers] Reply threading degraded: original message not found; sending unthreaded',
       );
       return { headers: {}, degradedReason: unthreadedReplyReason(replyToMessageId) };
     }
@@ -202,8 +202,7 @@ async function resolveReplyThreading(
     if (isPassthroughGoogleError(error)) throw error;
     if (expectedReply) return NO_REPLY_THREADING;
     logger.warn(
-      `[gmail-handlers] Reply threading degraded: failed to fetch original message ${replyToMessageId} for account ${email}:`,
-      error instanceof Error ? error.message : error,
+      `[gmail-handlers] Reply threading degraded: failed to fetch original message (status ${extractHttpStatus(error) ?? 'unknown'})`,
     );
     return { headers: {}, degradedReason: unthreadedReplyReason(replyToMessageId) };
   }
@@ -243,8 +242,8 @@ function getAttachmentWorkspaceRoot(): string {
   }
 
   const rootPath = path.resolve(workspaceBase);
-  const rootStats = lstatSync(rootPath);
-  if (rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
+  const rootStats = lstatSync(rootPath, { throwIfNoEntry: false });
+  if (!rootStats || rootStats.isSymbolicLink() || !rootStats.isDirectory()) {
     throw new McpError(
       ErrorCode.InvalidParams,
       'MCP_WORKSPACE_PATH must point to a real workspace directory, not a symlink or file.'
@@ -264,37 +263,48 @@ const verifiedAttachmentSchema = z.object({
 type VerifiedAttachment = z.infer<typeof verifiedAttachmentSchema>;
 class AttachmentVerificationError extends Error {}
 
+function assertAttachmentFits(bytes: number): void {
+  if (bytes <= MAX_ATTACHMENT_BYTES) return;
+  // Rounded up, so a file just over the limit never reads as exactly the limit.
+  const megabytes = Math.ceil(bytes / (1024 * 1024) * 10) / 10;
+  throw new AttachmentRefusedError(
+    `the attachment is ${megabytes} MB, over Gmail’s ${MAX_ATTACHMENT_BYTES / (1024 * 1024)} MB limit`,
+    `Attachment size ${bytes} exceeds maximum allowed size ${MAX_ATTACHMENT_BYTES}. Attach a smaller file, or share a link to it instead.`
+  );
+}
+
+function isMissingFile(error: unknown): boolean {
+  const code = (error as { code?: unknown } | null)?.code;
+  return code === 'ENOENT' || code === 'ENOTDIR';
+}
+
 /** @internal Exported for tests. */
 export function resolveAttachmentFromPath(
-  filePath: string, context?: FileReadContext, location: (string | number)[] = [], expected?: VerifiedAttachment,
+  filePath: string, context?: FileReadContext, location: (string | number)[] = [], expected?: VerifiedAttachment, ordinary = false,
 ): { content: string; name: string; mimeType: string; size: number } {
+  const refuse = (reason: string, advice: string) =>
+    ordinary ? new AttachmentRefusedError(reason, advice) : new McpError(ErrorCode.InvalidParams, advice);
   let candidateRealpath = centralReadPath(context, filePath, location);
   if (candidateRealpath === undefined) {
     const rootRealpath = getAttachmentWorkspaceRoot();
     const candidatePath = path.resolve(filePath);
     const candidateStats = lstatSync(candidatePath);
     if (candidateStats.isSymbolicLink()) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        'Attachment path must not be a symbolic link.'
-      );
+      throw refuse('the attachment is a link to another file',
+        'Attachment path must not be a symbolic link.');
     }
 
     candidateRealpath = realpathSync.native(candidatePath);
     if (!isPathInsideDirectory(candidateRealpath, rootRealpath)) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        `Attachment path must be within the workspace directory. Got: ${filePath}`
-      );
+      throw refuse('the attachment is outside the folder files can be attached from',
+        `Attachment path must be within the workspace directory. Got: ${filePath}`);
     }
 
   }
 
   if (context?.mode === 'central' && realpathSync(candidateRealpath) !== candidateRealpath) {
-    throw new McpError(
-      ErrorCode.InvalidParams,
-      'Attachment file changed while it was being verified; refusing to read it.'
-    );
+    throw refuse('the attachment changed while it was being checked',
+      'Attachment file changed while it was being verified; refusing to read it.');
   }
 
   // Pin the identity (device + inode) of the object that passed containment.
@@ -305,10 +315,8 @@ export function resolveAttachmentFromPath(
   // fails closed on any such swap (ancestor-directory or final-component).
   const validatedStats = statSync(candidateRealpath);
   if (!validatedStats.isFile()) {
-    throw new McpError(
-      ErrorCode.InvalidParams,
-      'Attachment path must point to a regular file.'
-    );
+    throw refuse('the attachment isn’t a file',
+      'Attachment path must point to a regular file.');
   }
 
   // Open once and read through the fd: checking the path and then re-opening it
@@ -319,17 +327,14 @@ export function resolveAttachmentFromPath(
   try {
     const stats = fstatSync(fd);
     if (!stats.isFile()) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        'Attachment path must point to a regular file.'
-      );
+      throw refuse('the attachment isn’t a file',
+        'Attachment path must point to a regular file.');
     }
     if (stats.dev !== validatedStats.dev || stats.ino !== validatedStats.ino) {
-      throw new McpError(
-        ErrorCode.InvalidParams,
-        'Attachment file changed while it was being verified; refusing to read it.'
-      );
+      throw refuse('the attachment changed while it was being checked',
+        'Attachment file changed while it was being verified; refusing to read it.');
     }
+    if (ordinary) assertAttachmentFits(stats.size);
     const name = path.basename(candidateRealpath);
     if (expected && expected.name !== name) {
       throw new AttachmentVerificationError('Email was not sent. The attachment filename does not match the file.');
@@ -352,9 +357,13 @@ export function resolveAttachmentFromPath(
 
 type OutgoingAttachmentInput = Omit<OutgoingGmailAttachment, 'contentId'> & { content_id?: string };
 
+/**
+ * `ordinary` attachments are the named `attachments` argument of a create, an update or a send nobody
+ * approved. They are checked before any Gmail request, so their refusals can say nothing changed.
+ */
 function processOutgoingAttachments(
   attachments?: OutgoingAttachmentInput[], context?: FileReadContext, prefix: (string | number)[] = ['attachments'],
-  verifiedAttachments?: ReadonlyMap<number, VerifiedAttachment>,
+  verifiedAttachments?: ReadonlyMap<number, VerifiedAttachment>, ordinary = false,
 ): OutgoingGmailAttachment[] | undefined {
   if (attachments !== undefined) {
     validateInput(attachmentsInput, 'Provide attachments with a path or base64 content and name. Use a string for content_id.', attachments);
@@ -365,8 +374,12 @@ function processOutgoingAttachments(
       const expected = verifiedAttachments?.get(index);
       let resolved;
       try {
-        resolved = resolveAttachmentFromPath(attachment.path, context, [...prefix, index, 'path'], expected);
+        resolved = resolveAttachmentFromPath(attachment.path, context, [...prefix, index, 'path'], expected, ordinary);
       } catch (error) {
+        if (ordinary && isMissingFile(error)) {
+          throw new AttachmentRefusedError('it couldn’t find the file to attach',
+            'Attachment file was not found. Check the path and try again.');
+        }
         if (!expected || error instanceof AttachmentVerificationError) throw error;
         throw new AttachmentVerificationError('Email was not sent. The approved attachment could not be read.', { cause: error });
       }
@@ -374,7 +387,7 @@ function processOutgoingAttachments(
         id: attachment.id || resolved.name,
         name: attachment.name || resolved.name,
         mimeType: attachment.mimeType || resolved.mimeType,
-        size: attachment.size || resolved.size,
+        size: (!ordinary && attachment.size) || resolved.size,
         content: resolved.content,
         ...inline,
       } as OutgoingGmailAttachment;
@@ -392,15 +405,27 @@ function processOutgoingAttachments(
       );
     }
     const contentBytes = Buffer.from(attachment.content, 'base64');
+    if (ordinary) assertAttachmentFits(contentBytes.length);
     return {
       id: attachment.id || attachment.name,
       name: attachment.name,
       mimeType: attachment.mimeType || 'application/octet-stream',
-      size: attachment.size || contentBytes.length,
+      size: (!ordinary && attachment.size) || contentBytes.length,
       content: attachment.content,
       ...inline,
     } as OutgoingGmailAttachment;
   });
+}
+
+/** Runs before sign-in renewal, whose rerun of the operation could otherwise refuse a file after Gmail was reached. */
+function prepareOrdinaryAttachments(
+  attachments: OutgoingAttachmentInput[] | undefined, context: FileReadContext | undefined, failure: string,
+): OutgoingGmailAttachment[] | undefined {
+  try {
+    return processOutgoingAttachments(attachments, context, ['attachments'], undefined, true);
+  } catch (error) {
+    throw toMcpError(error, failure);
+  }
 }
 
 function readAliasedString(args: Record<string, unknown>, canonicalKey: string, legacyKey: string): string | undefined {
@@ -1065,6 +1090,10 @@ export async function handleSendWorkspaceEmail(params: Record<string, unknown>, 
   if (cc) cc.forEach(validateEmail);
   if (bcc) bcc.forEach(validateEmail);
 
+  // An approved send verifies its files after the reply, as part of what was approved.
+  const approved = verifiedAttachments.size > 0 || expectedThreadId !== undefined;
+  const ordinaryAttachments = approved ? undefined : prepareOrdinaryAttachments(attachments, context, 'Failed to send email');
+
   return accountManager.withTokenRenewal(email, async () => {
     try {
       const threadingResolution = replyToMessageId
@@ -1087,7 +1116,9 @@ export async function handleSendWorkspaceEmail(params: Record<string, unknown>, 
         threadId: threadingResolution.headers.threadId,
         inReplyTo: threadingResolution.headers.inReplyTo,
         references: threadingResolution.headers.references,
-        attachments: processOutgoingAttachments(attachments, context, ['attachments'], verifiedAttachments)
+        attachments: approved
+          ? processOutgoingAttachments(attachments, context, ['attachments'], verifiedAttachments)
+          : ordinaryAttachments
       };
 
       const sendResult = await gmailService.sendEmail(emailParams);
@@ -1259,6 +1290,14 @@ export async function handleManageWorkspaceDraft(params: ManageDraftParams, cont
     );
   }
 
+  // The older tool nests its attachments under `data`; those keep their place and their words.
+  const nested = attachmentLocation[0] === 'data';
+  const ordinaryAttachments = !nested && (action === 'create' || action === 'update')
+    ? prepareOrdinaryAttachments(data?.attachments, context, 'Failed to manage draft')
+    : undefined;
+  const draftAttachments = () =>
+    nested ? processOutgoingAttachments(data?.attachments, context, attachmentLocation) : ordinaryAttachments;
+
   return accountManager.withTokenRenewal(email, async () => {
     try {
       // Resolve reply threading headers if replyToMessageId is provided
@@ -1293,7 +1332,7 @@ export async function handleManageWorkspaceDraft(params: ManageDraftParams, cont
                   threadId: data.threadId ?? threading.threadId,
                   inReplyTo: data.inReplyTo ?? threading.inReplyTo,
                   references: data.references ?? threading.references,
-                  attachments: processOutgoingAttachments(data.attachments, context, attachmentLocation)
+                  attachments: draftAttachments()
                 }
               });
             }
@@ -1330,7 +1369,7 @@ export async function handleManageWorkspaceDraft(params: ManageDraftParams, cont
                   threadId: data.threadId ?? threading.threadId,
                   inReplyTo: data.inReplyTo ?? threading.inReplyTo,
                   references: data.references ?? threading.references,
-                  attachments: processOutgoingAttachments(data.attachments, context, attachmentLocation)
+                  attachments: draftAttachments()
                 }
               });
             }

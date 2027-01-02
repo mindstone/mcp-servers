@@ -5,7 +5,8 @@ import {
   GmailAttachment,
   IncomingGmailAttachment,
   OutgoingGmailAttachment,
-  GmailError 
+  GmailError,
+  MAX_ATTACHMENT_BYTES
 } from '../types.js';
 import { AttachmentIndexService } from '../../attachments/index-service.js';
 import type { MimeAttachment } from './mime-builder.js';
@@ -190,13 +191,11 @@ export class GmailAttachmentService {
       );
     }
 
-    // Gmail's attachment size limit is 25MB
-    const MAX_SIZE = 25 * 1024 * 1024;
-    if (attachment.size && attachment.size > MAX_SIZE) {
+    if (attachment.size && attachment.size > MAX_ATTACHMENT_BYTES) {
       throw new GmailError(
         'Invalid attachment',
         'VALIDATION_ERROR',
-        `Attachment size ${attachment.size} exceeds maximum allowed size ${MAX_SIZE}`
+        `Attachment size ${attachment.size} exceeds maximum allowed size ${MAX_ATTACHMENT_BYTES}`
       );
     }
   }

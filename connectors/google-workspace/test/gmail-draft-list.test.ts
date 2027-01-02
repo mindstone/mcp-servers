@@ -2,6 +2,7 @@ import { describe, expect, it, vi } from 'vitest';
 import type { gmail_v1 } from 'googleapis';
 import { DraftService } from '../src/modules/gmail/services/draft.js';
 import type { GmailAttachmentService } from '../src/modules/gmail/services/attachment.js';
+import logger from '../src/utils/logger.js';
 
 vi.mock('../src/utils/logger.js', () => ({
   default: { error: vi.fn(), warn: vi.fn(), info: vi.fn(), debug: vi.fn() },
@@ -49,6 +50,7 @@ describe('DraftService.listDrafts', () => {
     expect(result.drafts.map((d) => d.id)).toEqual(['d1']);
     expect(result.unreadableDrafts).toEqual([{ id: 'd2', error: expect.stringContaining('status 429') }]);
     expect(result.unreadableDrafts?.[0].error).toContain('<untrusted-content');
+    expect(logger.warn).toHaveBeenCalledWith('Failed to get draft (status 429)');
   });
 
   it('says why a draft that vanished or broke could not be read', async () => {

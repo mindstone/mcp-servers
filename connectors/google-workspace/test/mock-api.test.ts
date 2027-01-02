@@ -1165,8 +1165,7 @@ describe('Google Workspace mock API input validation and edge cases', () => {
       attachments: [{
         name: 'too-large.bin',
         mimeType: 'application/octet-stream',
-        size: 26 * 1024 * 1024,
-        content: Buffer.from('x').toString('base64'),
+        content: Buffer.alloc(26 * 1024 * 1024).toString('base64'),
       }],
     })).rejects.toSatisfy((error: unknown) => {
       const response = handlers.formatErrorResponse(error);

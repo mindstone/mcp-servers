@@ -8,7 +8,7 @@ import {
 } from '../types.js';
 import { GmailAttachmentService } from './attachment.js';
 import { buildMimeMessage } from './mime-builder.js';
-import { describeApiError, describeApiErrorUntrusted, hasErrorDetails, isPassthroughGoogleError } from '../../../utils/apiError.js';
+import { describeApiError, describeApiErrorUntrusted, extractHttpStatus, hasErrorDetails, isPassthroughGoogleError } from '../../../utils/apiError.js';
 import { wrapUntrustedContent } from '../../../utils/untrusted-controls.js';
 import logger from '../../../utils/logger.js';
 
@@ -101,7 +101,7 @@ export class DraftService {
     } catch (error) {
       if (isPassthroughGoogleError(error)) throw error;
       const details = describeApiError(error);
-      logger.warn(`Failed to create draft: ${details}`);
+      logger.warn(`Failed to create draft (status ${extractHttpStatus(error) ?? 'unknown'})`);
       throw new GmailError(
         'Failed to create draft',
         'CREATE_ERROR',
@@ -127,7 +127,7 @@ export class DraftService {
           try {
             return await this.getDraft(email, draft.id);
           } catch (error) {
-            logger.warn(`Failed to get draft ${draft.id}:`, error);
+            logger.warn(`Failed to get draft (status ${extractHttpStatus(error) ?? 'unknown'})`);
             unreadableDrafts.push({
               id: draft.id,
               error: hasErrorDetails(error)
@@ -213,12 +213,8 @@ export class DraftService {
           // Observable degradation, not a new failure mode: the update still
           // proceeds as before (unthreaded) rather than failing an operation
           // that used to succeed — but the degradation is logged, not silent.
-          const cause = error instanceof Error ? error.message : error;
-          const detail =
-            error instanceof GmailError && error.details ? `${cause} (${error.details})` : cause;
           logger.warn(
-            `Failed to fetch draft ${draftId} for thread preservation; updating without a threadId:`,
-            detail,
+            `Failed to fetch draft for thread preservation; updating without a threadId (status ${extractHttpStatus(error) ?? 'unknown'})`,
           );
         }
       }
@@ -262,7 +258,7 @@ export class DraftService {
     } catch (error) {
       if (isPassthroughGoogleError(error)) throw error;
       const details = describeApiError(error);
-      logger.warn(`Failed to update draft ${draftId}: ${details}`);
+      logger.warn(`Failed to update draft (status ${extractHttpStatus(error) ?? 'unknown'})`);
       throw new GmailError(
         'Failed to update draft',
         'UPDATE_ERROR',

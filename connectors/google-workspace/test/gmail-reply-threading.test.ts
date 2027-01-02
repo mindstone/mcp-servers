@@ -114,8 +114,9 @@ describe('send_workspace_email reply threading', () => {
     });
     // But the degraded outcome is observable: structured warn + result signal.
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
-      expect.stringContaining(ORIGINAL_MESSAGE_ID),
+      expect.stringContaining('original message not found; sending unthreaded'),
     );
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain(ORIGINAL_MESSAGE_ID);
     const payload = parseSendResult(result) as {
       warnings: Array<{ code: string; message: string }>;
     };
@@ -136,8 +137,8 @@ describe('send_workspace_email reply threading', () => {
     expect(sendEmailMock.mock.calls[0][0].threadId).toBeUndefined();
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
       expect.stringContaining('Reply threading degraded'),
-      'backend error',
     );
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain('backend error');
     const payload = parseSendResult(result) as {
       warnings: Array<{ code: string }>;
     };

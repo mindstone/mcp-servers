@@ -10,6 +10,9 @@ export interface IncomingGmailAttachment extends BaseGmailAttachment {
   path?: string;       // Local filesystem path when downloaded
 }
 
+/** Gmail's attachment size limit. */
+export const MAX_ATTACHMENT_BYTES = 25 * 1024 * 1024;
+
 export interface OutgoingGmailAttachment extends BaseGmailAttachment {
   content: string;     // Base64 content (required unless path is provided)
   path?: string;       // Local file path (alternative to inline content)

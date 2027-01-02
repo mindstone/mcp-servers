@@ -109,8 +109,8 @@ describe('DraftService update/create error details and threading', () => {
     expect(message.threadId).toBeUndefined();
     expect(vi.mocked(logger.warn)).toHaveBeenCalledWith(
       expect.stringContaining('thread preservation'),
-      expect.stringContaining('transient fetch failure'),
     );
+    expect(JSON.stringify(vi.mocked(logger.warn).mock.calls)).not.toContain('transient fetch failure');
   });
 
   it('includes the underlying message and HTTP status in GmailError.details when update fails', async () => {

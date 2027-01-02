@@ -1,5 +1,6 @@
 import { isGoogleRecoveryExhausted, mayHaveWritten } from '../utils/google-retry.js';
 import {
+  AttachmentRefusedError,
   GENERIC_NEXT_STEP,
   CHECK_BEFORE_RETRY,
   checkFirstThen,
@@ -109,6 +110,21 @@ export function formatErrorResponse(error: unknown) {
       agent_action: { instruction },
       setupToolName: 'authenticate_workspace_account',
       ...(partlyRan ? errorDetailField(errorDetailText(error)) : {})
+    };
+  }
+
+  if (error instanceof AttachmentRefusedError && !partlyRan) {
+    return {
+      error: error.reason,
+      ok: false,
+      code: 'INVALID_ARGUMENTS',
+      success: false,
+      refused: true,
+      nothingChanged: true,
+      refusedArguments: ['attachments'],
+      resolution: GENERIC_NEXT_STEP,
+      action_required: error.message,
+      next_step: GENERIC_NEXT_STEP
     };
   }
 

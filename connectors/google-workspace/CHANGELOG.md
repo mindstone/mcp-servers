@@ -7,6 +7,10 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+### Fixed
+
+- Ordinary draft and send requests now refuse a missing, oversized or disallowed attachment before contacting Gmail. The result gives the reason and uses the file's actual size for the 25 MB check.
+
 ## [0.6.6] - 2027-01-02
 
 ### Changed

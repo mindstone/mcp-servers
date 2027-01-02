@@ -333,6 +333,16 @@ export function isServerFormattedError(error: unknown): boolean {
   return isAuthHandoffError(error) || error instanceof AccountError || isGoogleAuthFailure(error);
 }
 
+/**
+ * An attachment refused before any Gmail request. `message` advises the caller; `reason` is shown
+ * to the person, so it never holds a path or an address.
+ */
+export class AttachmentRefusedError extends McpError {
+  constructor(readonly reason: string, advice: string) {
+    super(ErrorCode.InvalidParams, advice);
+  }
+}
+
 /** Keep structured recovery decisions out of lossy string-only error results. */
 export function isPassthroughGoogleError(error: unknown): boolean {
   return isAuthHandoffError(error) || isGoogleAuthFailure(error) || isGoogleRecoveryExhausted(error) || extractHttpStatus(error) === 429 || isShortWindowRateLimit(error);

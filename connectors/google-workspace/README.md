@@ -297,6 +297,13 @@ fails, it returns `isError: true` with `status: "not_executed"` and
 `code: "attachment_unverified"` in `structuredContent`. Ordinary attachment
 calls can omit `expected_sha256`.
 
+### Refused attachments
+
+When an ordinary draft or send names an attachment that is missing, over 25 MB
+or not allowed, the connector stops before it contacts Gmail. The result has
+`refused: true`, `nothingChanged: true` and `refusedArguments: ["attachments"]`,
+with the reason in `error`. Correct the attachment and make the same call again.
+
 ### Compose send status
 
 Compose results declare the exact Send action in `_meta.ui.send`. When the host attributes a sent draft, an unchanged card shows "Sent by your assistant". If you edited it, the card says "Your assistant sent the original version" and keeps your edits and Send available.
