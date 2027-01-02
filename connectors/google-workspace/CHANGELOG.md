@@ -7,6 +7,12 @@ format and adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html)
 
 ## [Unreleased]
 
+## [0.6.6] - 2027-01-02
+
+### Changed
+
+- Lists and searches that were cut short now say so and give a page token to continue.
+
 ### Fixed
 
 - Calendar events, Drive files, shared drives, file revisions and forms say when there are more and accept a page token to continue. Before, a cut list could read as complete.
