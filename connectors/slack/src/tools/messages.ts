@@ -193,11 +193,13 @@ async function checkLiteralSend(client: WebClient, text: string, expectedUserId:
   }
 }
 
+// The user must be named as the author. A `bot_id` beside them doesn't say otherwise: Slack can put
+// one on a message the user posts through an app.
 const literalPostReceipt = z.object({
   ok: z.literal(true),
   channel: z.string(),
   ts: z.string().regex(/^\d+\.\d+$/),
-  message: z.object({ user: SLACK_USER_ID, bot_id: z.undefined(), thread_ts: z.string().optional() }),
+  message: z.object({ user: SLACK_USER_ID, thread_ts: z.string().optional() }),
 });
 
 const TRUNCATED = 'message_truncated';

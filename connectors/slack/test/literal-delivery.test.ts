@@ -34,6 +34,7 @@ async function setup(options: {
   tokens?: Record<string, unknown>;
   postError?: string;
   postedUser?: string;
+  postedBotId?: string;
   losePostResponse?: boolean;
   postWarning?: Record<string, unknown>;
 } = {}) {
@@ -62,7 +63,7 @@ async function setup(options: {
       const error = auth === BOT_AUTH ? 'not_in_channel' : options.postError;
       if (error) return HttpResponse.json({ ok: false, error });
       return HttpResponse.json({ ok: true, channel, ts: TS, ...options.postWarning, message: {
-        text, user: options.postedUser ?? USER, ts: TS, ...(thread && { thread_ts: thread }),
+        text, user: options.postedUser ?? USER, bot_id: options.postedBotId, ts: TS, ...(thread && { thread_ts: thread }),
       } });
     }),
     http.post(`${SLACK_API_BASE}/conversations.open`, async ({ request }) => {
@@ -151,8 +152,17 @@ describe.each(tools)('$name literal delivery', ({ name, target }) => {
     expect(posts.map(post => post.auth)).toEqual([USER_AUTH]);
   });
 
-  it('leaves a contradictory post receipt unconfirmed', async () => {
-    const { client, posts } = await setup({ postedUser: 'U456' });
+  it('confirms the user\'s post when the receipt also names the app it went through', async () => {
+    const { client } = await setup({ postedBotId: 'B123APP' });
+    const result = await client.callTool(name, { ...target, text: LITERAL, expected_user_id: USER });
+    expect(result.json).toMatchObject({ ok: true, ts_slack: TS, user_id: USER });
+  });
+
+  it.each([
+    ['another person', { postedUser: 'U456' }],
+    ['the app itself', { postedUser: 'U999BOT', postedBotId: 'B123APP' }],
+  ])('leaves a receipt for a post by %s unconfirmed', async (_who, posted) => {
+    const { client, posts } = await setup(posted);
     const result = await client.callTool(name, { ...target, text: LITERAL, expected_user_id: USER });
     expect(result.json).toMatchObject({ ok: false, code: 'delivery_unconfirmed' });
     expect(result.json).not.toHaveProperty('status', 'not_executed');
